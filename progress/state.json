@@ -1,9 +1,9 @@
 {
-  "updated": "2026-12-13T16:45:00Z",
+  "updated": "2026-12-15T20:20:00Z",
   "goal": "Endless-runner tower-balancing mobile game; delivery biker; parcel types with rules; bar = Tower Bloxx (Symbian, 2005).",
   "bar": "Tower Bloxx Deluxe (Xbox 360 XBLA, 2009) \u2014 store screenshots + 15m real gameplay; Symbian build as secondary.",
-  "phase": "R3 concept/synergy finishing \u2192 R4 true-3D overhaul (user feedback: visible rider, cargo trailer, real 3D)",
-  "round": "3",
+  "phase": "R6: fused-clump render fix + legibility/composition",
+  "round": "6",
   "rounds": [
     {
       "title": "R1 \u2014 v1 vs Deluxe",
@@ -22,7 +22,37 @@
       "note": "BuilderR3: defused explosive on frozen clump, insulated fragile, broader freeze, space/rival fixes, lean hook.",
       "verdict": "",
       "shot": ""
+    },
+    {
+      "title": "R3 \u2014 concept synergies",
+      "note": "Green: defuse/inert/re-arm, insulated fragile, broadened freeze, lean hold; 60fps, 0 errors.",
+      "verdict": "concept green",
+      "shot": "/rounds/v3-syn/syn-1-defused.png"
+    },
+    {
+      "title": "R4 \u2014 true 3D",
+      "note": "True 3D delivered (bike+rider+trailer, 3D parcels/city). Concept green. Critic: bar wins on world presentation \u2014 floating boxes, empty frame.",
+      "verdict": "bar wins",
+      "shot": "/rounds/v4/02-stack.png"
+    },
+    {
+      "title": "R5 \u2014 world presentation",
+      "note": "Grounded street+shadows+haze+life, motorcycle, contiguous stack, rival parcel tower, HUD; camera fit fixed and verified 7/10/25/41/60 topY>210 baseY=679.",
+      "verdict": "",
+      "shot": "/rounds/v5-world/w1-street.png"
+    },
+    {
+      "title": "R5 \u2014 world presentation",
+      "note": "Concept fully green; camera verified to 60. Bar wins on clump rendering + composition.",
+      "verdict": "bar wins",
+      "shot": "/rounds/v5-world/w1-street.png"
+    },
+    {
+      "title": "R6 \u2014 frost clump/legibility",
+      "note": "Shared ice-block shell, art-preserving frost, 15 label, popup/hint legibility, composition declutter.",
+      "verdict": "",
+      "shot": ""
     }
   ],
-  "verdict": "User feedback: graphics far, no visible driver, parcels implausible over bike, not 3D. R4 queued: Three.js WebGL scene, modeled bike+rider, two-wheel cargo trailer with strapped parcels, 3D city/escalation; gameplay/rules/HUD retained."
+  "verdict": "R5: bar wins (concept fully green). Gap: fused ice-cream clump renders as detached blue blobs; plus missing 15 label, clipped DEFUSER/popups, clutter. R6: shared frost block, art-preserving tint, labels/legibility, composition."
 }

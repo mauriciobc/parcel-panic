@@ -2,12 +2,17 @@ html, body {
   margin: 0; padding: 0;
   width: 100%; height: 100%;
   overflow: hidden;
-  background: #17253a;
+  background: #86b7e6;
   overscroll-behavior: none;
 }
-#game {
+#gl, #game {
+  position: fixed; inset: 0;
   display: block;
   width: 100vw; height: 100vh;
+}
+#gl { z-index: 0; }
+#game {
+  z-index: 1;
   touch-action: none;
   -webkit-tap-highlight-color: transparent;
   user-select: none;

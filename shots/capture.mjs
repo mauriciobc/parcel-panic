@@ -3,7 +3,7 @@ import fs from 'node:fs';
 const URL = process.env.URL || 'http://127.0.0.1:8765/src/index.html';
 const OUT = process.env.OUT || 'rounds/current';
 fs.mkdirSync(OUT, { recursive: true });
-const browser = await chromium.launch({ executablePath: '/usr/bin/chromium', args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] });
+const browser = await chromium.launch({ executablePath: '/usr/bin/chromium', args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader'] });
 const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, recordVideo: { dir: `${OUT}/video`, size: { width: 390, height: 844 } } });
 const page = await ctx.newPage();
 const logs = [];

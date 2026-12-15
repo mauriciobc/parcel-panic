@@ -1,7 +1,7 @@
 import { chromium } from 'playwright';
 const URL = process.env.URL || 'http://127.0.0.1:8765/src/index.html';
 const OUT = process.env.OUT || 'rounds/v1';
-const browser = await chromium.launch({ executablePath: '/usr/bin/chromium', args: ['--no-sandbox'] });
+const browser = await chromium.launch({ executablePath: '/usr/bin/chromium', args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader'] });
 
 /* ---- 1280x800 desktop: mouse drag lean + click drop ---- */
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });

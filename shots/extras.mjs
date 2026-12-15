@@ -1,6 +1,6 @@
 import { chromium } from 'playwright';
 const URL = process.env.URL || 'http://127.0.0.1:8765/src/index.html';
-const browser = await chromium.launch({ executablePath: '/usr/bin/chromium', args: ['--no-sandbox'] });
+const browser = await chromium.launch({ executablePath: '/usr/bin/chromium', args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader'] });
 const page = await (await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })).newPage();
 const errs = [];
 page.on('pageerror', e => errs.push(e.message));

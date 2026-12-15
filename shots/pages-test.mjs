@@ -1,0 +1,10 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ executablePath: '/usr/bin/chromium', args: ['--no-sandbox','--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader'] });
+const p = await b.newPage({ viewport:{width:390,height:844}, deviceScaleFactor:2, isMobile:true, hasTouch:true });
+const errs=[]; p.on('pageerror',e=>errs.push(e.message)); p.on('console',m=>{if(m.type()==='error')errs.push(m.text())});
+await p.goto('http://127.0.0.1:8767/parcel-panic/', { waitUntil:'networkidle' });
+await p.waitForFunction(()=>window.__game&&window.__game.ready,null,{timeout:20000}).catch(()=>{});
+await p.waitForTimeout(1200);
+await p.screenshot({path:'/tmp/pages-test.png'});
+console.log(JSON.stringify({url:p.url(), title:await p.title(), ready:await p.evaluate(()=>!!window.__game?.ready), errs}));
+await b.close();
