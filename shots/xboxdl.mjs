@@ -1,0 +1,12 @@
+import { chromium } from 'playwright';
+import fs from 'node:fs';
+const b = await chromium.launch({ executablePath: '/usr/bin/chromium', args: ['--no-sandbox'] });
+const p = await b.newPage({ viewport: { width: 1440, height: 1000 } });
+await p.goto('https://www.xbox.com/pt-PT/games/store/tower-bloxx-deluxe/bzm8cbg9h4xs', { waitUntil: 'domcontentloaded', timeout: 60000 });
+await p.waitForTimeout(5000);
+const imgs = await p.$$eval('img', els => els.map(e => e.currentSrc || e.src).filter(s => s.includes('store-images.s-microsoft.com')));
+const uniq = [...new Set(imgs)];
+fs.mkdirSync('ref/deluxe/shots', { recursive: true });
+fs.writeFileSync('ref/deluxe/images.txt', uniq.join('\n'));
+console.log(uniq.length, 'unique store images');
+await b.close();

@@ -1,0 +1,57 @@
+# BRIEF — Tower Run (working title)
+
+Goal: a portrait mobile arcade game: endless runner + tower balancing. You are a delivery biker; parcels stack on the bike's rear rack and the stack must stay balanced. Tilt too far and parcels fall off the top. Parcel types carry values and special rules (explosive = big points but clears the stack if dropped; ice cream = fuses same-type parcels; etc.). Touch-first, one thumb, in the polished arcade idiom of flagship 2000s mobile games.
+
+Benchmark: Tower Bloxx for Symbian (Digital Chocolate, 2005). Real build + footage at:
+- /home/mauriciobc/Documentos/Code/tower-runner/ref/towerbloxx.webm (real gameplay, 6.5 min)
+- /home/mauriciobc/Documentos/Code/tower-runner/ref/frames/*.jpg
+- /home/mauriciobc/Documentos/Code/tower-runner/ref/barsheet1.jpg, barsheet2.jpg
+- /home/mauriciobc/Documentos/Code/tower-runner/ref/towerbloxx.jar (build 1.3.10)
+
+Deliverable v1: entry point `src/index.html`, self-contained (canvas 2D, WebAudio, no network, no external assets). Portrait, fills viewport (390x844 target), works in Chromium, touch + mouse + keyboard.
+
+## Required systems
+- Endless road with parallax, biker, swinging parcel crane/hand above the stack.
+- Drop: tap / Space releases the swinging parcel. Landing offset shifts the stack.
+- Balance: inverted-pendulum tilt with gravity torque, damping, road bumps. Drag horizontally (mouse/touch) to lean/counterbalance. Tilt beyond threshold detaches the top parcel; it falls and is lost. Lean control must feel responsive.
+- Parcel types (at least 5): standard; explosive (high value, dropped = wipes stack, game over); ice cream (fuses/locks same-type parcels, reduces wobble); fragile (breaks/voids at lower tilt); balloon (light, adds lift). Distinct look and behavior, readable at a glance. Values scale with speed/combo.
+- Scoring + combo for centered drops, distance score, HUD (score, combo, speed, balance/tilt meter with safe zone, next parcel preview, stack count).
+- Game over + instant restart. Explosive drop and full stack collapse end the run.
+- Audio: WebAudio-synthesized engine/tap/land/perfect/fall/explosion/freeze/gameover + mute toggle. Haptics via navigator.vibrate when available.
+- Juice: screen shake, particles (pooled), squash/stretch, clouds/birds/parallax, crisp chunky arcade art, readable palette, no text soup.
+- Performance: stable 60fps, pooled objects, no per-frame allocation churn, responsive layout.
+- Determinism/automation hooks on `window.__game`: `ready`, `start()`, `reset()`, `drop()`, `lean(-1..1)` (set lean input), `setTilt(rad)`, `spawn(type)`, `setSpeed(v)`, `state()` returning {running, score, combo, speed, angle, stack:[{type,value,offset}], parcel:{type,value}, fps, gameOver}. This is used by the critic harness; keep it working.
+- Title/controls overlay that unlocks audio on first interaction; run starts cleanly via `__game.start()`.
+
+## Aesthetic direction
+Flagship 2000s mobile arcade: bold saturated sky, chunky rounded shapes, strong silhouettes, thick-but-clean outlines, cartoon biker + parcels, big readable HUD, satisfying wobble and imminent-collapse tension. Tower Bloxx's strengths to match: instant readability, one-input stacking rhythm, wobble you can feel, escalating risk, punchy feedback. Do not copy its art; build our own delivery-world identity.
+
+## Acceptance (self-check before returning)
+- Serves at http://127.0.0.1:8765/src/index.html and runs without console errors.
+- Playwright harness: `node shots/capture.mjs` produces screenshots and a state log; game reaches gameplay, score changes, tilt reacts, parcels can fall.
+- 390x844 portrait and 1280x800 desktop both look intentional; touch drag leans, tap drops.
+- No external requests besides the local files.
+--- updated bar note appended ---
+
+## BAR UPDATE (user, run in progress)
+Primary benchmark is now Tower Bloxx Deluxe (Xbox 360 XBLA, 2009; 3D reimagining of the same game), not the Symbian original:
+- Store page: https://www.xbox.com/pt-PT/games/store/tower-bloxx-deluxe/bzm8cbg9h4xs
+- Real footage + store screenshots: ref/deluxe/ (gameplay.webm, shots/)
+- Symbian build/footage remains a secondary reference for the one-input stacking core.
+
+Deluxe's bar qualities: 3D-presented depth and lighting, rich saturated city, big animated characters, weighty tower deformation, strong hit feedback and score pops, smooth camera motion, premium audio. Our 2D canvas build must match that level of production feel and perceived depth — perspective, parallax scale, dynamic shadows/light, layered motion — not flat web-toy rendering. Do not restart the build; push v1's presentation toward this bar.
+
+## CONCEPT CONTRACT (user's original spec — non-negotiable)
+The benchmark sets production quality only; this contract is the product. Every pass must keep it green:
+1. Endless delivery ride: biker is the protagonist on a moving route with escalating speed and visible road life/events; not a static pedestal.
+2. One-thumb balance core: the parcel tower tilts as an inverted pendulum; the top parcel visibly detaches when tilt passes the limit; lean input must counter it; imminent collapse must be readable before loss.
+3. Every parcel type is visually distinct, shows its value, and changes a decision. Current set: standard 10, fragile 20 (cracks at 0.65x tilt), ice cream 15 (fuses same-type parcels into a frozen clump with changed physics), balloon 12 (lift: -10% gravity torque each; floats away instead of ruining the run), explosive 50 (big value; falling/dropped detonates and wipes the stack -> run over).
+4. Risk/reward is real: explosive is the greed pick; ice cream is the stabilizer; fragile punishes lean; balloon changes balance strategy.
+5. At least one cross-type synergy or emergent combo beyond the single-parcel rules.
+6. Score/value feedback is legible: landing points, combo chain, perfect drops, and HUD values in the user's terms.
+
+A revision that looks more premium but weakens or hides these rules is a regression, not progress. The concept-fidelity pass runs after the current spectacle pass; critics must check this contract before any verdict.
+
+## Automation hook note (v3)
+- `__game.lean(v)` now HOLDS the given lean steadily until `lean(0)` clears it (deterministic tests can keep a fixed lean for seconds). Real pointer/keyboard lean is unchanged: keyboard and drag win while active, then lean decays as before. Priority: keyboard > drag > held hook value > decay. While the hook holds (and no key/drag is active), the pendulum spring/damping is firmed ~1.8x/2x so the angle settles quickly and stays put — automation-only; player physics is untouched.
+- v3 synergy rules on top of the contract: explosive adjacent to a frozen ice-cream clump is DEFUSED (keeps its 50, falls inert if it detaches, re-arms when the protecting clump is lost); fragile adjacent to a frozen clump is INSULATED (full 0.30 tilt threshold); an ice cream landing on a contiguous same-type run (up to 3) freezes the run + itself into one clump (FUSED/FROZEN +30). All visible via popups, frost dress, and `state()` stack flags `defused` / `insulated`.

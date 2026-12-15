@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8"><style>body{margin:0;background:#123}</style>
+<canvas id="c" width="390" height="844"></canvas>
+<script src="/node_modules/three/build/three.min.js"></script>
+<script>
+const r = new THREE.WebGLRenderer({canvas: document.getElementById('c'), antialias:true});
+r.setSize(390,844,false); r.setClearColor(0x0b1020,1);
+const s = new THREE.Scene(); const cam = new THREE.PerspectiveCamera(50,390/844,0.1,100); cam.position.set(2,2,5); cam.lookAt(0,0,0);
+s.add(new THREE.AmbientLight(0xffffff,0.6)); const d = new THREE.DirectionalLight(0xffddaa,2); d.position.set(3,5,2); s.add(d);
+const m = new THREE.Mesh(new THREE.BoxGeometry(1.4,1.4,1.4), new THREE.MeshStandardMaterial({color:0xf0b429, roughness:0.4})); s.add(m);
+const g = new THREE.Mesh(new THREE.PlaneGeometry(10,10), new THREE.MeshStandardMaterial({color:0x2a9d8f})); g.rotation.x=-Math.PI/2; g.position.y=-1; s.add(g);
+m.rotation.set(0.5,0.8,0); r.render(s,cam); window.__ok = r.getContext() ? true : false;
+</script>

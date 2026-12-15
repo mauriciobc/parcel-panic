@@ -1,0 +1,28 @@
+{
+  "updated": "2026-12-13T16:45:00Z",
+  "goal": "Endless-runner tower-balancing mobile game; delivery biker; parcel types with rules; bar = Tower Bloxx (Symbian, 2005).",
+  "bar": "Tower Bloxx Deluxe (Xbox 360 XBLA, 2009) \u2014 store screenshots + 15m real gameplay; Symbian build as secondary.",
+  "phase": "R3 concept/synergy finishing \u2192 R4 true-3D overhaul (user feedback: visible rider, cargo trailer, real 3D)",
+  "round": "3",
+  "rounds": [
+    {
+      "title": "R1 \u2014 v1 vs Deluxe",
+      "note": "Bar wins. Flat/static, no reward loop, no music.",
+      "verdict": "bar wins",
+      "shot": "/rounds/v1/02-stack.png"
+    },
+    {
+      "title": "R2 \u2014 v2 spectacle",
+      "note": "Blind pick ours (crop caveat) but concept gate failed: no cross-type synergy. v2 otherwise: 60fps, 0 errors, rules green, rival/city/escalation/music in.",
+      "verdict": "concept fail",
+      "shot": "/rounds/v2/02-stack.png"
+    },
+    {
+      "title": "R3 \u2014 concept synergy",
+      "note": "BuilderR3: defused explosive on frozen clump, insulated fragile, broader freeze, space/rival fixes, lean hook.",
+      "verdict": "",
+      "shot": ""
+    }
+  ],
+  "verdict": "User feedback: graphics far, no visible driver, parcels implausible over bike, not 3D. R4 queued: Three.js WebGL scene, modeled bike+rider, two-wheel cargo trailer with strapped parcels, 3D city/escalation; gameplay/rules/HUD retained."
+}

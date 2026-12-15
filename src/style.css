@@ -1,0 +1,92 @@
+html, body {
+  margin: 0; padding: 0;
+  width: 100%; height: 100%;
+  overflow: hidden;
+  background: #17253a;
+  overscroll-behavior: none;
+}
+#game {
+  display: block;
+  width: 100vw; height: 100vh;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+
+.overlay {
+  position: fixed; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  z-index: 10;
+  pointer-events: none;
+}
+.overlay.hidden { display: none; }
+
+.panel {
+  text-align: center;
+  color: #fff;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  background: rgba(12, 24, 44, 0.82);
+  border: 4px solid #ffd447;
+  border-radius: 26px;
+  padding: 26px 30px 22px;
+  max-width: min(86vw, 340px);
+  box-shadow: 0 10px 0 rgba(0,0,0,0.35), inset 0 2px 0 rgba(255,255,255,0.12);
+  pointer-events: auto;
+  animation: popin 0.35s cubic-bezier(0.2, 1.6, 0.4, 1);
+}
+@keyframes popin {
+  from { transform: scale(0.7); opacity: 0; }
+  to   { transform: scale(1); opacity: 1; }
+}
+
+.logo { line-height: 0.95; margin-bottom: 6px; }
+.logo .l1 {
+  display: block;
+  font-weight: 900; font-size: 46px; letter-spacing: 2px;
+  color: #ffd447;
+  text-shadow: 0 3px 0 #b4541e, 0 6px 0 rgba(0,0,0,0.35);
+}
+.logo .l2 {
+  display: block;
+  font-weight: 900; font-size: 54px; letter-spacing: 4px;
+  color: #4ee3a5;
+  text-shadow: 0 3px 0 #146b4c, 0 6px 0 rgba(0,0,0,0.35);
+}
+.tag {
+  font-size: 13px; font-weight: 700; letter-spacing: 1px;
+  color: #9fd4ff; margin-bottom: 16px;
+}
+.howto {
+  font-size: 13.5px; line-height: 1.85; color: #dfeaff;
+  background: rgba(255,255,255,0.07);
+  border-radius: 14px; padding: 10px 12px; margin-bottom: 16px;
+}
+.howto b { color: #ffd447; }
+.cta {
+  font-weight: 900; font-size: 21px; letter-spacing: 1px;
+  color: #1c2b12;
+  background: #ffd447;
+  border-radius: 999px;
+  padding: 10px 26px;
+  box-shadow: 0 5px 0 #b48b1a;
+  animation: pulse 1.1s ease-in-out infinite;
+  cursor: pointer;
+}
+@keyframes pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.06); }
+}
+
+.overhead {
+  font-weight: 900; font-size: 40px; letter-spacing: 2px;
+  color: #ff6a5e;
+  text-shadow: 0 3px 0 #7e1d16, 0 6px 0 rgba(0,0,0,0.35);
+  margin-bottom: 4px;
+}
+.reason { font-size: 14px; font-weight: 700; color: #ffb3ac; margin-bottom: 10px; }
+.bigscore {
+  font-weight: 900; font-size: 52px; color: #ffd447;
+  text-shadow: 0 3px 0 #b4541e;
+  margin: 2px 0 2px;
+}
+.best { font-size: 14px; font-weight: 800; color: #9fd4ff; margin-bottom: 14px; letter-spacing: 1px; }
