@@ -69,6 +69,7 @@ window.R3D = (function () {
   let bikeG, bikeBody, riderG, wheels = [], trailerG, trailerDeck, trailerWheels = [];
   let stackRoot, teleGood, telePerf, tickA, tickB, strapA, strapB, strapF;
   let droneG, droneBody, droneRotors = [], droneClaw, droneRope, droneBeam, droneCarry;
+  let droneSlingL, droneSlingR;
   let rivalFloors = [], rivalTenants = [], rivalCrane = {}, rivalPlatform, rivalShadow, rivalBlock, rivalCable;
   let sunMesh, moonMesh, planetMesh, planetRing, auroraPlanes = [], nebulaSprites = [], stationG;
   let starsPts, shootPool = [], asteroidMeshes = [], ufoG, satMeshes = [];
@@ -76,7 +77,6 @@ window.R3D = (function () {
   let dashesInst = null, crossInst = null, farInst = null, far2Inst = null;
   let parkBodyInst = null, parkCabInst = null, trafBodyInst = null, trafCabInst = null;
   let poleInst = null, armInst = null, blobInst = null, wires = null, wheelsInst = null;
-  let webPool = [];            // frost web bridges
   let debrisPool = [];         // pooled parcel meshes for falling cargo
   let particles = null;        // THREE.Points for POOL particles
 
@@ -129,15 +129,75 @@ window.R3D = (function () {
 
   /* ------------------------ parcel construction ------------------------ */
   const PDIM = {
-    standard: { w: 64, d: 34, front: '#f0a63c', top: '#ffc568', side: '#c9801f', line: '#5b3413' },
-    fragile:  { w: 58, d: 34, front: '#c9a0f5', top: '#e2caff', side: '#9a6fd4', line: '#5b3a8f' },
-    explosive:{ w: 56, d: 34, front: '#f04a3e', top: '#ff8574', side: '#b92c22', line: '#5e0f0a' },
-    balloon:  { w: 50, d: 30, front: '#8fd07c', top: '#bdf3a4', side: '#5f9e4a', line: '#2f6e22' },
-    icecream: { w: 44, d: 30, front: '#e89a4e', top: '#ff9ecb', side: '#7c4a16', line: '#7c4a16' },
+    standard: { value: 10, w: 64, d: 34, front: '#f0a63c', top: '#ffc568', side: '#c9801f', line: '#5b3413' },
+    fragile:  { value: 20, w: 58, d: 34, front: '#c9a0f5', top: '#e2caff', side: '#9a6fd4', line: '#5b3a8f' },
+    explosive:{ value: 50, w: 56, d: 34, front: '#f04a3e', top: '#ff8574', side: '#b92c22', line: '#5e0f0a' },
+    balloon:  { value: 12, w: 50, d: 30, front: '#8fd07c', top: '#bdf3a4', side: '#5f9e4a', line: '#2f6e22' },
+    icecream: { value: 15, w: 44, d: 30, front: '#e89a4e', top: '#ff9ecb', side: '#7c4a16', line: '#7c4a16' },
   };
-  /* every boxed type is a full-height (48) crate so stacked levels stay in
-   * contact; PH=50 leaves a visible seam between crates */
-  const BOX_H = 48;
+  /* every boxed type is a flush-height crate (PH=50 level pitch, 0.2 working
+   * seam) so a stacked tower reads as one bonded object from any angle */
+  const BOX_H = 49.8;
+
+  /* frost treatment: desaturate + push a color toward ice white instead of a
+   * flat material swap, so the original parcel art stays readable inside a
+   * frozen clump */
+  function frostHex(hex, k) {
+    COL.set(hex).lerp(COL2.set('#eaf7ff'), k == null ? 0.45 : k);
+    const g = (COL.r + COL.g + COL.b) / 3;
+    COL.r = lerp(COL.r, g, 0.15); COL.g = lerp(COL.g, g, 0.15); COL.b = lerp(COL.b, g, 0.15);
+    return '#' + COL.getHexString();
+  }
+  let frostTex = null;
+  function frostTexture() {
+    if (frostTex) return frostTex;
+    const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+    const g = cv.getContext('2d');
+    g.fillStyle = 'rgba(228,243,255,0.24)'; g.fillRect(0, 0, 128, 128);   // ice haze
+    for (let i = 0; i < 34; i++) {           // packed-snow blotches
+      const x = Math.random() * 128, y = Math.random() * 128, r = 9 + Math.random() * 20;
+      const gr = g.createRadialGradient(x, y, 1, x, y, r);
+      gr.addColorStop(0, 'rgba(240,250,255,' + (0.55 + Math.random() * 0.2) + ')');
+      gr.addColorStop(1, 'rgba(240,250,255,0)');
+      g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill();
+    }
+    g.strokeStyle = 'rgba(255,255,255,0.6)'; g.lineWidth = 3;   // frost ridges
+    for (let i = 0; i < 5; i++) {
+      let x = Math.random() * 128, y = Math.random() * 128;
+      g.beginPath(); g.moveTo(x, y);
+      for (let s = 0; s < 3; s++) { x += (Math.random() - 0.5) * 60; y += (Math.random() - 0.5) * 60; g.lineTo(x, y); }
+      g.stroke();
+    }
+    g.strokeStyle = 'rgba(255,255,255,0.95)'; g.lineWidth = 2;  // frost cracks
+    for (let i = 0; i < 10; i++) {
+      let x = Math.random() * 128, y = Math.random() * 128;
+      g.beginPath(); g.moveTo(x, y);
+      for (let s = 0; s < 4; s++) { x += (Math.random() - 0.5) * 46; y += (Math.random() - 0.5) * 46; g.lineTo(x, y); }
+      g.stroke();
+    }
+    frostTex = new THREE.CanvasTexture(cv);
+    if ('colorSpace' in frostTex) frostTex.colorSpace = THREE.SRGBColorSpace; else frostTex.encoding = THREE.sRGBEncoding;
+    return frostTex;
+  }
+  /* small parcel value tag (the ice-cream cone has no crate face to print on) */
+  const tagTexCache = new Map();
+  function valueTagTexture(val) {
+    let t = tagTexCache.get(val);
+    if (t) return t;
+    const cv = document.createElement('canvas'); cv.width = 64; cv.height = 48;
+    const g = cv.getContext('2d');
+    g.fillStyle = '#fff6e6'; rr(g, 3, 3, 58, 42, 10); g.fill();
+    g.strokeStyle = '#8a5a2e'; g.lineWidth = 5; rr(g, 3, 3, 58, 42, 10); g.stroke();
+    g.fillStyle = '#26201a'; g.font = '900 30px system-ui, sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(String(val), 37, 25);
+    g.fillStyle = '#b6afa2'; g.beginPath(); g.arc(13, 24, 4.5, 0, TAU); g.fill();
+    g.strokeStyle = '#8a5a2e'; g.lineWidth = 2.5; g.beginPath(); g.arc(13, 24, 4.5, 0, TAU); g.stroke();
+    t = new THREE.CanvasTexture(cv);
+    if ('colorSpace' in t) t.colorSpace = THREE.SRGBColorSpace; else t.encoding = THREE.sRGBEncoding;
+    tagTexCache.set(val, t);
+    return t;
+  }
 
   /* near-side storefront row (street life on the camera side of the road) */
   const STORES = [];
@@ -187,8 +247,24 @@ window.R3D = (function () {
       const sco = at(ball(17, mat('#ff9ecb')), 0, 15, 0);
       sco.castShadow = true; g.add(sco);
       const ch = at(ball(4, mat('#e0244a')), 5, 26, 3); g.add(ch);
-      g.userData.frostables = [sco];
-      g.userData.frozenTint = [sco, cone];
+      /* waffle dish the cone stands on: keeps the level seated in the stack */
+      const dish = new THREE.Mesh(cylGeo, mat('#c98a5a'));
+      dish.scale.set(15, 3, 15); at(dish, 0, -26, 0); g.add(dish);
+      /* value tag: the cone+scatter mesh has no crate face to print on, so a
+       * small readable tag rides on the scoop, facing the camera */
+      const tag = new THREE.Mesh(new THREE.PlaneGeometry(22, 16),
+        new THREE.MeshBasicMaterial({ map: valueTagTexture(PDIM[type].value), transparent: true }));
+      at(tag, 16, 22, 18); tag.rotation.set(-0.25, -0.35, 0);
+      g.add(tag);
+      /* art-preserving frost: prebuilt tinted variants, not a flat swap */
+      g.userData.frostSwap = [
+        [sco, sco.material, mat(frostHex('#ff9ecb', 0.05))],
+        [cone, cone.material, mat(frostHex('#e89a4e', 0.12))],
+      ];
+      const frost = new THREE.Mesh(boxGeo, mat('#cfeeff', 't0.08'));
+      frost.scale.set(56, 64, 40); at(frost, 0, 3, 0);
+      frost.visible = false; g.add(frost);
+      g.userData.frost = frost;
     } else {
       const d = PDIM[type];
       const body = new THREE.Mesh(boxGeo, typeMats(type, false, null));
@@ -209,12 +285,15 @@ window.R3D = (function () {
         const cap = at(ball(7, mat('#eafaff')), 10, 32, 0);
         cap.scale.y = 5; cap.visible = false; g.add(cap);
         g.userData.defuseCap = cap; g.userData.fuse = fuse;
+        /* lit fuse spark: the in-hand explosive reads as a live bomb-crate */
+        const spark = at(ball(3.6, mat('#ffd447', 'e')), 10, 35, 0);
+        spark.visible = false; g.add(spark);
+        g.userData.spark = spark;
       }
       const frost = new THREE.Mesh(boxGeo, mat('#cfeeff', 't0.20'));
       frost.scale.set(d.w + 8, BOX_H + 6, d.d + 8);
       frost.visible = false; g.add(frost);
       g.userData.frost = frost;
-      g.userData.frozenTint = [body];
     }
     // insulated shell (fragile): translucent protective wrap
     const shell = new THREE.Mesh(boxGeo, mat('#dff4ff', 't0.28'));
@@ -242,14 +321,39 @@ window.R3D = (function () {
     slot.g = buildParcel(item.type);
     slot.type = item.type; slot.key = key;
     stackRoot.add(slot.g);
-    if (slot.g.userData.frost) slot.g.userData.frost.visible = !!(item.frozen && item.type !== 'icecream');
+    if (slot.g.userData.frost) slot.g.userData.frost.visible = !!item.frozen;
     if (slot.g.userData.defuseCap) slot.g.userData.defuseCap.visible = !!item.defused;
+    if (slot.g.userData.spark) slot.g.userData.spark.visible = item.type === 'explosive' && !item.defused;
     if (slot.g.userData.shell) slot.g.userData.shell.visible = !!item.insulated;
-    if (item.frozen && slot.g.userData.frozenTint) {
-      for (const m of slot.g.userData.frozenTint) {
-        if (m.material && !m.material.map) m.material = mat('#aee6ff');
-      }
+    /* art-preserving frost: tinted variants replace the flat #aee6ff swap */
+    if (slot.g.userData.frostSwap) {
+      for (const sw of slot.g.userData.frostSwap) sw[0].material = item.frozen ? sw[2] : sw[1];
     }
+  }
+
+  /* shared frost clump shells: one translucent white ice block wrapping each
+   * contiguous frozen run, so a fused clump reads as a single bonded mass */
+  const clumpShells = [];
+  function clumpShell(i) {
+    if (!clumpShells[i]) {
+      const g = new THREE.Group();
+      const blk = new THREE.Mesh(boxGeo, new THREE.MeshLambertMaterial({
+        map: frostTexture(), transparent: true, opacity: 0.55, depthWrite: false, color: '#eef8ff',
+      }));
+      blk.renderOrder = 6;
+      const fill = new THREE.Mesh(boxGeo, mat('#e6f1fb', 't0.25'));
+      fill.scale.set(0.94, 0.97, 0.94);
+      fill.renderOrder = 5;
+      const rim = new THREE.LineSegments(new THREE.EdgesGeometry(boxGeo),
+        new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7 }));
+      rim.renderOrder = 7;
+      g.add(blk); g.add(fill); g.add(rim);
+      g.visible = false;
+      g.userData = { blk, rim, run: '', born: -9 };
+      stackRoot.add(g);
+      clumpShells[i] = g;
+    }
+    return clumpShells[i];
   }
 
   /* debris pool: falling / floating parcels */
@@ -258,16 +362,6 @@ window.R3D = (function () {
     const s = debrisPool[i];
     if (!s.g) { s.g = buildParcel('standard'); s.g.visible = false; scene.add(s.g); }
     return s;
-  }
-
-  /* frost web bridge between two frozen neighbours */
-  function webBridge(i) {
-    if (!webPool[i]) {
-      const m = new THREE.Mesh(boxGeo, mat('#d7f2ff', 't0.8'));
-      m.visible = false; stackRoot.add(m);
-      webPool[i] = m;
-    }
-    return webPool[i];
   }
 
   /* =========================== construction =========================== */
@@ -516,7 +610,10 @@ window.R3D = (function () {
       if (s.roof === 0) { const ac = new THREE.Mesh(boxGeo, mat('#8a92a2')); ac.scale.set(12, 7, 10); at(ac, s.w * 0.2, s.h + 3.5, 0); g.add(ac); }
       else if (s.roof === 1) { const tk = new THREE.Mesh(cylGeo, mat('#6a7280')); tk.scale.set(6, 11, 6); at(tk, -s.w * 0.22, s.h + 5.5, 0); g.add(tk); }
       else { const par = new THREE.Mesh(boxGeo, mat(STORE_TONES[s.tone])); par.scale.set(s.w, 5, 46); at(par, 0, s.h + 2.5, 0); g.add(par); }
-      g.position.z = 312; cityG.add(g);
+      /* smaller and pulled back from the camera: street life, not foreground
+       * clutter crowding the frame */
+      g.scale.set(0.72, 0.72, 0.72);
+      g.position.z = 268; cityG.add(g);
       worldG.userData.stores.push({ g, s });
     }
 
@@ -895,11 +992,14 @@ window.R3D = (function () {
       droneBody.add(rotor); droneRotors.push(rotor);
     }
     droneRope = tube(0, 0, 0, 0, -60, 0, 1.2, mat('#39404c')); droneG.add(droneRope);
+    /* sling ropes: the carried parcel hangs from the claw as a crate */
+    droneSlingL = tube(-10, -94, 0, -20, -72, 0, 1.4, mat('#6b4318')); droneG.add(droneSlingL);
+    droneSlingR = tube(10, -94, 0, 20, -72, 0, 1.4, mat('#6b4318')); droneG.add(droneSlingR);
     droneClaw = new THREE.Group(); droneG.add(droneClaw);
     const c1 = tube(-6, 0, 0, -10, -12, 0, 2.2, mat('#8a5a2e')); droneClaw.add(c1);
     const c2 = tube(6, 0, 0, 10, -12, 0, 2.2, mat('#8a5a2e')); droneClaw.add(c2);
     droneCarry = buildParcel('standard'); droneCarry.visible = false; droneG.add(droneCarry);
-    droneBeam = new THREE.Mesh(new THREE.ConeGeometry(26, 1, 4, 1, true), new THREE.MeshBasicMaterial({ color: 0xffd447, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide }));
+    droneBeam = new THREE.Mesh(new THREE.ConeGeometry(19, 1, 4, 1, true), new THREE.MeshBasicMaterial({ color: 0xffd447, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide }));
     droneBeam.visible = false; scene.add(droneBeam);
   }
 
@@ -1139,23 +1239,46 @@ window.R3D = (function () {
         strapF.rotation.z = -SIM.angle;
       } else strapF.visible = false;
     } else { strapA.visible = strapB.visible = strapF.visible = false; }
-    /* frost web between adjacent frozen parcels */
-    let wi = 0;
-    for (let i = 1; i < n && wi < webPool.length + 6; i++) {
-      if (!SIM.stack[i].frozen || !SIM.stack[i - 1].frozen) continue;
-      const a = stackSlots[i - 1].g.position, b = stackSlots[i].g.position;
-      const br = webBridge(wi++);
-      br.visible = true;
-      const dx = b.x - a.x, dy = b.y - a.y;
-      const len = Math.hypot(dx, dy) + 8;
-      br.scale.set(len, 2.6, 6);
-      br.position.set((a.x + b.x) / 2, (a.y + b.y) / 2, 8);
-      br.rotation.z = Math.atan2(dy, dx);
-      br.material.opacity = 0.7 + 0.3 * Math.sin(SIM.t * 3 + i * 2);
+    /* one shared translucent ice block per contiguous frozen run */
+    let si = 0;
+    const cbA = Math.cos(-SIM.angle), sbA = Math.sin(-SIM.angle);
+    for (let i = 0; i < n;) {
+      if (!SIM.stack[i].frozen) { i++; continue; }
+      let j = i;
+      while (j + 1 < n && SIM.stack[j + 1].frozen) j++;
+      const sh = clumpShell(si++);
+      const runKey = i + ':' + j;
+      if (sh.userData.run !== runKey) { sh.userData.run = runKey; sh.userData.born = SIM.t; }
+      let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, hz = 0;
+      for (let k2 = i; k2 <= j; k2++) {
+        const t2 = SIM.stack[k2].type, d2 = PDIM[t2];
+        const e = t2 === 'icecream' ? { hx: 23, y0: 28, y1: 36, hz: 18 }
+          : t2 === 'balloon' ? { hx: d2.w / 2 + 2, y0: 26, y1: 50, hz: d2.d / 2 + 3 }
+          : { hx: d2.w / 2 + 2, y0: 26, y1: 27, hz: d2.d / 2 + 3 };
+        const p = stackSlots[k2].g.position;
+        for (const [lx, ly] of [[-e.hx, -e.y0], [e.hx, -e.y0], [-e.hx, e.y1], [e.hx, e.y1]]) {
+          const wx = p.x + lx * cbA - ly * sbA;
+          const wy = p.y + lx * sbA + ly * cbA;
+          if (wx < minX) minX = wx; if (wx > maxX) maxX = wx;
+          if (wy < minY) minY = wy; if (wy > maxY) maxY = wy;
+        }
+        if (e.hz > hz) hz = e.hz;
+      }
+      const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+      const sx2 = (maxX - minX) + 10, sy2 = (maxY - minY) + 10, sz2 = hz * 2 + 8;
+      /* 'FROZEN' sheen: the block pops brighter and slightly oversized the
+       * moment the clump bonds, then settles into steady translucent frost */
+      const age = SIM.t - sh.userData.born;
+      const pop = age < 0.5 ? 1 - age / 0.5 : 0;
+      sh.visible = true;
+      sh.userData.blk.opacity = 0.55 + pop * 0.3 + 0.04 * Math.sin(SIM.t * 2.6 + si * 1.7);
+      sh.userData.rim.material.opacity = 0.55 + pop * 0.45;
+      const ps = 1 + pop * 0.06;
+      sh.scale.set(sx2 * ps, sy2 * ps, sz2 * ps);
+      sh.position.set(cx, cy, 0);
+      i = j + 1;
     }
-    for (let i = wi; i < webPool.length; i++) webPool[i].visible = false;
-    if (webPool.length > wi) { /* extras stay hidden */ }
-    while (webPool.length < wi) { webBridge(webPool.length); }
+    for (; si < clumpShells.length; si++) clumpShells[si].visible = false;
   }
 
   function syncTelegraph() {
@@ -1183,7 +1306,7 @@ window.R3D = (function () {
     return VW / 2 + Math.sin(SIM.swingPhase) * amp;
   }
   function syncDrone() {
-    if (!SIM.running && !SIM.parcel) { droneG.visible = false; droneBeam.visible = false; droneCarry.visible = false; return; }
+    if (!SIM.running && !SIM.parcel) { droneG.visible = false; droneBeam.visible = false; droneCarry.visible = false; droneSlingL.visible = droneSlingR.visible = false; return; }
     droneG.visible = true;
     let dx = clawX();
     if (SIM.incoming > 0) dx = lerp(VW + 80, clawX(), 1 - clamp(SIM.incoming, 0, 1));
@@ -1199,6 +1322,7 @@ window.R3D = (function () {
     droneRope.position.y = -(ropeLen / 2) - 10;
     droneClaw.position.y = -(clawY - baseY) + 14;
     const carrying = !!(SIM.parcel && SIM.incoming <= 0);
+    droneSlingL.visible = droneSlingR.visible = carrying;
     const key = carrying ? SIM.parcel.type + '|0|' : '';
     if (carrying) {
       if (droneCarry.userData.type !== SIM.parcel.type) {
@@ -1208,14 +1332,21 @@ window.R3D = (function () {
       }
       droneCarry.visible = true;
       droneCarry.position.y = -(clawY - baseY) + 2;
-      droneCarry.rotation.z = Math.sin(SIM.swingPhase) * 0.28;
+      /* gentle pendulum sway: the parcel hangs as a crate, not a flag */
+      droneCarry.rotation.z = Math.sin(SIM.swingPhase) * 0.12;
+      if (droneCarry.userData.spark) {
+        const fs = 1 + 0.35 * Math.sin(SIM.t * 21);
+        droneCarry.userData.spark.scale.setScalar(3.6 * fs);
+        droneCarry.userData.spark.visible = true;
+      }
     } else droneCarry.visible = false;
     /* landing light beam toward the stack top */
     if (carrying && SIM.stack.length > 0) {
       let acc = 0;
       for (const s of SIM.stack) acc += s.offset;
       const tx = acc, ty = STACK_BASE + SIM.stack.length * PH;
-      const cxw = WX(dx), cyw = WY(clawY);
+      /* beam starts below the carried crate: no pole through the parcel */
+      const cxw = WX(dx), cyw = WY(clawY - 30);
       droneBeam.visible = true;
       const hgt = Math.max(20, cyw - ty);
       droneBeam.scale.set(1, hgt, 1);
@@ -1314,10 +1445,13 @@ window.R3D = (function () {
         s.g = buildParcel(d.type);
         scene.add(s.g);
         s.key = key;
-        if (s.g.userData.frost) s.g.userData.frost.visible = !!(d.frozen && d.type !== 'icecream');
+        if (s.g.userData.frost) s.g.userData.frost.visible = !!d.frozen;
         if (s.g.userData.defuseCap) s.g.userData.defuseCap.visible = !!d.defused;
+        if (s.g.userData.spark) s.g.userData.spark.visible = d.type === 'explosive' && !d.defused;
         if (s.g.userData.shell) s.g.userData.shell.visible = !!d.insulated;
-        if (d.frozen && s.g.userData.frozenTint) for (const m of s.g.userData.frozenTint) if (m.material && !m.material.map) m.material = mat('#aee6ff');
+        if (s.g.userData.frostSwap) {
+          for (const sw of s.g.userData.frostSwap) sw[0].material = d.frozen ? sw[2] : sw[1];
+        }
       }
       s.g.visible = true;
       s.g.position.set(WX(d.x), WY(d.y), 24);
@@ -1370,7 +1504,9 @@ window.R3D = (function () {
     const depth = SIM.depth;
     const st = clamp((depth - 0.62) / 0.38, 0, 1);
     const cl = clamp((depth - 0.2) / 0.42, 0, 1);
-    const cityA = clamp(1 - depth / 0.42, 0, 1);
+    /* keep the street grounded under the bike for the whole city tier; only
+     * let the city drop away once the cloud sea has taken over (depth 0.38+) */
+    const cityA = clamp(1 - (depth - 0.38) / 0.16, 0, 1);
     const f1 = clamp(depth / 0.3, 0, 1), f2 = clamp((depth - 0.3) / 0.7, 0, 1);
 
     /* sky + fog + light */
@@ -1523,7 +1659,7 @@ window.R3D = (function () {
     for (const it of worldG.userData.stores) {
       const s = it.s;
       it.g.position.x = wrap(s.x - d, 1106) - 380;
-      putBlob(it.g.position.x, 312, s.w * 0.8, 48);
+      putBlob(it.g.position.x, 268, s.w * 0.72, 40);
     }
     /* parked cars along the near curb */
     let wi = 0;
@@ -1706,23 +1842,39 @@ window.R3D = (function () {
     const topW = STACK_BASE + n * PH;
     const norm = clamp((SIM.speed - 6) / 8, 0, 1);
     const drift = Math.sin(SIM.t * 0.5) * 10 * (0.4 + norm * 0.6);
-    /* below ~7 crates the gentle legacy framing is lush and already inside
-     * the safe rect; from 7 up switch to the fitted camera (the exponential
-     * position smoothing turns the switch into one smooth swoosh) */
-    let d, lookY;
-    if (n >= 7) {
-      const T = topW + 210;                  // world top extent kept visible
-      d = Math.max(1684, 1.8706 * T);        // camera offset magnitude
-      lookY = 0.3437 * (d * 0.9503);
-    } else {
-      d = clamp(760 + (topW - STACK_BASE) * 0.62, 760, 2500);
-      if (camera.aspect < 0.75) d *= 1.16;
-      lookY = clamp((40 + topW) * 0.5, 120, 1500);
+    /* Grounded follow camera. Keep the eye near street level for every stack
+     * height and solve the horizontal distance so the rig base projects near
+     * y=690 and the tower top + drone claw near y=230 (clear of HUD). A low
+     * eye looking up avoids the high-angle "diorama" reveal of the city when
+     * the stack grows. */
+    let topX = 0;
+    for (let i = 0; i < n; i++) topX += SIM.stack[i].offset;
+    const topExt = topW + 210;
+    const cy = clamp(168 + topW * 0.045, 168, 340);
+    const lookY = cy + topW * 0.45 + 10;
+    const lx = 70 + drift;
+    let lo = 620, hi = 12000;
+    const savedX = camera.position.x, savedY = camera.position.y, savedZ = camera.position.z;
+    const savedFov = camera.fov;
+    if (Math.abs(camera.fov - 50) > 0.01) { camera.fov = 50; camera.updateProjectionMatrix(); }
+    for (let i = 0; i < 16; i++) {
+      const d = (lo + hi) * 0.5;
+      camera.position.set(lx - d * 0.14, cy, d * 0.94);
+      camera.lookAt(lx, lookY, 0);
+      camera.updateMatrixWorld(true);
+      V3.set(topX, topExt, 0).project(camera);
+      const ty = ((1 - (V3.y + 1) / 2)) * H / DS;
+      V3.set(0, 0, 0).project(camera);
+      const by = ((1 - (V3.y + 1) / 2)) * H / DS;
+      if (ty < 230 || by > 690) lo = d; else hi = d;
     }
-    d *= 1 - SIM.zoomPunch * 0.35;
-    lookT.set(70 + drift, lookY, 0);
+    camera.position.set(savedX, savedY, savedZ);
+    if (Math.abs(camera.fov - savedFov) > 0.01) { camera.fov = savedFov; camera.updateProjectionMatrix(); }
+    camera.lookAt(look);
+    const d = hi * 1.02 * (1 - SIM.zoomPunch * 0.35);
+    lookT.set(lx, lookY, 0);
     look.lerp(lookT, 1 - Math.exp(-6 * dt));
-    V1.set(look.x - d * 0.14, look.y + d * 0.30, d * 0.94);
+    V1.set(look.x - d * 0.14, cy, d * 0.94);
     if (SIM.shakeT > 0) {
       const m = SIM.shakeMag * clamp(SIM.shakeT / 0.3, 0, 1) * 2.2;
       V1.x += rnd(-m, m); V1.y += rnd(-m, m) * 0.6;
@@ -1768,7 +1920,14 @@ window.R3D = (function () {
       dpr: renderer.getPixelRatio(), lowMode,
       calls: renderer.info.render.calls, tris: renderer.info.render.triangles,
       fps: Math.round(SIM ? SIM.fps : 0),
-      dbg: { depth: +SIM.depth.toFixed(2), city: cityG.visible, cityY: Math.round(cityG.position.y), dist: Math.round(camera.position.z) },
+      dbg: {
+        depth: +SIM.depth.toFixed(2), city: cityG.visible, cityY: Math.round(cityG.position.y), dist: Math.round(camera.position.z),
+        /* frost clump shells: stack-space AABBs of every visible ice block */
+        clumps: clumpShells.filter(s => s.visible).map(s => ({
+          x: +s.position.x.toFixed(1), y: +s.position.y.toFixed(1),
+          w: +s.scale.x.toFixed(1), h: +s.scale.y.toFixed(1), d: +s.scale.z.toFixed(1),
+        })),
+      },
     };
   }
 

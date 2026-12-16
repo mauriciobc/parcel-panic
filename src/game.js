@@ -453,6 +453,7 @@ const G = {
   hold: null, preview: null,
   leanHold: null,          // lean(v) hook: held lean until lean(0) clears it
   hintDefuse: false, hintFreeze: false, lastPop: '',
+  feed: null, hint: null,  // HUD banner slots (race feed / teach hints)
   stack: [],             // {type,value,offset,frozen,squash,bob}
   debris: [],            // falling parcels
   camOff: 0, shakeT: 0, shakeMag: 0,
@@ -483,6 +484,18 @@ let popIdx = 0;
 function popup(x, y, txt, col, size) {
   const p = POPS[popIdx]; popIdx = (popIdx + 1) % POPS.length;
   p.on = true; p.x = x; p.y = y; p.txt = txt; p.col = col; p.life = 0.9; p.max = 0.9; p.size = size || 20;
+  G.lastPop = txt;
+}
+
+/* HUD banners: solid high-contrast pills anchored below the top HUD, for
+ * race-feed beats and teach hints that must never sit behind the tilt meter
+ * or fade against the skyline */
+function showFeed(txt, col, dur) {
+  G.feed = { txt, col, t: dur || 2.4, max: dur || 2.4 };
+  G.lastPop = txt;
+}
+function showHint(txt, col, dur) {
+  G.hint = { txt, col, t: dur || 3.4, max: dur || 3.4 };
   G.lastPop = txt;
 }
 
@@ -566,6 +579,7 @@ function resetRun() {
   G.debris.length = 0; G.camOff = 0; G.shakeT = 0; G.freezeClumps = 0; G.bumpTimer = 2; G.detachCd = 0;
   G.milestone = 500; G.nextForced = null;
   G.leanHold = null; G.hintDefuse = false; G.hintFreeze = false; G.lastPop = '';
+  G.feed = null; G.hint = null;
   G.depth = 0; G.intensity = 0.35; G.zoomPunch = 0; G.drift = 0;
   G.flashT = 0; G.passFlash = 0; G.ringPulse = 0; G.scorePulse = 0;
   G.rival = {
@@ -659,7 +673,7 @@ function attach(d) {
       for (const s of run) s.frozen = true;
       item.frozen = true;
       burst(ax, ay, 18, () => spawnP(ax + rnd(-34, 34), ay + rnd(-24, 24), rnd(-70, 70), rnd(-150, -30), 0.8, rnd(2, 5), '#bff0ff', 60, 0, rnd(-4, 4)));
-      popup(ax, ay - 30, allIce ? 'FUSED +30' : 'FROZEN +30', '#7fe3ff', 20);
+      popup(ax, ay - 66, allIce ? 'FUSED +30' : 'FROZEN +30', '#7fe3ff', 20);
       G.bonus += 30;
       AUDIO.freezeSfx(); buzz([10, 30, 10]);
     }
@@ -864,8 +878,7 @@ function updateRival(dt, pn) {
     G.passFlash = 1;
     G.flashT = 0.18; G.flashCol = '#ffe9a0';
     G.zoomPunch = Math.max(G.zoomPunch, 0.05);
-    const pn2 = G.stack.length;
-    popup(VW / 2, RACK_Y + G.camOff - (pn2 + 2) * PARCEL_H, 'PASSED ' + r.name + ' +200', '#ffd447', 27);
+    showFeed('PASSED ' + r.name + ' +200', '#ffd447', 2.4);
     const ty = rivalTopY(G.camOff);
     burst(rivalCX(), ty, 18, () => spawnP(rivalCX() + rnd(-40, 40), ty + rnd(-14, 10), rnd(-110, 110), rnd(-170, -40), 0.8, rnd(2.5, 4.5), ['#ffd447', '#4ee3a5', '#7fc4ff', '#ff9d6a'][(Math.random() * 4) | 0], 90, 1, rnd(-8, 8)));
     AUDIO.fanfare(); buzz([20, 50, 20, 50, 40]);
@@ -1017,14 +1030,14 @@ function update(dt) {
       const hasClump = G.stack.some(s => s.frozen);
       if (hasClump && nxt.type === 'explosive' && !G.hintDefuse) {
         G.hintDefuse = true;
-        popup(VW / 2, RACK_Y + G.camOff - (G.stack.length + 1) * PARCEL_H - 20, 'DEFUSER! DROP IT ON ICE', '#9fe8ff', 21);
+        showHint('DEFUSER! DROP IT ON ICE', '#9fe8ff', 3.4);
         AUDIO.pop();
       }
       const nn = G.stack.length;
       if (nxt.type === 'icecream' && !G.hintFreeze && nn >= 2 && !G.stack[nn - 1].frozen &&
           G.stack[nn - 1].type === G.stack[nn - 2].type) {
         G.hintFreeze = true;
-        popup(VW / 2, RACK_Y + G.camOff - (nn + 1) * PARCEL_H - 20, 'ICE CREAM FREEZES PAIRS', '#9fe8ff', 20);
+        showHint('ICE CREAM FREEZES PAIRS', '#9fe8ff', 3.2);
         AUDIO.pop();
       }
     }
@@ -1099,6 +1112,8 @@ function update(dt) {
   G.zoomPunch *= Math.exp(-4.5 * dt);
   G.ringPulse = Math.max(0, G.ringPulse - dt * 3);
   G.scorePulse = Math.max(0, G.scorePulse - dt * 4);
+  if (G.feed) { G.feed.t -= dt; if (G.feed.t <= 0) G.feed = null; }
+  if (G.hint) { G.hint.t -= dt; if (G.hint.t <= 0) G.hint = null; }
   G.passFlash = Math.max(0, G.passFlash - dt * 1.1);
   if (G.flashT > 0) G.flashT -= dt;
 
@@ -1147,7 +1162,13 @@ function drawPopups() {
     cx2.translate(wp.x, wp.y);
     cx2.scale(sc, sc);
     cx2.font = '900 ' + p.size + 'px system-ui, sans-serif';
-    cx2.lineWidth = 5; cx2.strokeStyle = 'rgba(20,28,44,0.85)';
+    /* solid backing pill: text never fades semi-transparent into buildings */
+    const tw = cx2.measureText(p.txt).width;
+    cx2.fillStyle = 'rgba(14,24,42,0.92)';
+    rr(cx2, -tw / 2 - 11, -p.size * 0.82, tw + 22, p.size * 1.64, Math.min(11, p.size * 0.55));
+    cx2.fill();
+    cx2.strokeStyle = 'rgba(255,255,255,0.3)'; cx2.lineWidth = 2; cx2.stroke();
+    cx2.lineWidth = 4; cx2.strokeStyle = 'rgba(20,28,44,0.9)';
     cx2.strokeText(p.txt, 0, 0);
     cx2.fillStyle = p.col;
     cx2.fillText(p.txt, 0, 0);
@@ -1272,6 +1293,7 @@ function drawHUD() {
       cx2.beginPath(); cx2.moveTo(sx, sy); cx2.lineTo(sx + 26 + G.speed, sy); cx2.stroke();
     }
   }
+  drawBanners();
   drawRouteInset();
 }
 
@@ -1374,14 +1396,43 @@ function drawRace() {
   cx2.fillRect(gx - 1.5, py - 4, 3, 9);
   cx2.strokeStyle = 'rgba(20,28,44,0.9)';
   cx2.strokeRect(gx - 5, py - 4, 10, 9);
+  // labels in solid pills anchored clear of the gauge frame (never clipped)
   cx2.font = '900 9px system-ui, sans-serif';
+  roundChip(gx - 2, gy + gh + 6, 34, 17, 8, 'rgba(14,24,42,0.95)', '#ffd447');
   cx2.fillStyle = '#ffd447';
-  cx2.fillText('RACE', gx + 8, gy + gh + 14);
+  cx2.fillText('RACE', gx + 15, gy + gh + 15);
   if (G.passFlash > 0) {
     cx2.font = '900 11px system-ui, sans-serif';
+    roundChip(gx - 3, gy - 24, 42, 19, 9, 'rgba(14,24,42,0.95)', '#ffd447');
     cx2.fillStyle = '#ffd447';
-    cx2.fillText('PASS!', gx + 8, py - 14);
+    cx2.fillText('PASS!', gx + 18, gy - 14);
   }
+}
+
+/* race-feed / teach-hint banners: solid pills below the top HUD, clear of the
+ * tilt meter cluster (its pointer reaches ~y98) and of the skyline */
+function drawBanners() {
+  cx2.textAlign = 'center'; cx2.textBaseline = 'middle';
+  const banner = (b, y, size, left) => {
+    if (!b) return;
+    const a = clamp(b.t / 0.35, 0, 1);                 // fade out at the end
+    const age = b.max - b.t;
+    const sc = age < 0.15 ? 0.75 + (age / 0.15) * 0.25 : 1;
+    cx2.globalAlpha = a;
+    cx2.save();
+    cx2.translate(left ? 16 : VW / 2, y);
+    cx2.scale(sc, sc);
+    cx2.textAlign = left ? 'left' : 'center';
+    cx2.font = '900 ' + size + 'px system-ui, sans-serif';
+    const w = cx2.measureText(b.txt).width;
+    roundChip(left ? 0 : -w / 2 - 13, -size * 0.9, w + 26, size * 1.8, 11, 'rgba(14,24,42,0.95)', b.col);
+    cx2.fillStyle = b.col;
+    cx2.fillText(b.txt, left ? 13 : 0, 1);
+    cx2.restore();
+    cx2.globalAlpha = 1;
+  };
+  banner(G.feed, 120, 20, false);
+  banner(G.hint, G.feed ? 158 : 120, 17, true);
 }
 
 let muteRect = { x: 12, y: 14, w: 44, h: 44 };

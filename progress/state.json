@@ -1,9 +1,9 @@
 {
-  "updated": "2026-12-15T20:20:00Z",
+  "updated": "2026-12-15T21:25:00Z",
   "goal": "Endless-runner tower-balancing mobile game; delivery biker; parcel types with rules; bar = Tower Bloxx (Symbian, 2005).",
   "bar": "Tower Bloxx Deluxe (Xbox 360 XBLA, 2009) \u2014 store screenshots + 15m real gameplay; Symbian build as secondary.",
-  "phase": "R6: fused-clump render fix + legibility/composition",
-  "round": "6",
+  "phase": "R7: split-scale tower framing (keep biker/road 1:1) + carried-parcel clarity + idle bumps + route minimap",
+  "round": "7",
   "rounds": [
     {
       "title": "R1 \u2014 v1 vs Deluxe",
@@ -42,17 +42,23 @@
       "shot": "/rounds/v5-world/w1-street.png"
     },
     {
-      "title": "R5 \u2014 world presentation",
-      "note": "Concept fully green; camera verified to 60. Bar wins on clump rendering + composition.",
-      "verdict": "bar wins",
-      "shot": "/rounds/v5-world/w1-street.png"
+      "title": "R6 \u2014 frost clump + grounded camera",
+      "note": "Shared frost shell with art, 15 label, solid popups/feed, declutter; camera grounded low-eye fit; city stays under road until cloud tier. Fit 7/10/25/41/60 \u2713.",
+      "verdict": "",
+      "shot": "/rounds/v7-beauty/b1.png"
     },
     {
-      "title": "R6 \u2014 frost clump/legibility",
-      "note": "Shared ice-block shell, art-preserving frost, 15 label, popup/hint legibility, composition declutter.",
+      "title": "R6 \u2014 frost clump + grounded camera",
+      "note": "Concept green; frost block/legibility/grounded street verified. Bar wins: tall-stack diorama.",
+      "verdict": "bar wins",
+      "shot": "/rounds/v7-beauty/b1.png"
+    },
+    {
+      "title": "R7 \u2014 split-scale framing",
+      "note": "Close camera 1:1 bike/road; compressed tower spine + full-size top parcels/carried; ROUTE minimap; explosive clarity; idle bumps.",
       "verdict": "",
       "shot": ""
     }
   ],
-  "verdict": "R5: bar wins (concept fully green). Gap: fused ice-cream clump renders as detached blue blobs; plus missing 15 label, clipped DEFUSER/popups, clutter. R6: shared frost block, art-preserving tint, labels/legibility, composition."
+  "verdict": "R6: concept green, bar wins. Gap: tall-stack diorama shrinks bike to 2-3px at 25+/60. R7: fixed close camera, tower vertically compressed above base, top/carried at parcel scale, ROUTE minimap, carried explosive distinct, idle bump perturbation."
 }
