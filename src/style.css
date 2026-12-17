@@ -67,6 +67,7 @@ html, body {
   border-radius: 14px; padding: 10px 12px; margin-bottom: 16px;
 }
 .howto b { color: #ffd447; }
+@media (pointer: coarse) { .howto .keys { display: none; } } /* no keyboard on phones */
 .cta {
   font-weight: 900; font-size: 21px; letter-spacing: 1px;
   color: #1c2b12;

@@ -1,4 +1,4 @@
-/* Tower Run R4 — WebGL 3D presentation layer (Three.js r152, vendored, local only).
+/* Parcel Panic R4 — WebGL 3D presentation layer (Three.js r152, vendored, local only).
  * Renders the v3 simulation (game.js G state) as a low-poly cartoon 3D scene:
  * bike + visible rider + two-wheel cargo trailer with strapped parcels, 3D city,
  * biome escalation (city -> cloud sea -> aurora/space), rival tower with crane,

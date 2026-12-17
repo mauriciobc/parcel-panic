@@ -1,4 +1,4 @@
-/* Tower Run — Parcel Panic. v4
+/* Parcel Panic. v4
  * Portrait arcade: endless delivery run with the tower strapped to a cargo
  * trailer towed by a motorcycle + rider. WebAudio synth, no network, no
  * external assets.
@@ -59,6 +59,42 @@ const TYPES = {
   explosive:{ value: 50, w: 0.14, name: 'EXPLOSIVE' },
 };
 const TYPE_KEYS = Object.keys(TYPES);
+/* localStorage keys (the game was called Tower Run before) */
+const STORE = { best: 'parcelpanic.best', seen: 'parcelpanic.seen' };
+/* teach each type once, ever: a short line the first time it is on the claw */
+const TEACH = {
+  /* 25 characters max: the pill must clear the multiplier ring */
+  fragile:   { txt: 'FRAGILE: CRACKS EASILY', col: '#e3b7ff' },
+  icecream:  { txt: 'ICE CREAM: DROP ON A PAIR', col: '#b5f2ff' },
+  balloon:   { txt: 'BALLOON: LIGHTENS TOWER', col: '#a8f0a0' },
+  explosive: { txt: 'TNT: TIPS OFF = ALL GO', col: '#ff9a7a' },
+};
+const TEACH_READ = 1.8;   // s on screen before a lesson counts as seen
+const HINT_GUARD = 2.0;   // s a lesson is protected from other hints
+const SEEN = new Set();
+function loadSeen() {
+  try { for (const t of JSON.parse(localStorage.getItem(STORE.seen) || '[]')) SEEN.add(t); } catch (e) { /* ignore */ }
+}
+function markSeen(t) {
+  SEEN.add(t);
+  try { localStorage.setItem(STORE.seen, JSON.stringify([...SEEN])); } catch (e) { /* private mode */ }
+}
+/* shown when the hint slot is free, so it never hides a synergy hint; it
+ * counts as seen only after TEACH_READ s on screen (a lesson cut short by
+ * another hint comes back the next time that type is on the claw) */
+function teachTypes() {
+  const p = G.parcel;
+  if (!p || G.incoming > 0 || G.hint || SEEN.has(p.type) || !TEACH[p.type]) return;
+  showHint(TEACH[p.type].txt, TEACH[p.type].col, 3.2);
+  G.hint.teach = p.type;
+  if (p.type === 'icecream') G.hintFreeze = true; // the lesson already says it
+  AUDIO.pop();
+}
+/* other hints wait while a fresh lesson is on screen */
+function hintFree() {
+  const h = G.hint;
+  return !h || !h.teach || h.max - h.t >= HINT_GUARD;
+}
 
 function pickType() {
   let r = Math.random(), acc = 0;
@@ -603,7 +639,7 @@ function gameOver(reason) {
   G.over = true; G.running = false; G.overReason = reason;
   G.overAt = performance.now(); // taps right after the loss must not skip the score screen
   G.best = Math.max(G.best, Math.floor(G.scoreF + G.bonus));
-  try { localStorage.setItem('towerrun.best', String(G.best)); } catch (e) { /* private mode */ }
+  try { localStorage.setItem(STORE.best, String(G.best)); } catch (e) { /* private mode */ }
   AUDIO.gameover(); buzz(220);
   overReason.textContent = reason;
   overScore.textContent = String(Math.floor(G.scoreF + G.bonus));
@@ -1101,20 +1137,21 @@ function update(dt) {
         G.detachCd = 0.35;
       }
     }
+    teachTypes();
     // synergy teach hints (once per run, in the player's terms)
     const nxt = G.parcel || G.hold || G.preview;
     if (nxt) {
       const hasClump = G.stack.some(s => s.frozen);
-      if (hasClump && nxt.type === 'explosive' && !G.hintDefuse) {
+      if (hasClump && nxt.type === 'explosive' && !G.hintDefuse && hintFree()) {
         G.hintDefuse = true;
         showHint('DEFUSER! DROP IT ON ICE', '#9fe8ff', 3.4);
         AUDIO.pop();
       }
       const nn = G.stack.length;
-      if (nxt.type === 'icecream' && !G.hintFreeze && nn >= 2 && !G.stack[nn - 1].frozen &&
+      if (nxt.type === 'icecream' && !G.hintFreeze && hintFree() && nn >= 2 && !G.stack[nn - 1].frozen &&
           G.stack[nn - 1].type === G.stack[nn - 2].type) {
         G.hintFreeze = true;
-        showHint('ICE CREAM FREEZES PAIRS', '#9fe8ff', 3.2);
+        showHint('PAIR ON TOP: ICE CREAM!', '#9fe8ff', 3.2);
         AUDIO.pop();
       }
     }
@@ -1214,7 +1251,11 @@ function update(dt) {
   G.ringPulse = Math.max(0, G.ringPulse - dt * 3);
   G.scorePulse = Math.max(0, G.scorePulse - dt * 4);
   if (G.feed) { G.feed.t -= dt; if (G.feed.t <= 0) G.feed = null; }
-  if (G.hint) { G.hint.t -= dt; if (G.hint.t <= 0) G.hint = null; }
+  if (G.hint) {
+    G.hint.t -= dt;
+    if (G.hint.teach && G.running && !G.over && !SEEN.has(G.hint.teach) && G.hint.max - G.hint.t >= TEACH_READ) markSeen(G.hint.teach);
+    if (G.hint.t <= 0) G.hint = null;
+  }
   G.passFlash = Math.max(0, G.passFlash - dt * 1.1);
   if (G.flashT > 0) G.flashT -= dt;
 
@@ -1567,7 +1608,10 @@ function drawTints() {
 let pointer = { down: false, x0: 0, y0: 0, x: 0, y: 0, t0: 0, dragged: false };
 /* gesture tuning (design px / ms): a tap drops, a sideways drag leans, a
  * quick downward swipe tosses the crate; anything in between does nothing */
-const GESTURE = { tapMs: 350, tapSlop: 18, dragX: 12, swipeDy: 60, swipeMs: 600, swipeRatio: 1.3 };
+/* tap: a press shorter than tapMs that stays within dragX sideways and
+ * tapSlop down drops (a slow or slightly wobbly tap used to become a lean
+ * and lose the drop). Lean grows from 0 once past dragX, with no jump. */
+const GESTURE = { tapMs: 600, tapSlop: 18, dragX: 16, swipeDy: 60, swipeMs: 600, swipeRatio: 1.3 };
 let dragLean = 0, keyLean = 0;
 function firstGesture() {
   AUDIO.init(); AUDIO.resume();
@@ -1592,7 +1636,7 @@ cv.addEventListener('pointermove', e => {
   if (!pointer.dragged && dy > GESTURE.tapSlop && dy > Math.abs(dx) * GESTURE.swipeRatio) { dragLean = 0; return; } // a downward swipe never leans
   if (Math.abs(dx) > GESTURE.dragX) pointer.dragged = true;
   if (pointer.dragged) {
-    dragLean = clamp(dx / 85, -1, 1);
+    dragLean = clamp(Math.sign(dx) * Math.max(0, Math.abs(dx) - GESTURE.dragX) / 75, -1, 1);
   }
 }, { passive: false });
 function pointerEnd(e) {
@@ -1702,7 +1746,11 @@ window.__game = api;
 
 /* ============================== main loop ========================== */
 let last = performance.now(), fpsEma = 60;
-try { G.best = parseInt(localStorage.getItem('towerrun.best') || '0', 10) || 0; } catch (e) { /* ignore */ }
+try {
+  // keep the best score saved under the old name (Tower Run)
+  G.best = parseInt(localStorage.getItem(STORE.best) || localStorage.getItem('towerrun.best') || '0', 10) || 0;
+} catch (e) { /* ignore */ }
+loadSeen();
 
 function frame(now) {
   let dt = (now - last) / 1000;

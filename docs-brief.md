@@ -1,4 +1,4 @@
-# BRIEF — Tower Run (working title)
+# BRIEF — Parcel Panic (was Tower Run, working title)
 
 Goal: a portrait mobile arcade game: endless runner + tower balancing. You are a delivery biker; parcels stack on the bike's rear rack and the stack must stay balanced. Tilt too far and parcels fall off the top. Parcel types carry values and special rules (explosive = big points but clears the stack if dropped; ice cream = fuses same-type parcels; etc.). Touch-first, one thumb, in the polished arcade idiom of flagship 2000s mobile games.
 

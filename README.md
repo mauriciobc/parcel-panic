@@ -1,4 +1,4 @@
-# Tower Run — Parcel Panic
+# Parcel Panic
 
 An endless delivery run with a tower to balance. Ride, drop parcels onto the trailer stack, and counter-lean before the top parcel tips off. Every parcel type changes the decision: fragile cracks, ice cream freezes same-type runs, balloons lift, explosives pay big until one falls.
 
@@ -8,6 +8,7 @@ An endless delivery run with a tower to balance. Ride, drop parcels onto the tra
 
 - **Tap / Space** — release the swinging parcel
 - **Drag left/right** — lean and counterbalance (mouse drag, arrow keys)
+- **Swipe down / Down arrow** — toss the crate on the claw (3 per run)
 - **M** — mute
 
 Portrait mobile first (390×844); works on desktop. Three.js is vendored locally; no network calls, no external assets.
