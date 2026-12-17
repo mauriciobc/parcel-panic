@@ -54,6 +54,7 @@ await page.waitForTimeout(900);
 for (let i = 0; i < 8; i++) {
   await page.evaluate(() => window.__game.spawn('standard'));
   await page.waitForFunction(() => window.__game.state().parcel && window.__game.state().parcel.type === 'standard', null, { timeout: 4000 }).catch(() => {});
+  await page.waitForFunction(() => { const s = window.__game.state(); return s.incoming <= 0 && Math.abs(s.clawX - s.stackX) < 18; }, null, { timeout: 6000 }).catch(() => {});
   await page.evaluate(() => window.__game.drop());
   await page.waitForTimeout(760);
 }

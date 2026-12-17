@@ -17,11 +17,17 @@ await page.waitForFunction(() => window.__game && window.__game.ready, null, { t
 await page.evaluate(() => window.__game.start());
 await page.waitForTimeout(500);
 async function land(type) {
-  await page.evaluate(t => window.__game.spawn(t), type);
-  await page.waitForFunction(t => window.__game.state().parcel && window.__game.state().parcel.type === t, type, { timeout: 5000 }).catch(() => {});
-  await page.evaluate(() => window.__game.drop());
-  await page.waitForFunction(() => window.__game.state().parcel === null, null, { timeout: 4000 }).catch(() => {});
-  await page.waitForTimeout(750);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await page.waitForFunction(() => window.__game.state().incoming <= 0, null, { timeout: 6000 }).catch(() => {});
+    const n0 = (await page.evaluate(() => window.__game.state())).stack.length;
+    await page.evaluate(t => window.__game.spawn(t), type);
+    await page.waitForFunction(t => window.__game.state().parcel && window.__game.state().parcel.type === t, type, { timeout: 5000 });
+    await page.waitForFunction(() => { const s = window.__game.state(); return s.incoming <= 0 && Math.abs(s.clawX - s.stackX) < 10; }, null, { timeout: 8000 }).catch(() => {});
+    await page.evaluate(() => window.__game.drop());
+    await page.waitForFunction(() => window.__game.state().parcel === null, null, { timeout: 4000 }).catch(() => {});
+    await page.waitForTimeout(800);
+    if ((await page.evaluate(() => window.__game.state())).stack.length > n0) return;
+  }
 }
 
 // ---- fused 3+ run (3 ice creams bond over the standard base) ----
@@ -36,18 +42,22 @@ await page.waitForTimeout(700);
 const st = await page.evaluate(() => window.__game.state());
 await page.screenshot({ path: `${OUT}/f1-clump-steady.png` });
 
-// assertion: every frozen slot center sits inside a shell AABB (stack space)
+// assertion: every frozen slot center sits inside a shell AABB, checked in the
+// split-scale DISPLAY space the shells actually wrap (identity at low stacks)
 const STACK_BASE = 79, PH = 50;
+const dbg = await page.evaluate(() => window.R3D.info().dbg);
+const disp = dbg.disp || null;
+const M = s => !disp || disp.S >= disp.F - 0.01 ? s
+  : (s >= disp.hCut && disp.hCut < disp.F ? disp.S - (disp.F - s) : disp.sLow * s);
 const frozen = [];
 let acc = 0;
 st.stack.forEach((s, i) => {
   acc += s.offset;
-  const h = (i + 0.5) * PH;
+  const h = M((i + 0.5) * PH);
   frozen.push({ i, type: s.type, frozen: !!s.frozen,
     x: acc * Math.cos(st.angle) + h * Math.sin(st.angle),
     y: h * Math.cos(st.angle) - acc * Math.sin(st.angle) });
 });
-const dbg = await page.evaluate(() => window.R3D.info().dbg);
 const shells = dbg.clumps || [];
 const shellCheck = frozen.filter(c => c.frozen).map(c => ({
   i: c.i, type: c.type,

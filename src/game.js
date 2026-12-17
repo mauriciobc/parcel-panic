@@ -437,7 +437,6 @@ function buzz(pattern) {
 /* ============================== state ============================== */
 const PARCEL_W = 64, PARCEL_H = 50;
 const RACK_Y = 690;            // design-space rack top (world y=0 here)
-const ROAD_Y = 706;
 const PXM = 14;                // world pixels per meter
 const THFALL = 0.30;           // tilt (rad) where the top parcel detaches
 const THHARD = 0.55;           // instant collapse
@@ -458,6 +457,7 @@ const G = {
   debris: [],            // falling parcels
   camOff: 0, shakeT: 0, shakeMag: 0,
   freezeClumps: 0, bumpTimer: 2, detachCd: 0,
+  bumpWarn: 0, bumpKick: 0, bumpDir: 1,
   t: 0, fps: 60, milestone: 500,
   nextForced: null,
   // v2: spectacle + escalation
@@ -470,20 +470,24 @@ const G = {
 const POOL = [];
 for (let i = 0; i < 380; i++) POOL.push({ on: false, x: 0, y: 0, vx: 0, vy: 0, r: 0, vr: 0, life: 0, max: 1, size: 3, col: '#fff', grav: 0, shape: 0 });
 let poolIdx = 0;
-function spawnP(x, y, vx, vy, life, size, col, grav, shape, vr) {
+function spawnP(x, y, vx, vy, life, size, col, grav, shape, vr, raw) {
   const p = POOL[poolIdx]; poolIdx = (poolIdx + 1) % POOL.length;
   p.on = true; p.x = x; p.y = y; p.vx = vx; p.vy = vy; p.life = life; p.max = life;
   p.size = size; p.col = col; p.grav = grav || 0; p.shape = shape || 0; p.r = 0; p.vr = vr || 0;
+  p.raw = !!raw;
 }
-function burst(x, y, n, fn) { for (let i = 0; i < n; i++) fn(i); }
+function burst(x, y, n, fn, raw) {
+  for (let i = 0; i < n; i++) { POOL[poolIdx].raw = !!raw; fn(i); }
+}
 
 /* ---------- popups (pooled) ---------- */
 const POPS = [];
 for (let i = 0; i < 18; i++) POPS.push({ on: false, x: 0, y: 0, txt: '', col: '#fff', life: 0, max: 1, size: 20 });
 let popIdx = 0;
-function popup(x, y, txt, col, size) {
+function popup(x, y, txt, col, size, raw) {
   const p = POPS[popIdx]; popIdx = (popIdx + 1) % POPS.length;
   p.on = true; p.x = x; p.y = y; p.txt = txt; p.col = col; p.life = 0.9; p.max = 0.9; p.size = size || 20;
+  p.raw = !!raw;
   G.lastPop = txt;
 }
 
@@ -561,10 +565,6 @@ const STATION = { x: 220, y: 208 };
 const SKY_CITY = [[86, 164, 235], [141, 206, 246], [205, 238, 255]];
 const SKY_CLOUD = [[36, 110, 205], [90, 158, 226], [168, 214, 246]];
 const SKY_SPACE = [[6, 9, 34], [19, 15, 58], [43, 27, 88]];
-function colMix3(c1, c2, c3, f1, f2) {
-  const a = [0, 1, 2].map(i => Math.round(lerp(lerp(c1[i], c2[i], f1), c3[i], f2)));
-  return 'rgb(' + a[0] + ',' + a[1] + ',' + a[2] + ')';
-}
 
 /* ============================ run control ========================== */
 const RIVAL_NAMES = ['KOSTEY', 'MAYA', 'BRUNO', 'ZAZA', 'OTTO', 'LU'];
@@ -577,6 +577,7 @@ function resetRun() {
   G.hold = nextParcel(); G.preview = nextParcel();
   G.stack = [{ type: 'standard', value: 10, offset: 0, frozen: false, squash: 0, bob: 0 }];
   G.debris.length = 0; G.camOff = 0; G.shakeT = 0; G.freezeClumps = 0; G.bumpTimer = 2; G.detachCd = 0;
+  G.bumpWarn = 0; G.bumpKick = 0; G.bumpDir = 1;
   G.milestone = 500; G.nextForced = null;
   G.leanHold = null; G.hintDefuse = false; G.hintFreeze = false; G.lastPop = '';
   G.feed = null; G.hint = null;
@@ -622,11 +623,11 @@ function droneBaseY() {
   return clamp(top - 300, 178, 620);
 }
 function clawX() {
-  const amp = 120 * (0.72 + clamp((G.speed - 6) / 10, 0, 1) * 0.35);
+  const amp = 82 * (0.72 + clamp((G.speed - 6) / 10, 0, 1) * 0.35);
   return VW / 2 + Math.sin(G.swingPhase) * amp;
 }
 function clawVX() {
-  const amp = 120 * (0.72 + clamp((G.speed - 6) / 10, 0, 1) * 0.35);
+  const amp = 82 * (0.72 + clamp((G.speed - 6) / 10, 0, 1) * 0.35);
   return Math.cos(G.swingPhase) * amp * (2.2 + G.speed * 0.08);
 }
 
@@ -635,7 +636,7 @@ function drop() {
   if (!G.parcel || G.incoming > 0) return;
   const x = clawX(), y = droneBaseY() + 96;
   G.debris.push({
-    x, y, vx: clawVX() * 0.35, vy: 40, rot: Math.sin(G.swingPhase) * 0.5, vr: clawVX() * 0.001,
+    x, y, vx: clawVX() * 0.1, vy: 40, rot: Math.sin(G.swingPhase) * 0.5, vr: clawVX() * 0.001,
     type: G.parcel.type, value: G.parcel.value, kind: 'falling', frozen: false,
   });
   G.parcel = null;
@@ -673,7 +674,7 @@ function attach(d) {
       for (const s of run) s.frozen = true;
       item.frozen = true;
       burst(ax, ay, 18, () => spawnP(ax + rnd(-34, 34), ay + rnd(-24, 24), rnd(-70, 70), rnd(-150, -30), 0.8, rnd(2, 5), '#bff0ff', 60, 0, rnd(-4, 4)));
-      popup(ax, ay - 66, allIce ? 'FUSED +30' : 'FROZEN +30', '#7fe3ff', 20);
+      popup(ax, ay - 66, allIce ? 'FUSED +30' : 'FROZEN +30', '#b5f2ff', 21);
       G.bonus += 30;
       AUDIO.freezeSfx(); buzz([10, 30, 10]);
     }
@@ -828,18 +829,21 @@ function explode(x, y) {
 /* ============================ rival tower =========================== */
 const RIV_FH = 42;              // rival floor height
 const RIV_W = 96;               // 1.5x parcel width
-function rivalCX() { return VW - 84; }
-/* floating tier: as the camera rides high the rival lifts off on a hover
- * platform so the race stays visible in every biome — no fade, clamped
- * base, floors compacted when the tower is very tall */
-function rivalFloating() { return G.camOff > 32; }
-function rivalFloorH() {
-  const r = G.rival;
-  if (!r || !rivalFloating()) return RIV_FH;
-  return clamp((VH * 0.72) / Math.max(1, r.count), 15, RIV_FH);
+function rivalCX() { return 168 + (VW / 2 - 14); }   // matches R3D rival world x
+/* The rival tower top rides just above the player's DISPLAYED top so the
+ * race marker stays in frame at every stack height (render3d syncs the same
+ * geometry); floors compact once the full-scale tower would overflow it. */
+function rivalCapH() {
+  return (window.R3D && R3D.disp ? 79 + (R3D.disp.S || 0) : RACK_Y) + 90;
 }
-function rivalBaseS(cam) { return Math.min(ROAD_Y + (cam === undefined ? G.camOff : cam) + 4, VH - 96); }
-function rivalTopY(cam) { return rivalBaseS(cam) - G.rival.count * rivalFloorH(); }
+function rivalFloorH() {
+  const eff = rivalEff();
+  const grounded = eff * RIV_FH + 8;
+  const cap = rivalCapH();
+  return grounded <= cap ? RIV_FH : clamp((cap - 8) / Math.max(1, eff), 8, RIV_FH);
+}
+function rivalTopH() { return Math.min(rivalEff() * RIV_FH + 8, rivalCapH()); }
+function rivalTopY(cam) { return 769 + (cam === undefined ? G.camOff : cam) - rivalTopH(); }
 
 function rivalEff() { return G.rival.count + (G.rival.adding ? 1 : 0); }
 
@@ -853,7 +857,7 @@ function updateRival(dt, pn) {
       r.adding = false; r.count++;
       const bx = rivalCX(), by = rivalTopY(G.camOff);
       if (by > -40 && by < VH + 40) {
-        burst(bx, by, 8, () => spawnP(bx + rnd(-30, 30), by + rnd(-6, 8), rnd(-60, 60), rnd(-90, -20), 0.5, rnd(2, 3.5), '#d8e6f2', 200, 0, rnd(-5, 5)));
+        burst(bx, by, 8, () => spawnP(bx + rnd(-30, 30), by + rnd(-6, 8), rnd(-60, 60), rnd(-90, -20), 0.5, rnd(2, 3.5), '#d8e6f2', 200, 0, rnd(-5, 5)), true);
       }
       AUDIO.crane();
     }
@@ -880,11 +884,11 @@ function updateRival(dt, pn) {
     G.zoomPunch = Math.max(G.zoomPunch, 0.05);
     showFeed('PASSED ' + r.name + ' +200', '#ffd447', 2.4);
     const ty = rivalTopY(G.camOff);
-    burst(rivalCX(), ty, 18, () => spawnP(rivalCX() + rnd(-40, 40), ty + rnd(-14, 10), rnd(-110, 110), rnd(-170, -40), 0.8, rnd(2.5, 4.5), ['#ffd447', '#4ee3a5', '#7fc4ff', '#ff9d6a'][(Math.random() * 4) | 0], 90, 1, rnd(-8, 8)));
+    burst(rivalCX(), ty, 18, () => spawnP(rivalCX() + rnd(-40, 40), ty + rnd(-14, 10), rnd(-110, 110), rnd(-170, -40), 0.8, rnd(2.5, 4.5), ['#ffd447', '#4ee3a5', '#7fc4ff', '#ff9d6a'][(Math.random() * 4) | 0], 90, 1, rnd(-8, 8)), true);
     AUDIO.fanfare(); buzz([20, 50, 20, 50, 40]);
   } else if (pn + 1 < eff && r.passed) {
     r.passed = false;
-    popup(rivalCX(), rivalTopY(G.camOff) - 36, r.name + ' AHEAD!', '#ff9d94', 17);
+    popup(rivalCX(), rivalTopY(G.camOff) - 36, r.name + ' AHEAD!', '#ff9d94', 17, true);
   }
 }
 /* ============================== update ============================= */
@@ -979,16 +983,16 @@ function update(dt) {
     const L = Math.min(4, n);
     for (let i = n - L; i < n; i++) mean += G.stack[i].offset;
     mean /= L;
-    const bias = clamp(mean / 35, -1, 1) * 0.42 * (0.5 + 0.5 * Math.min(n, 8) / 8);
-    const leanT = G.leanIn * (0.7 + 1.1 * Math.abs(G.leanIn));
+    const bias = clamp(mean / 30, -1, 1) * 0.60 * (0.5 + 0.5 * Math.min(n, 8) / 8);
+    const leanT = G.leanIn * (0.9 + 1.4 * Math.abs(G.leanIn));
     // self-righting spring: strong center, weak brink plateau, none past the threshold
     const a = Math.abs(G.angle);
     let k;
-    if (a < 0.27) k = 3.4 * (1 - 0.3 * Math.min(n, 12) / 12) * (1 - 0.7 * Math.abs(G.leanIn));
-    else if (a < 0.30) k = 0.9;
+    if (a < 0.27) k = 2.3 * (1 - 0.3 * Math.min(n, 12) / 12) * (1 - 0.7 * Math.abs(G.leanIn));
+    else if (a < 0.30) k = 0.45;
     else k = 0;
-    let damp = 2.2 + Math.min(1, G.freezeClumps * 0.25); // ice cream fusion stiffens the stack
-    if (a > 0.19 && a < 0.30) damp = 4.2;               // brink brake: teeter at the edge
+    let damp = 2.0 + Math.min(1, G.freezeClumps * 0.25); // ice cream fusion stiffens the stack
+    if (a > 0.19 && a < 0.30) damp = 2.6;               // brink brake: teeter at the edge
     // automation only: while the lean(v) hook holds, firm the pendulum so the
     // angle settles fast and stays put for deterministic captures. Real
     // pointer/keyboard lean never sets leanHold and is untouched.
@@ -997,12 +1001,28 @@ function update(dt) {
     }
     G.omega += (gTorq * (Math.sin(G.angle) - Math.sin(bias)) - leanT - damp * G.omega) * dt;
     G.omega += -G.angle * k * dt;
-    // road bumps
+    // road bumps (telegraphed): a striped hump slides in with the road during
+    // the warn window, then a small fair kick rocks the pendulum even while
+    // idle — visible tension, never an instant loss from a random shock
     G.bumpTimer -= dt * (0.6 + norm * 0.8);
     if (G.bumpTimer <= 0) {
       G.bumpTimer = 1.6 + Math.random() * 1.6;
-      G.omega += rnd(-1, 1) * (0.08 + G.speed * 0.006) * (1 + n * 0.03);
+      G.bumpWarn = 0.9; G.bumpDir = Math.random() < 0.5 ? -1 : 1;
     }
+    if (G.bumpWarn > 0) {
+      G.bumpWarn -= dt;
+      if (G.bumpWarn <= 0) {
+        G.bumpWarn = 0;
+        const kick = (0.10 + G.speed * 0.008) * (1 + Math.min(n, 20) * 0.02) * G.bumpDir;
+        const room = clamp((0.24 - Math.abs(G.angle)) / 0.12, 0.25, 1);
+        G.omega += kick * room;
+        G.bumpKick = 1;
+        AUDIO.land(0.15); buzz(8);
+        const bx2 = 40 + (VW / 2 - 14), gy2 = 769 + G.camOff;
+        burst(bx2, gy2 - 8, 6, () => spawnP(bx2 + rnd(-24, 24), gy2 - 6, rnd(-60, 60), rnd(-120, -30), 0.5, rnd(2, 4), '#cfc4ae', 200, 0, rnd(-6, 6)));
+      }
+    }
+    G.bumpKick = Math.max(0, G.bumpKick - dt * 4);
     G.omega = clamp(G.omega, -3, 3);
     // taller stack = more inertia: heavier to start, heavier to stop
     G.angle += G.omega * dt / (1 + Math.min(n, 12) * 0.05);
@@ -1080,7 +1100,25 @@ function update(dt) {
     if (d.x < -90 || d.x > VW + 90) { G.debris.splice(i, 1); continue; }
     if (d.kind === 'falling') {
       const ty = RACK_Y + G.camOff - (G.stack.length + 0.5) * PARCEL_H;
-      if (d.y >= ty) { attach(d); continue; }
+      if (d.y >= ty) {
+        /* support rule: a parcel whose center is past the edge of the one
+         * below topples off instead of snapping onto the pile */
+        const ax = stackTopX(G.stack.length - 1);
+        if (G.stack.length > 0 && Math.abs(d.x - ax) > PARCEL_W * 0.55) {
+          const dir = Math.sign(d.x - ax) || 1;
+          G.combo = 0;
+          G.omega += dir * 0.16;
+          G.shakeT = 0.22; G.shakeMag = 3;
+          AUDIO.fall(); buzz(40);
+          if (d.type === 'explosive' && !d.defused) {
+            explode(ax + dir * 30, ty);
+            G.debris.splice(i, 1);
+            continue;
+          }
+          popup(d.x, ty - 26, 'MISSED!', '#ffb3ac', 18);
+          d.kind = 'lost'; d.vx = dir * 130; d.vy = -90; d.vr = dir * rnd(2, 4);
+        } else { attach(d); continue; }
+      }
     }
     if (d.y > groundY - 10) {
       if (d.defused) {
@@ -1117,10 +1155,10 @@ function update(dt) {
   G.passFlash = Math.max(0, G.passFlash - dt * 1.1);
   if (G.flashT > 0) G.flashT -= dt;
 
-  // birds
+  // birds (more frequent while the mid-sky band needs life at 6-14 crates)
   birdTimer -= dt;
   if (birdTimer <= 0) {
-    birdTimer = rnd(4, 9);
+    birdTimer = (G.stack.length >= 6 && G.stack.length <= 14 && !G.over) ? rnd(1.6, 3.6) : rnd(4, 9);
     const b = birds.find(b => !b.on);
     if (b) { b.on = true; b.x = -40; b.y = rnd(90, 260); b.vx = rnd(40, 80); b.t = 0; }
   }
@@ -1154,8 +1192,11 @@ function drawPopups() {
     const a = clamp(p.life / p.max, 0, 1);
     const age = p.max - p.life;
     const sc = age < 0.16 ? 0.5 + (age / 0.16) * 0.65 : 1.15 - Math.min(1, (age - 0.16) / 0.14) * 0.15;
-    // anchor was stored in design-with-cam space; project its world point
-    const wp = R3D.project(p.x - (VW / 2 - 14), (RACK_Y + 79) + G.camOff - (p.y - (1 - a) * 34), 24);
+    // anchor stored in design-with-cam space; project through the split-scale
+    // display mapping so popups ride the compressed tower, not the sim top
+    const hRaw = (RACK_Y + 79) + G.camOff - p.y;
+    const hy = p.raw ? hRaw : (R3D.dispW ? R3D.dispW(hRaw) : hRaw);
+    const wp = R3D.project(p.x - (VW / 2 - 14), hy + (1 - a) * 34, 24);
     if (!wp.vis) continue;
     cx2.globalAlpha = a;
     cx2.save();
@@ -1243,21 +1284,14 @@ function drawHUD() {
   cx2.closePath(); cx2.fill();
   cx2.fillStyle = '#26201a';
   cx2.fillRect(mx + half - 1, my - 3, 2, mh + 6);
-  // next parcel preview — always populated (never '...'), top-right mirroring the mute button.
-  // the DEFUSE telegraph lives INSIDE this chip (cyan pulse) so it can never
-  // collide with the distance pill below it
+  // next parcel preview — always populated (never '...'), top-right mirroring
+  // the mute button. The chip always says NEXT; the DEFUSE telegraph is
+  // anchored to the carried explosive itself (see the pill below) so it can
+  // never look like a label for the preview box.
   const nxr = VW - 74, nyr = mTop;
-  const defuseReady = G.stack.some(s => s.frozen) && (G.parcel || G.hold)?.type === 'explosive';
-  roundChip(nxr, nyr, 62, 62, 14, defuseReady ? 'rgba(12,52,74,0.85)' : 'rgba(16,28,48,0.72)',
-    defuseReady ? '#9fe8ff' : '#ffd447');
+  roundChip(nxr, nyr, 62, 62, 14, 'rgba(16,28,48,0.72)', '#ffd447');
   cx2.font = '900 10px system-ui, sans-serif';
-  if (defuseReady) {
-    cx2.globalAlpha = 0.7 + 0.3 * Math.sin(G.t * 7);
-    cx2.fillStyle = '#d5f4ff'; cx2.fillText('❄ DEFUSE', nxr + 31, nyr + 10);
-    cx2.globalAlpha = 1;
-  } else {
-    cx2.fillStyle = '#ffd447'; cx2.fillText('NEXT', nxr + 31, nyr + 10);
-  }
+  cx2.fillStyle = '#ffd447'; cx2.fillText('NEXT', nxr + 31, nyr + 10);
   const pv = G.preview || G.hold || G.parcel;
   if (pv) {
     cx2.save();
@@ -1272,8 +1306,23 @@ function drawHUD() {
   }
   // chained multiplier ring (Deluxe-style), right side under NEXT
   drawMultRing(VW - 43, nyr + 92, 25);
-  // altitude / race gauge (left edge)
-  drawRace();
+  // ROUTE altitude gauge (left edge): tiers, height ticks, you vs rival
+  drawRoute();
+  // DEFUSE telegraph belongs to the carried explosive: pill pinned just above
+  // the carried crate in world space, never beside the NEXT preview
+  const defuseReady = G.stack.some(s => s.frozen) && G.parcel?.type === 'explosive' && G.incoming <= 0;
+  if (defuseReady && R3D.ok && R3D.carryScreen) {
+    const cs = R3D.carryScreen();
+    if (cs.vis) {
+      const pu = 0.7 + 0.3 * Math.sin(G.t * 7);
+      cx2.globalAlpha = pu;
+      roundChip(cs.x - 46, cs.y - 11, 92, 24, 11, 'rgba(12,52,74,0.92)', '#9fe8ff');
+      cx2.font = '900 12px system-ui, sans-serif';
+      cx2.fillStyle = '#d5f4ff';
+      cx2.fillText('❄ DEFUSE', cs.x, cs.y + 1);
+      cx2.globalAlpha = 1;
+    }
+  }
   // stack count
   roundChip(12, VH - 52, 114, 34, 12, 'rgba(16,28,48,0.72)', '#ffd447');
   cx2.font = '900 16px system-ui, sans-serif';
@@ -1294,49 +1343,6 @@ function drawHUD() {
     }
   }
   drawBanners();
-  drawRouteInset();
-}
-
-/* route inset: a mini live view of the biker + road so the route stays
- * readable when the camera rides high with a tall stack */
-function drawRouteInset() {
-  if (G.camOff <= 300 || !G.running || G.over) return;
-  const w = 96, h = 74, x = VW - w - 12, y = VH - h - 64;
-  cx2.save();
-  roundChip(x, y, w, h, 12, 'rgba(16,28,48,0.78)', '#ffd447');
-  rr(cx2, x + 3, y + 3, w - 6, h - 6, 9); cx2.clip();
-  const ry = y + h - 22;
-  const f1 = clamp(G.depth / 0.3, 0, 1), f2 = clamp((G.depth - 0.3) / 0.7, 0, 1);
-  cx2.fillStyle = colMix3(SKY_CITY[1], SKY_CLOUD[1], SKY_SPACE[1], f1, f2);
-  cx2.fillRect(x, y, w, h);
-  cx2.fillStyle = '#66b95c'; cx2.fillRect(x, ry - 12, w, 12);
-  cx2.fillStyle = '#4a4f5c'; cx2.fillRect(x, ry, w, h);
-  cx2.fillStyle = '#f4f6fa';
-  const off = (G.dist * PXM) % 30;
-  for (let mx = x - off; mx < x + w + 30; mx += 30) cx2.fillRect(mx, ry + 8, 14, 3);
-  const bx = x + w / 2, tilt = clamp(G.angle, -0.6, 0.6) * 0.6;
-  cx2.save();
-  cx2.translate(bx, ry);
-  cx2.rotate(tilt * 0.5);
-  for (const wx of [-13, 13]) {
-    cx2.fillStyle = '#2b2f38';
-    cx2.beginPath(); cx2.arc(wx, 3, 6, 0, TAU); cx2.fill();
-    cx2.fillStyle = '#c7ccd6';
-    cx2.beginPath(); cx2.arc(wx, 3, 3.4, 0, TAU); cx2.fill();
-    cx2.strokeStyle = '#6a7280'; cx2.lineWidth = 1.5;
-    cx2.beginPath(); cx2.moveTo(wx - 3, 3); cx2.lineTo(wx + 3, 3); cx2.stroke();
-  }
-  cx2.strokeStyle = '#e8544a'; cx2.lineWidth = 3; cx2.lineCap = 'round';
-  cx2.beginPath(); cx2.moveTo(-13, 3); cx2.lineTo(0, -6); cx2.lineTo(13, 3); cx2.stroke();
-  cx2.fillStyle = '#f2b98c';
-  cx2.beginPath(); cx2.arc(4, -12, 3.4, 0, TAU); cx2.fill();
-  cx2.fillStyle = '#e8544a';
-  cx2.beginPath(); cx2.arc(4, -13, 4, Math.PI * 0.95, Math.PI * 2.05); cx2.fill();
-  cx2.restore();
-  cx2.restore();
-  cx2.font = '900 9px system-ui, sans-serif'; cx2.textAlign = 'center'; cx2.textBaseline = 'middle';
-  cx2.fillStyle = '#ffd447';
-  cx2.fillText('ROUTE', x + w / 2, y + 9);
 }
 
 function drawMultRing(x, y, R) {
@@ -1365,13 +1371,36 @@ function drawMultRing(x, y, R) {
   }
 }
 
-/* race gauge: live ladder vs the rival tower (gold parcel = you, red = rival) */
-function drawRace() {
-  const gx = 16, gy = 240, gh = 300;
+/* ROUTE altitude gauge: height read while the tower renders compressed.
+ * Tier bands follow the real biome ramp (city / cloud / space), height ticks
+ * every 10 crates give the absolute read, gold crate = you, red = rival. */
+function drawRoute() {
+  const gx = 14, gy = 238, gw = 20, gh = 300;
   const eff = G.rival ? rivalEff() : 0;
-  const maxF = Math.max(20, G.stack.length + 2, eff + 2);
+  const maxF = Math.max(24, G.stack.length + 3, eff + 3);
   const yF = n => gy + gh - clamp(n / maxF, 0, 1) * gh;
-  roundChip(gx, gy, 17, gh, 8, 'rgba(16,28,48,0.72)', '#ffd447');
+  roundChip(gx, gy, gw, gh, 8, 'rgba(16,28,48,0.72)', '#ffd447');
+  // tier bands: depth(n) = ((n-3)/9)^1.25 crosses 0.2 (cloud) and 0.62 (space)
+  const tierN = d => 3 + 9 * Math.pow(d, 1 / 1.25);
+  const nCloud = tierN(0.2), nSpace = tierN(0.62);
+  const band = (n0, n1, col) => {
+    const y1 = Math.max(gy, yF(n0)), y0 = Math.min(gy + gh, yF(n1));
+    if (y0 < y1 - 0.5) { cx2.fillStyle = col; cx2.fillRect(gx + 2, y0, gw - 4, y1 - y0); }
+  };
+  band(0, nCloud, 'rgba(84,217,119,0.30)');
+  band(nCloud, nSpace, 'rgba(126,196,255,0.30)');
+  band(nSpace, 1e6, 'rgba(140,110,230,0.30)');
+  // height ticks every 10 crates
+  cx2.font = '800 8px system-ui, sans-serif';
+  cx2.textAlign = 'right';
+  for (let t = 10; t <= maxF; t += 10) {
+    const ty = yF(t);
+    cx2.fillStyle = 'rgba(230,240,255,0.75)';
+    cx2.fillRect(gx - 1, ty, 4, 1.5);
+    cx2.fillText(String(t), gx - 3, ty);
+  }
+  cx2.textAlign = 'center';
+  // player progress fill
   const fh = clamp(G.stack.length / maxF, 0, 1) * gh;
   if (fh > 2) {
     const ag = cx2.createLinearGradient(0, gy + gh, 0, gy);
@@ -1379,28 +1408,28 @@ function drawRace() {
     ag.addColorStop(0.6, '#ffd447');
     ag.addColorStop(1, '#b58cff');
     cx2.fillStyle = ag;
-    rr(cx2, gx + 3, gy + gh - fh, 11, fh, 4); cx2.fill();
+    rr(cx2, gx + 6, gy + gh - fh, 8, fh, 4); cx2.fill();
   }
   // rival marker: tiny two-crate tower on the right column
   const ey = yF(eff);
   cx2.fillStyle = '#ff6a5e';
-  cx2.fillRect(gx + 9, ey - 1, 8, 5);
-  cx2.fillRect(gx + 10, ey - 6, 6, 4);
+  cx2.fillRect(gx + 12, ey - 1, 8, 5);
+  cx2.fillRect(gx + 13, ey - 6, 6, 4);
   cx2.strokeStyle = 'rgba(20,28,44,0.9)'; cx2.lineWidth = 1.5;
-  cx2.strokeRect(gx + 9, ey - 6, 8, 10);
+  cx2.strokeRect(gx + 12, ey - 6, 8, 10);
   // player marker: gold crate with a tape stripe on the left
   const py = yF(G.stack.length);
   cx2.fillStyle = '#ffd447';
-  cx2.fillRect(gx - 5, py - 4, 10, 9);
+  cx2.fillRect(gx - 2, py - 4, 10, 9);
   cx2.fillStyle = 'rgba(255,255,255,0.85)';
-  cx2.fillRect(gx - 1.5, py - 4, 3, 9);
+  cx2.fillRect(gx + 1.5, py - 4, 3, 9);
   cx2.strokeStyle = 'rgba(20,28,44,0.9)';
-  cx2.strokeRect(gx - 5, py - 4, 10, 9);
+  cx2.strokeRect(gx - 2, py - 4, 10, 9);
   // labels in solid pills anchored clear of the gauge frame (never clipped)
   cx2.font = '900 9px system-ui, sans-serif';
-  roundChip(gx - 2, gy + gh + 6, 34, 17, 8, 'rgba(14,24,42,0.95)', '#ffd447');
+  roundChip(gx - 2, gy + gh + 6, 40, 17, 8, 'rgba(14,24,42,0.95)', '#ffd447');
   cx2.fillStyle = '#ffd447';
-  cx2.fillText('RACE', gx + 15, gy + gh + 15);
+  cx2.fillText('ROUTE', gx + 18, gy + gh + 15);
   if (G.passFlash > 0) {
     cx2.font = '900 11px system-ui, sans-serif';
     roundChip(gx - 3, gy - 24, 42, 19, 9, 'rgba(14,24,42,0.95)', '#ffd447');
@@ -1563,6 +1592,9 @@ const api = {
       angle: +G.angle.toFixed(4),
       stack: G.stack.map(s => ({ type: s.type, value: s.value, offset: +s.offset.toFixed(2), frozen: !!s.frozen, defused: !!s.defused, insulated: !!s.insulated })),
       parcel: G.parcel ? { type: G.parcel.type, value: G.parcel.value } : null,
+      clawX: Math.round(clawX()),
+      incoming: +G.incoming.toFixed(2),
+      stackX: Math.round(stackTopX(G.stack.length - 1)),
       fps: Math.round(G.fps),
       gameOver: G.over,
       best: G.best,
@@ -1574,6 +1606,8 @@ const api = {
       muted: AUDIO.muted,
       webgl: !!(window.R3D && R3D.ok),
       lastPopup: G.lastPop || null,
+      bumpWarn: +G.bumpWarn.toFixed(2),
+      bumpKick: +G.bumpKick.toFixed(2),
       clumps: G.freezeClumps,
       defuseReady: !!(G.stack.some(s => s.frozen) &&
         ((G.parcel && G.parcel.type === 'explosive') || (G.hold && G.hold.type === 'explosive') || (G.preview && G.preview.type === 'explosive'))),

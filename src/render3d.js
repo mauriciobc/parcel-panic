@@ -16,6 +16,20 @@ window.R3D = (function () {
   const GROUND = 769;          // design y of ground at camOff 0
   const STACK_BASE = 79;       // world y of parcel level 0 bottom (RACK_Y mapping)
   const PH = 50;               // PARCEL_H
+  /* ------------- split-scale display mapping (R7) -------------
+   * The camera holds a close 1:1 framing (street, bike and rider at full
+   * scale, road life visible) once the stack passes ~5 crates; the tower
+   * itself is drawn vertically compressed above a visible threshold so
+   * 25/41/60 crates fit without ever shrinking the bike. The top T4 levels
+   * and the carried parcel stay at full parcel scale; height is read from
+   * the compression plus the ROUTE gauge instead of a full-tower fit. */
+  const T4 = 4;                // top levels kept at full parcel scale
+  const DCAP = 715;            // locked camera distance (rider reads ~90px+)
+  const TOP_TGT = 125;         // screen y the carried-cluster top must clear
+  const BASE_TGT = 690;        // screen y anchor for the ground under the rig
+  const RIV_FH = 42;           // rival floor height at full scale
+  const DISP = { n: -1, F: 0, S: 0, STarget: null, K: 0, sTop: 1, sLow: 1, hCut: 0,
+    spine: false, locked: false, gap: 110, head: 165, fallK: 0.6, carryX: 195 };
   let inited = false, ok = false, degraded = 0;
   let renderer = null, scene = null, camera = null;
   let dirLight = null, hemi = null, rim = null;
@@ -68,8 +82,10 @@ window.R3D = (function () {
   let worldG, cityG, roadG, skyG, cloudG, seaG, spaceG, rivalG, rigRoot;
   let bikeG, bikeBody, riderG, wheels = [], trailerG, trailerDeck, trailerWheels = [];
   let stackRoot, teleGood, telePerf, tickA, tickB, strapA, strapB, strapF;
+  let spineG = null, spineBody = null, spineTex = null;
   let droneG, droneBody, droneRotors = [], droneClaw, droneRope, droneBeam, droneCarry;
-  let droneSlingL, droneSlingR;
+  let droneSlingL, droneSlingR, droneRim = null, droneTint = null, droneTag = null;
+  let bumpG = null;
   let rivalFloors = [], rivalTenants = [], rivalCrane = {}, rivalPlatform, rivalShadow, rivalBlock, rivalCable;
   let sunMesh, moonMesh, planetMesh, planetRing, auroraPlanes = [], nebulaSprites = [], stationG;
   let starsPts, shootPool = [], asteroidMeshes = [], ufoG, satMeshes = [];
@@ -79,6 +95,67 @@ window.R3D = (function () {
   let poleInst = null, armInst = null, blobInst = null, wires = null, wheelsInst = null;
   let debrisPool = [];         // pooled parcel meshes for falling cargo
   let particles = null;        // THREE.Points for POOL particles
+
+  /* ---------------- display mapping helpers ---------------- */
+  function stackMapY(s) {           // stack-space height -> displayed stack-space
+    if (DISP.S >= DISP.F - 0.01) return s;
+    if (s >= DISP.hCut && DISP.hCut < DISP.F) return DISP.S - (DISP.F - s) * DISP.sTop;
+    return DISP.sLow * s;
+  }
+  function localF(si) {             // vertical display scale at stack height si
+    if (DISP.S >= DISP.F - 0.01) return 1;
+    if (si >= DISP.hCut && DISP.hCut < DISP.F) return DISP.sTop;
+    return DISP.sLow;
+  }
+  function updateDisp(dt) {
+    const n = SIM.stack.length;
+    const F = n * PH;
+    /* on shrink keep the displayed height (clamped): resetting S to F
+     * exploded the split-scale mapping for a second and broke the camera */
+    if (n !== DISP.n) {
+      if (n < DISP.n) { DISP.S = Math.min(DISP.S, F); DISP.STarget = Math.min(DISP.STarget ?? F, F); }
+      DISP.n = n;
+    }
+    DISP.F = F;
+    if (DISP.STarget === null || DISP.STarget > F) DISP.STarget = F;
+    const tgt = Math.min(DISP.STarget, F);
+    DISP.S += (tgt - DISP.S) * (1 - Math.exp(-dt * (tgt < DISP.S ? 7 : 3.2)));
+    if (Math.abs(tgt - DISP.S) < 0.4) DISP.S = tgt;
+    DISP.S = clamp(DISP.S, 0, Math.max(0, F));
+    const K = Math.min(n, T4) * PH;
+    DISP.K = K;
+    if (F <= K + 0.5 || DISP.S >= F - 0.01) {
+      DISP.sTop = 1; DISP.sLow = 1; DISP.hCut = F; DISP.spine = false;
+    } else if (DISP.S < K) {
+      /* tight frame: the top window keeps ~82% of the display budget, the
+       * spine takes the rest (continuity: sLow*(F-K) = S - sTop*K) */
+      DISP.sTop = clamp(0.82 * DISP.S / K, 0.45, 1);
+      DISP.sLow = Math.max(0.001, (DISP.S - DISP.sTop * K) / (F - K));
+      DISP.hCut = F - K;
+      DISP.spine = DISP.sLow < 0.12 && F > K + 1;
+    } else {
+      DISP.sTop = 1;
+      DISP.sLow = Math.max(0.001, (DISP.S - K) / (F - K));
+      DISP.hCut = F - K;
+      DISP.spine = DISP.sLow < 0.12 && F > K + 1;
+    }
+    /* hover gap: wide dramatic hover while the tower fits the frame, tight
+     * clear gap once compressed (keeps the top window at full scale) */
+    const gapT = DISP.S >= F - 1 ? clamp(210 - DISP.S * 0.45, 80, 200) : 74;
+    DISP.gap += (gapT - DISP.gap) * (1 - Math.exp(-dt * 5));
+    DISP.head = DISP.gap + 55;
+    DISP.fallK = (DISP.gap + 8) / 179;
+  }
+  /* sim height above ground -> displayed world height (stack compression;
+   * slope-1 above the carried-fall band so the claw, debris and popups
+   * anchor to the visible drone and tower top, never the sim top) */
+  function dispW(h) {
+    const s = h - STACK_BASE;
+    if (s <= 0) return h;
+    if (s >= DISP.F + 104) return STACK_BASE + DISP.S + 25 + (h - DISP.F - 104) * DISP.fallK;
+    if (s >= DISP.F) return STACK_BASE + lerp(DISP.S, DISP.S + 25, (s - DISP.F) / 104);
+    return STACK_BASE + stackMapY(s);
+  }
 
   /* --------------------- street surface textures ----------------------- */
   let roadMat = null, walkMat = null;
@@ -179,6 +256,41 @@ window.R3D = (function () {
     if ('colorSpace' in frostTex) frostTex.colorSpace = THREE.SRGBColorSpace; else frostTex.encoding = THREE.sRGBEncoding;
     return frostTex;
   }
+  /* compressed-spine column texture: cardboard bands with tape + route label */
+  function spineTexture() {
+    const cv = document.createElement('canvas'); cv.width = 64; cv.height = 64;
+    const g = cv.getContext('2d');
+    g.fillStyle = '#e09a44'; g.fillRect(0, 0, 64, 64);
+    const lg = g.createLinearGradient(0, 0, 64, 0);
+    lg.addColorStop(0, 'rgba(255,255,255,0.30)'); lg.addColorStop(0.3, 'rgba(255,255,255,0)');
+    lg.addColorStop(1, 'rgba(60,30,10,0.38)');
+    g.fillStyle = lg; g.fillRect(0, 0, 64, 64);
+    g.fillStyle = 'rgba(255,244,220,0.85)'; g.fillRect(0, 0, 64, 5);
+    g.fillStyle = 'rgba(70,40,15,0.55)'; g.fillRect(24, 12, 15, 8);
+    g.strokeStyle = 'rgba(70,40,15,0.7)'; g.lineWidth = 3; g.strokeRect(1, 1, 62, 62);
+    const t = new THREE.CanvasTexture(cv);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    if ('colorSpace' in t) t.colorSpace = THREE.SRGBColorSpace; else t.encoding = THREE.sRGBEncoding;
+    return t;
+  }
+  /* NEXT tag sprite: rides above the carried parcel during a delivery */
+  let nextTagTex = null;
+  function nextTagTexture() {
+    if (nextTagTex) return nextTagTex;
+    const cv = document.createElement('canvas'); cv.width = 96; cv.height = 56;
+    const g = cv.getContext('2d');
+    g.fillStyle = 'rgba(14,24,42,0.92)'; rr(g, 4, 4, 88, 34, 10); g.fill();
+    g.strokeStyle = '#ffd447'; g.lineWidth = 4; rr(g, 4, 4, 88, 34, 10); g.stroke();
+    g.fillStyle = '#ffd447'; g.font = '900 24px system-ui, sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText('NEXT', 48, 21);
+    g.fillStyle = '#ffffff';
+    g.beginPath(); g.moveTo(40, 44); g.lineTo(56, 44); g.lineTo(48, 54); g.closePath(); g.fill();
+    const t = new THREE.CanvasTexture(cv);
+    if ('colorSpace' in t) t.colorSpace = THREE.SRGBColorSpace; else t.encoding = THREE.sRGBEncoding;
+    nextTagTex = t;
+    return t;
+  }
   /* small parcel value tag (the ice-cream cone has no crate face to print on) */
   const tagTexCache = new Map();
   function valueTagTexture(val) {
@@ -251,10 +363,10 @@ window.R3D = (function () {
       const dish = new THREE.Mesh(cylGeo, mat('#c98a5a'));
       dish.scale.set(15, 3, 15); at(dish, 0, -26, 0); g.add(dish);
       /* value tag: the cone+scatter mesh has no crate face to print on, so a
-       * small readable tag rides on the scoop, facing the camera */
-      const tag = new THREE.Mesh(new THREE.PlaneGeometry(22, 16),
+       * readable tag rides on the scoop, facing the camera */
+      const tag = new THREE.Mesh(new THREE.PlaneGeometry(32, 24),
         new THREE.MeshBasicMaterial({ map: valueTagTexture(PDIM[type].value), transparent: true }));
-      at(tag, 16, 22, 18); tag.rotation.set(-0.25, -0.35, 0);
+      at(tag, 12, 24, 21); tag.rotation.set(-0.18, -0.26, 0);
       g.add(tag);
       /* art-preserving frost: prebuilt tinted variants, not a flat swap */
       g.userData.frostSwap = [
@@ -462,6 +574,15 @@ window.R3D = (function () {
       const wear = new THREE.Mesh(boxGeo, mat('#363b44', 't0.28'));
       wear.scale.set(5200, 1, 15); wear.position.set(0, 0.32, sz); roadG.add(wear);
     }
+    /* telegraphed road bump: slides in with the road during the warn window */
+    bumpG = new THREE.Group();
+    const bumpBody = new THREE.Mesh(cylGeo, mat('#ffd447'));
+    bumpBody.scale.set(13, 30, 13); bumpBody.rotation.x = Math.PI / 2; bumpBody.position.y = -3;
+    bumpG.add(bumpBody);
+    const bumpChev = new THREE.Mesh(boxGeo, mat('#26201a'));
+    bumpChev.scale.set(20, 3.2, 30); bumpChev.position.y = 6.4;
+    bumpG.add(bumpChev);
+    bumpG.visible = false; roadG.add(bumpG);
     /* centre dashes + zebra crossings (instanced, scroll with the road) */
     dashesInst = new THREE.InstancedMesh(boxGeo, mat('#f4f6fa'), 30);
     dashesInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -611,9 +732,11 @@ window.R3D = (function () {
       else if (s.roof === 1) { const tk = new THREE.Mesh(cylGeo, mat('#6a7280')); tk.scale.set(6, 11, 6); at(tk, -s.w * 0.22, s.h + 5.5, 0); g.add(tk); }
       else { const par = new THREE.Mesh(boxGeo, mat(STORE_TONES[s.tone])); par.scale.set(s.w, 5, 46); at(par, 0, s.h + 2.5, 0); g.add(par); }
       /* smaller and pulled back from the camera: street life, not foreground
-       * clutter crowding the frame */
+       * clutter crowding the frame; staggered depth so the row reads as 3D
+       * props instead of one flat cutout wall */
       g.scale.set(0.72, 0.72, 0.72);
-      g.position.z = 268; cityG.add(g);
+      s.z = 252 + (s.tone % 3) * 17 + (s.roof === 1 ? 9 : 0);
+      g.position.z = s.z; cityG.add(g);
       worldG.userData.stores.push({ g, s });
     }
 
@@ -968,8 +1091,21 @@ window.R3D = (function () {
     strapB = strapA.clone(); strapB.visible = false; scene.add(strapB);
     strapF = new THREE.Mesh(boxGeo, strapMat); strapF.visible = false; scene.add(strapF);
 
+    /* rider presence: slightly bulkier helmet so the rider reads at the
+     * locked close framing (cosmetic only — pose and grip points unchanged) */
+    helmet.scale.setScalar(11.2);
     /* stack root at the trailer bed center */
     stackRoot = new THREE.Group(); stackRoot.position.set(0, STACK_BASE, 0); scene.add(stackRoot);
+    /* compressed-spine column: one textured box for the squeezed tower body */
+    spineTex = spineTexture();
+    spineG = new THREE.Group(); stackRoot.add(spineG);
+    spineBody = new THREE.Mesh(boxGeo, [
+      mat('#c9801f'), mat('#c9801f'), mat('#ffc568'), mat('#c9801f'),
+      new THREE.MeshLambertMaterial({ map: spineTex }), mat('#c9801f'),
+    ]);
+    spineBody.castShadow = true; spineBody.receiveShadow = true;
+    spineG.add(spineBody);
+    spineG.visible = false;
     /* landing telegraph */
     teleGood = new THREE.Mesh(boxGeo, mat('#ffb03a', 't0.55')); teleGood.visible = false; scene.add(teleGood);
     telePerf = new THREE.Mesh(boxGeo, mat('#54d977', 't0.85')); telePerf.visible = false; scene.add(telePerf);
@@ -993,17 +1129,30 @@ window.R3D = (function () {
     }
     droneRope = tube(0, 0, 0, 0, -60, 0, 1.2, mat('#39404c')); droneG.add(droneRope);
     /* sling ropes: the carried parcel hangs from the claw as a crate */
-    droneSlingL = tube(-10, -94, 0, -20, -72, 0, 1.4, mat('#6b4318')); droneG.add(droneSlingL);
-    droneSlingR = tube(10, -94, 0, 20, -72, 0, 1.4, mat('#6b4318')); droneG.add(droneSlingR);
+    droneSlingL = tube(-18, -106, 0, -9, -98, 0, 1.5, mat('#6b4318')); droneG.add(droneSlingL);
+    droneSlingR = tube(18, -106, 0, 9, -98, 0, 1.5, mat('#6b4318')); droneG.add(droneSlingR);
     droneClaw = new THREE.Group(); droneG.add(droneClaw);
     const c1 = tube(-6, 0, 0, -10, -12, 0, 2.2, mat('#8a5a2e')); droneClaw.add(c1);
     const c2 = tube(6, 0, 0, 10, -12, 0, 2.2, mat('#8a5a2e')); droneClaw.add(c2);
     droneCarry = buildParcel('standard'); droneCarry.visible = false; droneG.add(droneCarry);
+    /* carried-parcel identity: pulsing rim + tint shell + NEXT tag, so the
+     * carried crate never reads as a duplicate of the landed stack crates */
+    droneRim = new THREE.LineSegments(new THREE.EdgesGeometry(boxGeo),
+      new THREE.LineBasicMaterial({ color: 0xbff1ff, transparent: true, opacity: 0.8 }));
+    droneRim.visible = false; droneG.add(droneRim);
+    droneTint = new THREE.Mesh(boxGeo, new THREE.MeshBasicMaterial({
+      color: 0x8fd8ff, transparent: true, opacity: 0.12, depthWrite: false,
+    }));
+    droneTint.visible = false; droneG.add(droneTint);
+    droneTag = new THREE.Sprite(new THREE.SpriteMaterial({ map: nextTagTexture(), transparent: true, depthWrite: false }));
+    droneTag.scale.set(40, 26, 1);
+    droneTag.visible = false; droneG.add(droneTag);
     droneBeam = new THREE.Mesh(new THREE.ConeGeometry(19, 1, 4, 1, true), new THREE.MeshBasicMaterial({ color: 0xffd447, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide }));
     droneBeam.visible = false; scene.add(droneBeam);
   }
 
   /* ------------------------------ rival ------------------------------- */
+  const RIV_WX = 168;   // rival world x: clear of the rig in the locked frame
   function buildRival() {
     rivalG = new THREE.Group(); scene.add(rivalG);
     rivalShadow = new THREE.Mesh(new THREE.CircleGeometry(1, 20), new THREE.MeshBasicMaterial({ color: 0x14202c, transparent: true, opacity: 0.25, depthWrite: false }));
@@ -1128,13 +1277,15 @@ window.R3D = (function () {
 
   function frame(dt) {
     if (!ok || !SIM) return;
+    updateDisp(dt);
     syncRig(dt);
-    syncStack();
+    syncStack(dt);
     syncDrone();
     syncRival();
     syncDebris();
     syncParticles();
     syncTelegraph();
+    syncBump();
     updateEnvironment(dt);
     updateCamera(dt);
     renderer.render(scene, camera);
@@ -1172,7 +1323,7 @@ window.R3D = (function () {
     for (const w of trailerWheels) w.rotation.z -= dDist / 16;
     /* suspension bob + road rumble */
     const bob = Math.sin(t * 11) * 1.3 + Math.sin(t * 23) * 0.5;
-    bikeBody.position.y = bob;
+    bikeBody.position.y = bob - (SIM.bumpKick || 0) * 3;
     bikeBody.rotation.z = -(lean * 0.15 + leanIn * 0.12);
     /* front steer wobble */
     wheels[1].rotation.y = Math.sin(t * 5) * 0.06;
@@ -1182,32 +1333,56 @@ window.R3D = (function () {
     /* trailer tilts with the stack; suspension compresses a touch under load
      * (capped so the bed never drops below the stack base) */
     trailerG.rotation.z = -(lean * 0.42);
-    trailerG.position.y = -Math.min(1.5, n * 0.2) + Math.sin(t * 11) * 0.5;
+    trailerG.position.y = -Math.min(1.5, n * 0.2) + Math.sin(t * 11) * 0.5 - (SIM.bumpKick || 0) * 2.5;
     trailerDeck.rotation.z = 0;
   }
 
   /* ------------------------ stack + straps ---------------------------- */
-  function syncStack() {
+  function syncStack(dt) {
     const n = SIM.stack.length;
+    const sm = 1 - Math.exp(-(dt || 0.016) * 11);
+    const spineCount = DISP.spine ? Math.max(0, n - T4) : 0;
+    /* compressed spine: one textured column replaces the squeezed crates
+     * below the full-scale top window (no sub-pixel moire at 60 crates) */
+    if (spineG) {
+      if (DISP.spine && n > T4) {
+        const h = Math.max(0.4, stackMapY(DISP.hCut));
+        const cb = Math.cos(SIM.angle), sb = Math.sin(SIM.angle);
+        spineG.visible = true;
+        spineBody.scale.set(66, h, 36);
+        spineG.position.set((h / 2) * sb, (h / 2) * cb, 0);
+        spineG.rotation.z = -SIM.angle;
+        const pitch = clamp(50 * DISP.sLow, 3, 50);
+        spineTex.repeat.y = Math.max(1, Math.round(h / pitch));
+      } else spineG.visible = false;
+    }
     for (let i = 0; i < Math.max(n, stackSlots.length); i++) {
       const slot = slotMesh(i);
       if (i >= n) { if (slot && slot.g) freeSlot(slot); continue; }
       const item = SIM.stack[i];
+      if (i < spineCount) { if (slot.g) freeSlot(slot); continue; }
       setSlot(slot, item);
       /* chain x like the 2D draw: accX = px + sum(offsets) */
       let acc = 0;
       for (let k = 0; k <= i; k++) acc += SIM.stack[k].offset;
       /* rigid chain: every level tilts by the same bed-pivot angle, so the
-       * tower stays one contiguous body at any height */
-      const h = (i + 0.5) * PH;
+       * tower stays one contiguous body at any height — but each level sits
+       * at its split-scale display height and eases when the compression
+       * window slides (a just-landed crate settles into the spine) */
+      const si = (i + 0.5) * PH;
+      const mh = stackMapY(si);
+      if (slot.my === undefined) slot.my = mh;
+      slot.my += (mh - slot.my) * sm;
+      if (slot.f === undefined) slot.f = localF(si);
+      slot.f += (localF(si) - slot.f) * sm;
       const cb = Math.cos(SIM.angle), sb = Math.sin(SIM.angle);
-      const bx = acc * cb + h * sb;
-      let by = h * cb - acc * sb;
+      const bx = acc * cb + slot.my * sb;
+      let by = slot.my * cb - acc * sb;
       const g = slot.g;
       const sq = Math.min(0.6, item.squash);
       /* impact squash bulges the sides and sinks the crate onto its base */
-      if (sq > 0.01) { g.scale.set(1 + 0.14 * sq, 1 - 0.12 * sq, 1 + 0.14 * sq); by -= 0.12 * sq * (BOX_H / 2); }
-      else g.scale.set(1, 1, 1);
+      if (sq > 0.01) { g.scale.set(1 + 0.14 * sq, (1 - 0.12 * sq) * slot.f, 1 + 0.14 * sq); by -= 0.12 * sq * (BOX_H / 2) * slot.f; }
+      else g.scale.set(1, slot.f, 1);
       g.position.set(bx, by, 0);
       g.rotation.z = -SIM.angle;
       if (g.userData.balloon) g.userData.balloon.position.y = 36 + item.bob;
@@ -1217,29 +1392,33 @@ window.R3D = (function () {
       let maxOff = 0, maxW = 34;
       for (const s of SIM.stack) { maxOff = Math.max(maxOff, Math.abs(s.offset)); maxW = Math.max(maxW, (PDIM[s.type] ? PDIM[s.type].w : 64) / 2); }
       const cb = Math.cos(SIM.angle), sb = Math.sin(SIM.angle);
+      const mhA = stackMapY(4);
       const ring = (st, lv) => {
         let acc = 0;
         for (let k = 0; k <= lv && k < n; k++) acc += SIM.stack[k].offset;
         const h = lv === -1 ? 4 : Math.min(n - 1, lv + 0.5) * PH;
+        const mh = stackMapY(h);
         st.visible = true;
         st.scale.set(maxW + 2 + maxOff * 0.15, 1, 21);
-        st.position.set(acc * cb + h * sb, STACK_BASE + h * cb - acc * sb, 0);
+        st.position.set(acc * cb + mh * sb, STACK_BASE + mh * cb - acc * sb, 0);
         st.rotation.z = -SIM.angle;
       };
       ring(strapA, -1);                       // cinched at the trailer bed
       if (n >= 3) ring(strapB, Math.min(n - 1, 4) - 0.5); else strapB.visible = false;
       if (n >= 2) {
         const lvB = Math.min(n - 1, 4) - 0.5;
-        const hA = 4, hB = lvB * PH;
+        const hB = lvB * PH;
+        const mhB = stackMapY(hB);
         let accB = 0;
         for (let k = 0; k <= lvB && k < n; k++) accB += SIM.stack[k].offset;
         strapF.visible = true;
-        strapF.scale.set(7, Math.max(10, (hB - hA) * cb), 3);
-        strapF.position.set(accB * cb + ((hA + hB) / 2) * sb, STACK_BASE + ((hA + hB) / 2) * cb - accB * sb, 21);
+        strapF.scale.set(7, Math.max(6, (mhB - mhA) * cb), 3);
+        strapF.position.set(accB * cb + ((mhA + mhB) / 2) * sb, STACK_BASE + ((mhA + mhB) / 2) * cb - accB * sb, 21);
         strapF.rotation.z = -SIM.angle;
       } else strapF.visible = false;
     } else { strapA.visible = strapB.visible = strapF.visible = false; }
-    /* one shared translucent ice block per contiguous frozen run */
+    /* one shared translucent ice block per contiguous frozen run (AABBs are
+     * derived from the display mapping, so shells track compressed slots) */
     let si = 0;
     const cbA = Math.cos(-SIM.angle), sbA = Math.sin(-SIM.angle);
     for (let i = 0; i < n;) {
@@ -1255,10 +1434,16 @@ window.R3D = (function () {
         const e = t2 === 'icecream' ? { hx: 23, y0: 28, y1: 36, hz: 18 }
           : t2 === 'balloon' ? { hx: d2.w / 2 + 2, y0: 26, y1: 50, hz: d2.d / 2 + 3 }
           : { hx: d2.w / 2 + 2, y0: 26, y1: 27, hz: d2.d / 2 + 3 };
-        const p = stackSlots[k2].g.position;
-        for (const [lx, ly] of [[-e.hx, -e.y0], [e.hx, -e.y0], [-e.hx, e.y1], [e.hx, e.y1]]) {
-          const wx = p.x + lx * cbA - ly * sbA;
-          const wy = p.y + lx * sbA + ly * cbA;
+        let acc = 0;
+        for (let k3 = 0; k3 <= k2; k3++) acc += SIM.stack[k3].offset;
+        const mH = stackMapY((k2 + 0.5) * PH);
+        const px = acc * cbA + mH * -sbA;
+        const py = mH * cbA - acc * -sbA;
+        const fy = localF((k2 + 0.5) * PH);
+        for (const [lx, ly0] of [[-e.hx, -e.y0], [e.hx, -e.y0], [-e.hx, e.y1], [e.hx, e.y1]]) {
+          const ly = ly0 * fy;
+          const wx = px + lx * cbA - ly * sbA;
+          const wy = py + lx * sbA + ly * cbA;
           if (wx < minX) minX = wx; if (wx > maxX) maxX = wx;
           if (wy < minY) minY = wy; if (wy > maxY) maxY = wy;
         }
@@ -1288,7 +1473,7 @@ window.R3D = (function () {
     if (!show) return;
     let acc = 0;
     for (const s of SIM.stack) acc += s.offset;
-    const ax = acc, ty = STACK_BASE + n * PH + 2;
+    const ax = acc, ty = STACK_BASE + stackMapY(n * PH) + 2;
     teleGood.scale.set(0.80 * 64, 5, 10); teleGood.position.set(ax, ty, 20);
     telePerf.scale.set(0.38 * 64, 6, 10); telePerf.position.set(ax, ty, 20);
     const tick = 3 + Math.sin(SIM.t * 9) * 1.6;
@@ -1297,41 +1482,52 @@ window.R3D = (function () {
   }
 
   /* ------------------------------ drone ------------------------------- */
-  function droneBaseY() {
-    const top = 690 - SIM.stack.length * PH + SIM.camOff;
-    return clamp(top - 300, 178, 620);
-  }
   function clawX() {
     const amp = 120 * (0.72 + clamp((SIM.speed - 6) / 10, 0, 1) * 0.35);
     return VW / 2 + Math.sin(SIM.swingPhase) * amp;
   }
+  /* the drone hovers relative to the DISPLAYED tower top (never the sim top)
+   * so the carried parcel stays in frame at full parcel scale */
+  function droneHover() {
+    const topS = STACK_BASE + stackMapY(DISP.F);
+    const parcelH = topS + DISP.gap;
+    /* drone body just above the claw so the whole cluster clears the HUD */
+    return { topS, parcelH, clawH: parcelH + 33, baseH: parcelH + 91 };
+  }
   function syncDrone() {
-    if (!SIM.running && !SIM.parcel) { droneG.visible = false; droneBeam.visible = false; droneCarry.visible = false; droneSlingL.visible = droneSlingR.visible = false; return; }
+    if (!SIM.running && !SIM.parcel) {
+      droneG.visible = false; droneBeam.visible = false; droneCarry.visible = false;
+      droneSlingL.visible = droneSlingR.visible = false;
+      droneRim.visible = droneTint.visible = droneTag.visible = false;
+      return;
+    }
     droneG.visible = true;
     let dx = clawX();
     if (SIM.incoming > 0) dx = lerp(VW + 80, clawX(), 1 - clamp(SIM.incoming, 0, 1));
-    const baseY = droneBaseY();
-    const clawY = baseY + 96;
-    droneG.position.set(WX(dx), WY(baseY), 55);
+    DISP.carryX = dx;
+    const hv = droneHover();
+    droneG.position.set(WX(dx), hv.baseH, 55);
     droneBody.rotation.z = Math.sin(SIM.swingPhase) * 0.12;
     const spin = SIM.t * 40;
     for (let i = 0; i < droneRotors.length; i++) droneRotors[i].rotation.y = spin * (i % 2 ? 1 : -1);
-    /* rope + claw + carried parcel */
-    const ropeLen = Math.max(4, WY(clawY - 14) - WY(baseY + 26));
+    /* rope + claw + carried parcel (full parcel scale, clear gap above top) */
+    const ropeLen = Math.max(4, (hv.baseH - 13) - (hv.clawH + 12));
     droneRope.scale.set(1, ropeLen, 1);
-    droneRope.position.y = -(ropeLen / 2) - 10;
-    droneClaw.position.y = -(clawY - baseY) + 14;
+    droneRope.position.y = -13 - ropeLen / 2;
+    droneClaw.position.y = hv.clawH - hv.baseH;
     const carrying = !!(SIM.parcel && SIM.incoming <= 0);
     droneSlingL.visible = droneSlingR.visible = carrying;
-    const key = carrying ? SIM.parcel.type + '|0|' : '';
     if (carrying) {
       if (droneCarry.userData.type !== SIM.parcel.type) {
         droneG.remove(droneCarry);
         droneCarry = buildParcel(SIM.parcel.type);
         droneG.add(droneCarry);
+        const d0 = PDIM[SIM.parcel.type];
+        droneRim.scale.set(d0.w + 8, BOX_H + 8, d0.d + 8);
+        droneTint.scale.set(d0.w + 13, BOX_H + 13, d0.d + 13);
       }
       droneCarry.visible = true;
-      droneCarry.position.y = -(clawY - baseY) + 2;
+      droneCarry.position.y = hv.parcelH - hv.baseH;
       /* gentle pendulum sway: the parcel hangs as a crate, not a flag */
       droneCarry.rotation.z = Math.sin(SIM.swingPhase) * 0.12;
       if (droneCarry.userData.spark) {
@@ -1339,35 +1535,59 @@ window.R3D = (function () {
         droneCarry.userData.spark.scale.setScalar(3.6 * fs);
         droneCarry.userData.spark.visible = true;
       }
-    } else droneCarry.visible = false;
+      /* carried identity: pulsing rim + tint (warm for the explosive), tag */
+      const exp = SIM.parcel.type === 'explosive';
+      const pu = 0.5 + 0.5 * Math.sin(SIM.t * 6.5);
+      droneRim.visible = droneTint.visible = droneTag.visible = true;
+      droneRim.position.y = droneTint.position.y = droneCarry.position.y;
+      droneRim.material.color.set(exp ? 0xffb0a0 : 0xbff1ff);
+      droneRim.material.opacity = 0.5 + 0.45 * pu;
+      droneTint.material.color.set(exp ? 0xff6a3e : 0x8fd8ff);
+      droneTint.material.opacity = (exp ? 0.17 : 0.1) + 0.09 * pu;
+      droneTag.position.y = droneCarry.position.y + 25 + 26 + Math.sin(SIM.t * 3) * 2;
+      droneTag.material.opacity = 0.75 + 0.25 * pu;
+    } else {
+      droneCarry.visible = false;
+      droneRim.visible = droneTint.visible = droneTag.visible = false;
+    }
     /* landing light beam toward the stack top */
     if (carrying && SIM.stack.length > 0) {
       let acc = 0;
       for (const s of SIM.stack) acc += s.offset;
-      const tx = acc, ty = STACK_BASE + SIM.stack.length * PH;
+      const tx = acc, tyw = hv.topS;
       /* beam starts below the carried crate: no pole through the parcel */
-      const cxw = WX(dx), cyw = WY(clawY - 30);
+      const cxw = WX(dx), cyw = hv.clawH - 30;
       droneBeam.visible = true;
-      const hgt = Math.max(20, cyw - ty);
+      const hgt = Math.max(20, cyw - tyw);
       droneBeam.scale.set(1, hgt, 1);
-      droneBeam.position.set((cxw + tx) / 2, (cyw + ty) / 2, 20);
-      droneBeam.rotation.z = Math.atan2(tx - cxw, cyw - ty);
+      droneBeam.position.set((cxw + tx) / 2, (cyw + tyw) / 2, 20);
+      droneBeam.rotation.z = Math.atan2(tx - cxw, cyw - tyw);
       droneBeam.material.opacity = 0.12 + 0.06 * Math.sin(SIM.t * 6);
     } else droneBeam.visible = false;
   }
 
   /* ------------------------------ rival ------------------------------- */
+  /* The rival reads as a live race marker at every stack height: grounded
+   * crate tower while short, then its floors compact so the tower top stays
+   * just above the player's displayed top (never off-frame at tall stacks). */
+  function rivalGeom() {
+    const r = SIM.rival;
+    const eff = r.count + (r.adding ? 1 : 0);
+    const topCap = STACK_BASE + stackMapY(DISP.F) + 90;
+    const grounded = eff * RIV_FH + 8;
+    const topH = Math.min(grounded, topCap);
+    const fh = grounded <= topCap ? RIV_FH : clamp((topCap - 8) / Math.max(1, eff), 8, RIV_FH);
+    return { eff, topH, fh, baseH: topH - eff * fh };
+  }
   function syncRival() {
     const r = SIM.rival;
     if (!r) { rivalG.visible = rivalShadow.visible = false; return; }
     rivalG.visible = true;
-    const cam = SIM.camOff;
-    const baseS = Math.min(706 + cam + 4, VH - 96);
-    const baseY = GROUND + cam - baseS;
-    const fl = cam > 32;
-    const fh = fl ? clamp((844 * 0.72) / Math.max(1, r.count), 15, 42) : 42;
+    const rg = rivalGeom();
+    const fl = rg.baseH > 20;
+    const fh = rg.fh;
     const bobY = fl ? Math.sin(SIM.t * 1.3) * 3 : 0;
-    rivalG.position.set(WX(VW - 84), baseY + bobY, -190);
+    rivalG.position.set(RIV_WX, rg.baseH + bobY, -190);
     rivalShadow.visible = !fl;
     if (!fl) {
       rivalShadow.position.set(rivalG.position.x, 1.5, -190);
@@ -1381,7 +1601,7 @@ window.R3D = (function () {
       }
     }
     /* floors */
-    const eff = r.count + (r.adding ? 1 : 0);
+    const eff = rg.eff;
     for (let f = 0; f < rivalFloors.length; f++) {
       const fo = rivalFloors[f];
       if (f >= eff) { fo.visible = false; continue; }
@@ -1454,7 +1674,7 @@ window.R3D = (function () {
         }
       }
       s.g.visible = true;
-      s.g.position.set(WX(d.x), WY(d.y), 24);
+      s.g.position.set(WX(d.x), dispW(GROUND + SIM.camOff - d.y), 24);
       s.g.rotation.z = -d.rot;
       if (d.kind === 'float') {
         s.g.rotation.z += Math.sin(SIM.t * 5) * 0.15;
@@ -1475,7 +1695,7 @@ window.R3D = (function () {
       if (!p.on) { alp[i] = 0; siz[i] = 0; continue; }
       const a = clamp(p.life / p.max, 0, 1);
       pos[i * 3] = WX(p.x);
-      pos[i * 3 + 1] = WY(p.y);
+      pos[i * 3 + 1] = p.raw ? WY(p.y) : dispW(WY(p.y));
       pos[i * 3 + 2] = 26;
       const c = colRGB(p.col);
       col[i * 3] = c[0]; col[i * 3 + 1] = c[1]; col[i * 3 + 2] = c[2];
@@ -1659,7 +1879,7 @@ window.R3D = (function () {
     for (const it of worldG.userData.stores) {
       const s = it.s;
       it.g.position.x = wrap(s.x - d, 1106) - 380;
-      putBlob(it.g.position.x, 268, s.w * 0.72, 40);
+      putBlob(it.g.position.x, s.z || 268, s.w * 0.72, 40);
     }
     /* parked cars along the near curb */
     let wi = 0;
@@ -1775,7 +1995,9 @@ window.R3D = (function () {
       for (const c of clouds) {
         c.x -= (c.sp + SIM.speed * 1.2) * 1.38 * dt;
         if (c.x < -140) { c.x = VW + 120; c.y = 60 + Math.random() * 280; }
-        const cy = 769 - (c.y + camUp() * 0.12);
+        /* the locked camera never rides up: keep the cloud band inside the
+         * upper frame at every stack height */
+        const cy = clamp(769 - (c.y + camUp() * 0.12), 250, 720);
         const cx = c.x - VW / 2 + 60;
         put(cx, cy, -420, 20 * c.s, '#ffffff');
         put(cx + 20 * c.s, cy + 9 * c.s, -420, 24 * c.s, '#ffffff');
@@ -1825,39 +2047,45 @@ window.R3D = (function () {
   function rnd(a, b) { return a + Math.random() * (b - a); }
   function wrap(v, m) { return ((v % m) + m) % m; }
 
+  /* ------------------- telegraphed road bump prop --------------------- */
+  function syncBump() {
+    const on = !!(bumpG && SIM.running && !SIM.over && SIM.bumpWarn > 0);
+    bumpG.visible = on;
+    if (!on) return;
+    /* road-fixed: approaches at the road rate, arrives under the rig at 0 */
+    bumpG.position.set(40 + 14 * SIM.speed * SIM.bumpWarn, 0, 0);
+    const near = SIM.bumpWarn < 0.35 ? 1 + Math.sin(SIM.t * 26) * 0.06 : 1;
+    bumpG.scale.setScalar(near);
+  }
+
   /* ----------------------------- camera ------------------------------- */
-  /* Fitted framing: for stacks of 7+ crates, solve the pinhole so the ground
-   * under the rig projects near y=680 of the 844 design frame (bike + street
-   * visible, clear of the bottom chips) and the tower top plus drone-claw and
-   * popup headroom projects near y=230 (clear of the top HUD). Rig plane is
-   * z=0 at horizontal distance h=0.9503*d from the camera, which sits 0.30*d
-   * above the look point (pitch alpha = atan(0.30/0.9503) = 0.3057 rad).
-   * Anchors: tan(b0) = (422-680)/422*tan25, tan(bT) = (422-230)/422*tan25
-   *   => d = 1.8706 * T with T = topW + 210 world units (h floored at 1600). */
+  /* Split-scale framing: the camera never zooms out for tall stacks. It
+   * solves the smallest distance that keeps the ground under the rig near
+   * y=690 (bike + street 1:1, road life visible) and the carried-cluster top
+   * clear of the top HUD (y=125), then LOCKS at DCAP. Whatever the lock
+   * cannot fit is absorbed by the tower compression (DISP) — never by
+   * shrinking the bike. */
   const look = new THREE.Vector3(70, 150, 0);
   const lookT = new THREE.Vector3();
   let punchFov = 50;
+  let pitchBias = 0;           // keeps the rig base pinned near y=688 at lock
   function updateCamera(dt) {
     const n = SIM.stack.length;
-    const topW = STACK_BASE + n * PH;
     const norm = clamp((SIM.speed - 6) / 8, 0, 1);
     const drift = Math.sin(SIM.t * 0.5) * 10 * (0.4 + norm * 0.6);
-    /* Grounded follow camera. Keep the eye near street level for every stack
-     * height and solve the horizontal distance so the rig base projects near
-     * y=690 and the tower top + drone claw near y=230 (clear of HUD). A low
-     * eye looking up avoids the high-angle "diorama" reveal of the city when
-     * the stack grows. */
     let topX = 0;
     for (let i = 0; i < n; i++) topX += SIM.stack[i].offset;
-    const topExt = topW + 210;
-    const cy = clamp(168 + topW * 0.045, 168, 340);
-    const lookY = cy + topW * 0.45 + 10;
+    const dTop = DISP.S;
+    const topExt = STACK_BASE + dTop + DISP.head;
+    const topH = STACK_BASE + dTop;
+    const cy = clamp(172 + topH * 0.05, 172, 225);
+    const lookY = cy + topH * 0.16 + 10 + pitchBias;
     const lx = 70 + drift;
-    let lo = 620, hi = 12000;
+    let lo = 620, hi = DCAP;
     const savedX = camera.position.x, savedY = camera.position.y, savedZ = camera.position.z;
     const savedFov = camera.fov;
     if (Math.abs(camera.fov - 50) > 0.01) { camera.fov = 50; camera.updateProjectionMatrix(); }
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 15; i++) {
       const d = (lo + hi) * 0.5;
       camera.position.set(lx - d * 0.14, cy, d * 0.94);
       camera.lookAt(lx, lookY, 0);
@@ -1866,11 +2094,12 @@ window.R3D = (function () {
       const ty = ((1 - (V3.y + 1) / 2)) * H / DS;
       V3.set(0, 0, 0).project(camera);
       const by = ((1 - (V3.y + 1) / 2)) * H / DS;
-      if (ty < 230 || by > 690) lo = d; else hi = d;
+      if (ty < TOP_TGT || by > BASE_TGT) lo = d; else hi = d;
     }
     camera.position.set(savedX, savedY, savedZ);
     if (Math.abs(camera.fov - savedFov) > 0.01) { camera.fov = savedFov; camera.updateProjectionMatrix(); }
     camera.lookAt(look);
+    DISP.locked = hi >= DCAP - 0.5;
     const d = hi * 1.02 * (1 - SIM.zoomPunch * 0.35);
     lookT.set(lx, lookY, 0);
     look.lerp(lookT, 1 - Math.exp(-6 * dt));
@@ -1886,6 +2115,33 @@ window.R3D = (function () {
     /* punch: brief zoom-in on perfect landings */
     punchFov = 50 * (1 - SIM.zoomPunch * 0.5);
     if (Math.abs(camera.fov - punchFov) > 0.01) { camera.fov = punchFov; camera.updateProjectionMatrix(); }
+    /* compression controller: measure the cluster top at the solved camera.
+     * Overflow shrinks the displayed top (compression), slack grows it back
+     * toward the real tower top (identity) — the camera distance never does. */
+    camera.updateMatrixWorld(true);
+    V3.set(topX, topExt, 0).project(camera);
+    const tyNow = ((1 - (V3.y + 1) / 2)) * H / DS;
+    V3.set(topX, topExt - 50, 0).project(camera);
+    const tyLo = ((1 - (V3.y + 1) / 2)) * H / DS;
+    const pxPerUnit = Math.max(0.2, (tyLo - tyNow) / 50);
+    let st;
+    if (!DISP.locked || DISP.S >= n * PH - 0.01) {
+      st = n * PH;                                     // fits: keep identity
+    } else if (tyNow < TOP_TGT - 3) {
+      st = DISP.S - (TOP_TGT - tyNow) / pxPerUnit;     // overflow: compress
+    } else if (tyNow > TOP_TGT + 24) {
+      st = Math.min(n * PH, DISP.S + 26 / pxPerUnit);  // slack: relax a touch
+    } else st = DISP.S;
+    DISP.STarget = clamp(st, 0, Math.max(0, n * PH));
+    /* base pin: at the locked distance the anchors alone cannot place the
+     * ground under the rig, so bias the look point until the base reads
+     * ~y=688 (bike + street fully on-screen at every stack height) */
+    V3.set(0, 0, 0).project(camera);
+    const byNow = ((1 - (V3.y + 1) / 2)) * H / DS;
+    if (DISP.locked) {
+      if (Math.abs(byNow - 688) > 8) pitchBias += clamp((688 - byNow) * 0.05, -40, 40);
+    } else pitchBias *= Math.exp(-3 * dt);
+    pitchBias = clamp(pitchBias, -520, 220);
     /* shadow camera follows the rig */
     dirLight.position.set(look.x + 240, look.y + 620, 330);
     dirLight.target.position.set(look.x, Math.max(0, look.y - 200), 0);
@@ -1901,17 +2157,17 @@ window.R3D = (function () {
   function stackTopScreen() {
     let acc = 0;
     for (const s of SIM.stack) acc += s.offset;
-    return project(acc, STACK_BASE + SIM.stack.length * PH, 0);
+    return project(acc, STACK_BASE + stackMapY(SIM.stack.length * PH), 0);
+  }
+  /* screen anchor just above the carried parcel (DEFUSE pill attaches here) */
+  function carryScreen() {
+    if (!SIM.parcel || SIM.incoming > 0) return { vis: false };
+    return project(WX(DISP.carryX), STACK_BASE + DISP.S + DISP.gap + 58, 24);
   }
   function rivalTopScreen() {
     const r = SIM.rival;
     if (!r) return { vis: false };
-    const cam = SIM.camOff;
-    const fl = cam > 32;
-    const fh = fl ? clamp((844 * 0.72) / Math.max(1, r.count), 15, 42) : 42;
-    const baseS = Math.min(706 + cam + 4, VH - 96);
-    const topDesign = baseS - r.count * fh;
-    return project(WX(VW - 84), GROUND + cam - topDesign - 10, -190);
+    return project(RIV_WX, rivalGeom().topH - 10, -190);
   }
   function info() {
     if (!ok || !renderer) return { ok: false };
@@ -1922,6 +2178,16 @@ window.R3D = (function () {
       fps: Math.round(SIM ? SIM.fps : 0),
       dbg: {
         depth: +SIM.depth.toFixed(2), city: cityG.visible, cityY: Math.round(cityG.position.y), dist: Math.round(camera.position.z),
+        /* split-scale display mapping (S = displayed top in stack space) */
+        disp: {
+          S: Math.round(DISP.S * 10) / 10, F: DISP.F, sLow: DISP.sLow, hCut: DISP.hCut,
+          K: DISP.K, spine: DISP.spine, locked: DISP.locked, gap: Math.round(DISP.gap),
+          simTopY: (() => { const st = stackTopScreen(); return Math.round(st.y); })(),
+        },
+        slots: { vis: stackSlots.filter(s => s.g && s.g.visible).length,
+          spine: spineG ? spineG.visible : false,
+          spineH: spineG ? Math.round(spineBody.scale.y * 10) / 10 : 0 },
+        rival: (() => { const rg = rivalGeom(); return { topH: Math.round(rg.topH), baseH: Math.round(rg.baseH), fh: Math.round(rg.fh * 10) / 10, eff: rg.eff }; })(),
         /* frost clump shells: stack-space AABBs of every visible ice block */
         clumps: clumpShells.filter(s => s.visible).map(s => ({
           x: +s.position.x.toFixed(1), y: +s.position.y.toFixed(1),
@@ -1931,5 +2197,9 @@ window.R3D = (function () {
     };
   }
 
-  return { init, resize, frame, project, stackTopScreen, rivalTopScreen, info, get ok() { return ok; } };
+  return {
+    init, resize, frame, project, stackTopScreen, rivalTopScreen, carryScreen, info,
+    disp: DISP, dispW,
+    get ok() { return ok; },
+  };
 })();

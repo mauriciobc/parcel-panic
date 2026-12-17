@@ -51,12 +51,13 @@ await page.screenshot({ path: `${OUT}/w3-cloud.png` });
 
 // camera-fit regression: at 41+ crates the stack top must sit below the top
 // HUD band and the bike/base must stay on-screen
-while ((await page.evaluate(() => window.__game.state().stack.length)) < 41) {
+for (let tries = 0; tries < 150 && (await page.evaluate(() => window.__game.state().stack.length)) < 41; tries++) {
+  if (await page.evaluate(() => window.__game.state().gameOver)) { await page.evaluate(() => window.__game.start()); await page.waitForTimeout(500); }
   await page.evaluate(() => window.__game.spawn('standard'));
   await page.waitForFunction(() => window.__game.state().parcel && window.__game.state().parcel.type === 'standard', null, { timeout: 5000 }).catch(() => {});
+  await page.waitForFunction(() => { const s = window.__game.state(); return s.incoming <= 0 && Math.abs(s.clawX - s.stackX) < 10; }, null, { timeout: 8000 }).catch(() => {});
   await page.evaluate(() => window.__game.drop());
   await page.waitForTimeout(760);
-  if (await page.evaluate(() => window.__game.state().gameOver)) break;
 }
 await page.waitForTimeout(700);
 const fit = await page.evaluate(() => {

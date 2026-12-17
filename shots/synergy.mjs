@@ -15,11 +15,17 @@ await page.waitForTimeout(500);
 
 async function st() { return page.evaluate(() => window.__game.state()); }
 async function land(type) {
-  await page.evaluate(t => window.__game.spawn(t), type);
-  await page.waitForFunction(t => window.__game.state().parcel && window.__game.state().parcel.type === t, type, { timeout: 5000 });
-  await page.evaluate(() => window.__game.drop());
-  await page.waitForFunction(() => window.__game.state().parcel === null, null, { timeout: 4000 });
-  await page.waitForTimeout(750);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await page.waitForFunction(() => window.__game.state().incoming <= 0, null, { timeout: 6000 }).catch(() => {});
+    const n0 = (await page.evaluate(() => window.__game.state())).stack.length;
+    await page.evaluate(t => window.__game.spawn(t), type);
+    await page.waitForFunction(t => window.__game.state().parcel && window.__game.state().parcel.type === t, type, { timeout: 5000 });
+    await page.waitForFunction(() => { const s = window.__game.state(); return s.incoming <= 0 && Math.abs(s.clawX - s.stackX) < 10; }, null, { timeout: 8000 }).catch(() => {});
+    await page.evaluate(() => window.__game.drop());
+    await page.waitForFunction(() => window.__game.state().parcel === null, null, { timeout: 4000 }).catch(() => {});
+    await page.waitForTimeout(800);
+    if ((await page.evaluate(() => window.__game.state())).stack.length > n0) return;
+  }
 }
 // tilt until the stack shrinks to `target` (top parcel detaches each time)
 async function tiltDown(target) {
