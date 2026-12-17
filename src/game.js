@@ -601,6 +601,7 @@ function startRun() {
 function gameOver(reason) {
   if (G.over) return;
   G.over = true; G.running = false; G.overReason = reason;
+  G.overAt = performance.now(); // taps right after the loss must not skip the score screen
   G.best = Math.max(G.best, Math.floor(G.scoreF + G.bonus));
   try { localStorage.setItem('towerrun.best', String(G.best)); } catch (e) { /* private mode */ }
   AUDIO.gameover(); buzz(220);
@@ -1545,20 +1546,29 @@ window.addEventListener('keydown', e => {
   else if (e.code === 'ArrowLeft') keyLean = -1;
   else if (e.code === 'ArrowRight') keyLean = 1;
   else if (e.code === 'KeyM') AUDIO.setMuted(!AUDIO.muted);
-  else if (e.code === 'KeyR' && G.over) startRun();
+  else if (e.code === 'KeyR' && G.over && !restartLocked()) startRun();
 });
 window.addEventListener('keyup', e => {
   if (e.code === 'ArrowLeft' && keyLean < 0) keyLean = 0;
   if (e.code === 'ArrowRight' && keyLean > 0) keyLean = 0;
 });
 
+/* a drop tap that lands just after the run ends must not restart instantly */
+const RESTART_LOCK_MS = 900;
+function restartLocked() { return G.over && performance.now() - (G.overAt || 0) < RESTART_LOCK_MS; }
 function tryStartFromTap() {
+  if (restartLocked()) return;
   if (G.over) { startRun(); return; }
   if (!G.running) startRun();
 }
 titleOverlay.addEventListener('pointerdown', e => { e.preventDefault(); firstGesture(); startRun(); });
-overOverlay.addEventListener('pointerdown', e => { e.preventDefault(); firstGesture(); startRun(); });
+overOverlay.addEventListener('pointerdown', e => { e.preventDefault(); firstGesture(); if (!restartLocked()) startRun(); });
 document.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+document.addEventListener('visibilitychange', () => {
+  if (!AUDIO.ctx) return;
+  if (document.hidden) AUDIO.ctx.suspend().catch(() => {});
+  else AUDIO.resume();
+});
 
 /* ============================ __game API =========================== */
 const api = {
@@ -1647,5 +1657,13 @@ function frame(now) {
 resetRun();
 G.running = false;
 R3D.init();
+if (!R3D.ok) {
+  const note = document.createElement('div');
+  note.className = 'tag';
+  note.style.color = '#ffb3ac';
+  note.textContent = 'this browser has no WebGL: the 3D world cannot be drawn';
+  const panel = titleOverlay.querySelector('.panel');
+  if (panel) panel.appendChild(note);
+}
 api.ready = true;
 requestAnimationFrame(frame);
