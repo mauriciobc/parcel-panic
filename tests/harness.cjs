@@ -14,7 +14,7 @@ const vm = require('vm');
 
 const SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'game.js'), 'utf8');
 const EXPORTS = [
-  'G', 'TYPES', 'update', 'drop', 'attach', 'detachTop', 'clawX', 'stackTopX', 'aimX', 'levelX', 'crateX', 'refuse', 'groundBlast', 'SEEN', 'STORE', 'crateWorth', 'CRACK', 'fallAngle', 'syncSynergy', 'ROUTE', 'newLeg', 'newTower', 'failDelivery', 'heightMult', 'legSpeed', 'typeWeight', 'explode', 'hudLayout', 'countStep', 'resetRival', 'SIGN_Y',
+  'G', 'TYPES', 'update', 'drop', 'attach', 'detachTop', 'clawX', 'stackTopX', 'aimX', 'levelX', 'crateX', 'refuse', 'groundBlast', 'SEEN', 'STORE', 'crateWorth', 'CRACK', 'fallAngle', 'syncSynergy', 'ROUTE', 'newLeg', 'newTower', 'failDelivery', 'heightMult', 'legSpeed', 'typeWeight', 'explode', 'hudLayout', 'countStep', 'resetRival', 'SIGN_Y', 'drawHUD', 'carryLabel', 'chooseDelivery', 'carryMult', 'chooseLayout', 'hud', 'canCarry', 'deliverPreview', 'continuePreview', 'showStackChip', 'deliveryWorth', 'VW', 'VH', 'S',
   'resetRun', 'startRun', 'gameOver', 'api', 'THFALL', 'THHARD', 'PARCEL_W',
   'PARCEL_H', 'RACK_Y', 'POPS', 'pointer', 'nextParcel',
 ];
@@ -49,12 +49,14 @@ function fakeEl(id) {
   };
   return el;
 }
+const TEXTS = [];
 function ctx2d() {
   const grad = { addColorStop() {} };
   return new Proxy({}, {
     get(t, k) {
       if (k in t) return t[k];
       if (k === 'measureText') return s => ({ width: String(s).length * 8 });
+      if (k === 'fillText') return s => TEXTS.push(String(s)); // tests read what the HUD drew
       if (k === 'createLinearGradient' || k === 'createRadialGradient' || k === 'createPattern') return () => grad;
       if (k === 'getImageData') return () => ({ data: new Uint8ClampedArray(4) });
       return () => {};
@@ -142,6 +144,8 @@ function makeGame(opts) {
     },
     advanceClock(ms) { clock += ms; },
     popups() { return T.POPS.filter(p => p.on).map(p => p.txt); },
+    /* run drawHUD once and return every string it drew */
+    drawn() { TEXTS.length = 0; T.drawHUD(); return TEXTS.slice(); },
   };
   return g;
 }
@@ -158,6 +162,11 @@ function bot(g, skill, opts) {
   let lean = 0, aimErr = 0, lastParcel = null;
   return function tick() {
     if (!G.running || G.over) return;
+    // deliver or continue: carry o.carry stops, then deliver (default: wait, timer delivers)
+    const r = G.route;
+    if (r && r.phase === 'choose' && o.carry !== undefined && r.t >= 0.3) {
+      T.chooseDelivery(r.carry < o.carry && T.canCarry() ? 'continue' : 'deliver');
+    }
     // positive lean pushes the angle down (game.js: omega -= leanT), so lean WITH the tilt
     const want = Math.max(-1, Math.min(1, G.angle * 4 * s + G.omega * 0.8 * s));
     lean += (want - lean) * (o.lag ? Math.min(1, (1 / 60) / o.lag) : 1);

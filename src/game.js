@@ -504,6 +504,9 @@ const CRACK = {
 };
 /* what a crate is worth when it is counted at delivery */
 function crateWorth(it) { return it.cracked ? it.value / 2 : it.value; }
+/* a crate's delivery value: ×1.5 for each stop it was carried past (spec:
+ * "per stop the load was carried past"; crates added later are not) */
+function deliveryWorth(it) { return crateWorth(it) * carryMult(it.carry || 0); }
 function crackCrate(it, x, y) {
   if (!it || it.cracked || it.insulated) return false;
   it.cracked = true;
@@ -658,7 +661,7 @@ function resetRun() {
   G.bumpWarn = 0; G.bumpKick = 0; G.bumpDir = 1;
   G.milestone = 500; G.nextForced = null; G.refuseLeft = REFUSE_MAX;
   G.route = { stop: 0, rep: ROUTE.rep, legLen: 0, legLeft: 0, customer: '', phase: 'ride', t: 0,
-    countI: 0, sum: 0, total: 0, failed: false, delivered: 0 };
+    countI: 0, sum: 0, total: 0, failed: false, delivered: 0, carry: 0, carried: 0 };
   newLeg();
   G.leanHold = null; G.hintDefuse = false; G.hintFreeze = false; G.lastPop = '';
   G.feed = null; G.hint = null;
@@ -762,13 +765,19 @@ function refuse() {
  * bottom to top and the delivery is scored. A failed delivery costs one of
  * 3 reputation points; with none left the run ends. */
 const ROUTE = {
-  firstLeg: 300, legStep: 50,   // metres: first leg, then +50 per stop
+  firstLeg: 300, legStep: 50,   // metres: first leg, then +50 per stop ...
+  legMaxT: 60,                   // ... capped at about 60 s of riding (owner's call, Dec 17)
   rep: 3,                        // failed deliveries the run survives - 1
   minCrates: 3,                  // fewer on arrival = failed delivery
   brakeT: 1.3,                   // s to stop at the customer
   countStep: 0.3,                // s per crate counted ...
   countMax: 3.5,                 // ... but the whole count never takes longer than this
   doneT: 1.6,                    // s the total stays before the next leg
+  chooseT: 3.0,                  // s to pick deliver or continue; no tap = deliver
+  chooseGrace: 0.25,             // s a fresh choice ignores taps (a late drop tap is not a pick)
+  carryStep: 1.5,                // carry multiplier per stop the tower was carried past ...
+  carryMax: 2,                   // ... up to 2 stops (×2.25): towers stop getting harder
+                                 // past ~12 crates, so an uncapped carry was free points
   speedBase: 6, speedPerStop: 0.7, speedMax: 14,
   bombPerStop: 0.012, bombMax: 0.12,
   bumpPerStop: 0.05, bumpMax: 0.6, // road bumps come more often each stop
@@ -779,13 +788,16 @@ function countStep(n) { return Math.min(ROUTE.countStep, ROUTE.countMax / Math.m
 function legSpeed() {
   return Math.min(ROUTE.speedMax, ROUTE.speedBase + (G.route.stop - 1) * ROUTE.speedPerStop);
 }
+function carryMult(k) { return Math.pow(ROUTE.carryStep, k); }
 function heightMult(n) {
   return 1 + Math.min(ROUTE.heightMax, Math.max(0, n - ROUTE.heightFrom) * ROUTE.heightStep);
 }
 function newLeg() {
   const r = G.route;
   r.stop++;
-  r.legLen = ROUTE.firstLeg + (r.stop - 1) * ROUTE.legStep;
+  // +50 m per stop, but never more than about a minute at this stop's speed
+  r.legLen = Math.min(ROUTE.firstLeg + (r.stop - 1) * ROUTE.legStep,
+    Math.floor(legSpeed() * ROUTE.legMaxT / 10) * 10);
   r.legLeft = r.legLen;
   let c; do { c = CUSTOMERS[(Math.random() * CUSTOMERS.length) | 0]; } while (c === r.customer && CUSTOMERS.length > 1);
   r.customer = c;
@@ -796,6 +808,7 @@ function newLeg() {
 function newTower() {
   G.stack = [{ type: 'standard', value: 10, offset: 0, frozen: false, squash: 0, bob: 0 }];
   G.angle = 0; G.omega = 0; G.detachCd = 0.6; G.freezeClumps = 0; G.combo = 0;
+  if (G.route) G.route.carry = 0; // the carry multiplier belongs to the tower
   // crates still in the air belonged to the old tower: they fall past it
   // inert, so a dropped or missed explosive cannot blast the fresh tower
   for (const d of G.debris) {
@@ -821,6 +834,57 @@ function failDelivery(reason) {
   newTower();
   newLeg();
 }
+function canCarry() { return G.route.carry < ROUTE.carryMax; }
+function fmtMult(m) { return (Math.round(m * 100) / 100).toString(); }
+/* deliver: count and bank the tower. continue: carry the whole tower to the
+ * next stop for ×1.5 more at its delivery (stacks per stop carried past). */
+function chooseDelivery(kind, auto) {
+  const r = G.route;
+  if (!r || r.phase !== 'choose' || G.over) return false;
+  if (!auto && r.t < ROUTE.chooseGrace) return false;
+  if (kind === 'continue') {
+    if (!canCarry()) return false;
+    r.carry++; r.carried++;
+    for (const it of G.stack) it.carry = (it.carry || 0) + 1; // only the load carried past
+    newLeg();
+    showFeed('CARRYING ' + G.stack.length + ' CRATES · ×' + fmtMult(carryMult(r.carry)), '#ffb347', 2.2);
+    AUDIO.rearm(); buzz(25);
+  } else {
+    r.phase = 'count'; r.t = 0; r.countI = 0; r.sum = 0; r.plainSum = 0;
+    if (!auto) AUDIO.click();
+  }
+  return true;
+}
+/* what each button is worth right now: the stake of the choice */
+function deliverPreview() {
+  let s = 0; for (const it of G.stack) s += Math.round(deliveryWorth(it));
+  return Math.round(s * heightMult(G.stack.length));
+}
+function continuePreview() { // the same crates one stop later (crates added on the way come on top)
+  let s = 0; for (const it of G.stack) s += Math.round(crateWorth(it) * carryMult((it.carry || 0) + 1));
+  return Math.round(s * heightMult(G.stack.length));
+}
+/* the two choice buttons (design px), in the bottom band under the bike; the
+ * STACK chip hides while they show (DELIVER says the count). The timer runs
+ * along the bottom of DELIVER: no tap = deliver. */
+function chooseLayout(vw, vh) {
+  const gap = 12, w = Math.min(170, (vw - 24 - gap) / 2), h = 64, y = vh - 92;
+  const x0 = vw / 2 - w - gap / 2;
+  const deliver = { x: x0, y, w, h };
+  return { deliver, cont: { x: x0 + w + gap, y, w, h }, bar: { x: x0 + 8, y: y + h - 11, w: w - 16, h: 6 } };
+}
+/* while a carried tower rides on: how many crates carry a multiplier (only
+ * those; crates stacked on this leg are worth face value) */
+function carryLabel() {
+  const r = G.route;
+  if (!r || !r.carry || G.over || r.phase === 'choose') return null;
+  let n = 0, top = 0;
+  for (const it of G.stack) if (it.carry) { n++; top = Math.max(top, it.carry); }
+  return n ? n + ' CARRIED ×' + fmtMult(carryMult(top)) : null;
+}
+function showStackChip() { return !(G.route && G.route.phase === 'choose' && !G.over); }
+const inRect = (q, x, y) => x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h;
+
 function updateRoute(dt) {
   const r = G.route;
   r.t += dt;
@@ -831,18 +895,24 @@ function updateRoute(dt) {
     // wait for crates still in the air, and for a missed bomb to go off first
     if (r.t >= ROUTE.brakeT && !G.debris.some(d => d.kind === 'falling' || d.bomb)) {
       if (G.stack.length < ROUTE.minCrates) { failDelivery('TOO FEW CRATES'); return; }
-      r.phase = 'count'; r.t = 0; r.countI = 0; r.sum = 0;
+      r.phase = 'choose'; r.t = 0; r.tick = 0;
+      AUDIO.click();
     }
+  } else if (r.phase === 'choose') {
+    // spec: one tap delivers or carries the whole tower on; no tap = deliver
+    const sec = Math.floor(r.t);
+    if (sec > r.tick && r.t < ROUTE.chooseT) { r.tick = sec; AUDIO.click(); }
+    if (r.t >= ROUTE.chooseT) chooseDelivery('deliver', true);
   } else if (r.phase === 'count') {
     // crates come down one by one, bottom to top, each with its value
     const step = countStep(G.stack.length);
     while (r.t >= step && r.countI < G.stack.length) {
       r.t -= step;
       const i = r.countI++, it = G.stack[i];
-      const v = crateWorth(it);
-      r.sum += v; it.counted = true;
+      const base = crateWorth(it), v = Math.round(deliveryWorth(it));
+      r.sum += v; r.plainSum += Math.round(base); it.counted = true;
       const y = RACK_Y + G.camOff - (i + 0.5) * PARCEL_H;
-      popup(crateX(i) + 46, y, '+' + v, it.cracked ? '#ffcf9e' : '#ffffff', 17);
+      popup(crateX(i) + 46, y, '+' + v, it.cracked ? '#ffcf9e' : it.carry ? '#ffc07a' : '#ffffff', 17);
       AUDIO.tally(i, G.stack.length);
     }
     if (r.countI >= G.stack.length && r.t >= step) {
@@ -853,6 +923,9 @@ function updateRoute(dt) {
       const top = RACK_Y + G.camOff - G.stack.length * PARCEL_H - 50;
       popup(VW / 2, top, 'DELIVERED +' + r.total, '#4ee3a5', 26);
       if (hm > 1) popup(VW / 2, top + 28, r.sum + ' × ' + hm.toFixed(1) + ' HEIGHT', '#bfe0ff', 16);
+      // what carrying really added, after the height multiplier
+      const extra = r.total - Math.round(r.plainSum * hm);
+      if (extra > 0) popup(VW / 2, top + (hm > 1 ? 54 : 28), 'CARRY BONUS +' + extra, '#ffc07a', 16);
       checkMilestone(top - 34);
       AUDIO.fanfare(); buzz([20, 40, 20]);
       r.phase = 'done'; r.t = 0;
@@ -1467,10 +1540,10 @@ function update(dt) {
   if (G.route) {
     // rebuilt only when the stop, phase or whole metres change
     const r = G.route, lm = Math.ceil(r.legLeft);
-    const key = r.stop * 1e6 + (r.phase === 'ride' ? lm : r.phase === 'brake' ? -1 : -2);
+    const key = r.stop * 1e6 + (r.phase === 'ride' ? lm : r.phase === 'brake' ? -1 : r.phase === 'choose' ? -3 : -2);
     if (key !== hud.signKey) {
       hud.signKey = key;
-      const where = r.phase === 'ride' ? lm + ' m' : r.phase === 'brake' ? 'ARRIVING' : 'DELIVERY';
+      const where = r.phase === 'ride' ? lm + ' m' : r.phase === 'brake' ? 'ARRIVING' : r.phase === 'choose' ? 'DELIVER?' : 'DELIVERY';
       hud.signTxt = '#' + r.stop + ' ' + r.customer + ' · ' + where;
       hud.signW = -1; // measured again at draw time
     }
@@ -1662,14 +1735,26 @@ function drawHUD() {
       cx2.globalAlpha = 1;
     }
   }
-  // stack count
-  roundChip(12, VH - 52, 114, 34, 12, 'rgba(16,28,48,0.72)', '#ffd447');
-  cx2.font = '900 16px system-ui, sans-serif';
-  cx2.fillStyle = '#fff'; cx2.textAlign = 'left';
-  cx2.fillText('STACK', 22, VH - 35);
-  cx2.textAlign = 'right'; cx2.fillStyle = '#ffd447';
-  cx2.fillText(hud.stackTxt, 116, VH - 35);
-  cx2.textAlign = 'center';
+  // carried crates (above the STACK chip, clear of the altitude gauge)
+  const cl = carryLabel();
+  if (cl) {
+    cx2.font = '900 13px system-ui, sans-serif';
+    const w = cx2.measureText(cl).width + 22;
+    roundChip(12, VH - 86, w, 26, 10, 'rgba(150,72,10,0.92)', '#ffe2b8');
+    cx2.fillStyle = '#fff'; cx2.textAlign = 'left';
+    cx2.fillText(cl, 23, VH - 72);
+    cx2.textAlign = 'center';
+  }
+  // stack count (hidden while the deliver/continue buttons use the band)
+  if (showStackChip()) {
+    roundChip(12, VH - 52, 114, 34, 12, 'rgba(16,28,48,0.72)', '#ffd447');
+    cx2.font = '900 16px system-ui, sans-serif';
+    cx2.fillStyle = '#fff'; cx2.textAlign = 'left';
+    cx2.fillText('STACK', 22, VH - 35);
+    cx2.textAlign = 'right'; cx2.fillStyle = '#ffd447';
+    cx2.fillText(hud.stackTxt, 116, VH - 35);
+    cx2.textAlign = 'center';
+  }
   // mute button
   drawMute();
   // speed streaks
@@ -1681,7 +1766,27 @@ function drawHUD() {
       cx2.beginPath(); cx2.moveTo(sx, sy); cx2.lineTo(sx + 26 + G.speed, sy); cx2.stroke();
     }
   }
+  drawChoice();
   drawBanners();
+}
+
+function drawChoice() {
+  const r = G.route;
+  if (!r || r.phase !== 'choose' || G.over) return;
+  const L = chooseLayout(VW, VH);
+  const nextM = fmtMult(carryMult(r.carry + 1));
+  const btn = (q, fill, edge, l1, l2) => {
+    roundChip(q.x, q.y, q.w, q.h, 16, fill, edge);
+    cx2.fillStyle = '#fff'; cx2.textAlign = 'center';
+    cx2.font = '900 17px system-ui, sans-serif'; cx2.fillText(l1, q.x + q.w / 2, q.y + 22, q.w - 12);
+    cx2.font = '800 12px system-ui, sans-serif'; cx2.fillText(l2, q.x + q.w / 2, q.y + 41, q.w - 12);
+  };
+  btn(L.deliver, 'rgba(22,104,64,0.95)', '#e9fff1', 'DELIVER +' + deliverPreview(), G.stack.length + ' CRATES');
+  if (canCarry()) btn(L.cont, 'rgba(150,72,10,0.95)', '#ffe2b8', 'CONTINUE', '×' + nextM + ' → +' + continuePreview());
+  else btn(L.cont, 'rgba(60,66,80,0.85)', 'rgba(255,255,255,0.35)', 'MAX CARRY', '×' + fmtMult(carryMult(r.carry)) + ' REACHED');
+  const left = clamp(1 - r.t / ROUTE.chooseT, 0, 1);
+  cx2.fillStyle = 'rgba(0,0,0,0.35)'; rr(cx2, L.bar.x, L.bar.y, L.bar.w, L.bar.h, 3); cx2.fill();
+  cx2.fillStyle = '#e9fff1'; rr(cx2, L.bar.x, L.bar.y, L.bar.w * left, L.bar.h, 3); cx2.fill();
 }
 
 function drawMultRing(x, y, R) {
@@ -1862,7 +1967,13 @@ cv.addEventListener('pointerdown', e => {
     pointer.down = false;
     return;
   }
-  if (!G.running) { tryStartFromTap(); pointer.down = false; }
+  if (!G.running) { tryStartFromTap(); pointer.down = false; return; }
+  if (G.route && G.route.phase === 'choose') {
+    const L = chooseLayout(VW, VH);
+    const k = inRect(L.deliver, x, y) ? 'deliver' : inRect(L.cont, x, y) ? 'continue' : null;
+    if (k) chooseDelivery(k);
+    pointer.down = false; // no drop, toss or lean while the bike is stopped
+  }
 }, { passive: false });
 cv.addEventListener('pointermove', e => {
   if (!pointer.down) return;
@@ -1892,6 +2003,9 @@ cv.addEventListener('pointercancel', () => { pointer.down = false; G.leanIn = 0;
 window.addEventListener('keydown', e => {
   firstGesture();
   if (e.repeat) return;
+  if (G.running && G.route && G.route.phase === 'choose' && (e.code === 'Space' || e.code === 'Enter' || e.code === 'ArrowUp')) {
+    e.preventDefault(); chooseDelivery(e.code === 'ArrowUp' ? 'continue' : 'deliver'); return;
+  }
   if (e.code === 'Space') { e.preventDefault(); if (!G.running) tryStartFromTap(); else drop(); }
   else if (e.code === 'ArrowLeft') keyLean = -1;
   else if (e.code === 'ArrowRight') keyLean = 1;
@@ -1928,6 +2042,7 @@ const api = {
   reset() { firstGesture(); startRun(); },
   drop() { drop(); },
   refuse() { return refuse(); },
+  choose(kind) { return chooseDelivery(kind === 'continue' ? 'continue' : 'deliver'); },
   // lean(v): the given lean holds steadily until lean(0) clears it.
   // Real pointer/keyboard lean is untouched (keyboard > drag > hold > decay).
   lean(v) {
@@ -1958,7 +2073,11 @@ const api = {
       incoming: +G.incoming.toFixed(2),
       refuseLeft: G.refuseLeft,
       route: G.route ? { stop: G.route.stop, rep: G.route.rep, customer: G.route.customer, legLen: G.route.legLen,
-        left: Math.ceil(G.route.legLeft), phase: G.route.phase, delivered: G.route.delivered, lastTotal: G.route.total } : null,
+        left: Math.ceil(G.route.legLeft), phase: G.route.phase, delivered: G.route.delivered, lastTotal: G.route.total,
+        carry: G.route.carry, carryMult: carryMult(G.route.carry), carried: G.route.carried,
+        canCarry: canCarry(), deliverValue: G.route.phase === 'choose' ? deliverPreview() : null,
+        continueValue: G.route.phase === 'choose' && canCarry() ? continuePreview() : null,
+        chooseLeft: G.route.phase === 'choose' ? +Math.max(0, ROUTE.chooseT - G.route.t).toFixed(2) : null } : null,
       aimX: +aimX().toFixed(1),
       stackX: Math.round(stackTopX(G.stack.length - 1)),
       fps: Math.round(G.fps),
