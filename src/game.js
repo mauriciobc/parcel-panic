@@ -55,7 +55,7 @@ const TYPES = {
   standard: { value: 10, w: 0.39, name: 'STANDARD' },
   fragile:  { value: 20, w: 0.16, name: 'FRAGILE' },
   icecream: { value: 15, w: 0.17, name: 'ICE CREAM' },
-  balloon:  { value: 12, w: 0.14, name: 'BALLOON' },
+  balloon:  { value: 30, w: 0.14, name: 'BALLOON' },
   explosive:{ value: 50, w: 0.14, name: 'EXPLOSIVE' },
 };
 const TYPE_KEYS = Object.keys(TYPES);
@@ -478,6 +478,39 @@ const THFALL = 0.30;           // tilt (rad) where the top parcel detaches
 const THHARD = 0.55;           // instant collapse
 const PERF_ACC = 0.38;         // perfect window: |off| < 0.38 * half parcel width (~12px)
 const GOOD_ACC = 0.80;         // good window keeps the combo alive
+/* cracking (spec: all crates can crack, fragile more easily). A cracked
+ * crate stays on the tower, shows a crack and is worth half on delivery.
+ * Each crate cracks once; an insulated crate never cracks. A cracked
+ * explosive is a dud. The explosive is exempt from the tilt crack: the
+ * spec also says an explosive that falls from the tower still destroys
+ * it, and a 90% tilt crack would turn almost every fall into a dud. */
+const CRACK = {
+  landFragile: 0.50,  // landing |off| over this share of half width cracks a fragile
+  landOther: 0.85,    // ... any other type
+  tiltFragile: 0.65,  // top fragile cracks past this share of the fall angle
+  tiltOther: 0.90,    // top standard/ice cream/balloon: a warning just before it falls
+};
+/* what a crate is worth on delivery (stops arrive in a later loop) */
+function crateWorth(it) { return it.cracked ? it.value / 2 : it.value; }
+function crackCrate(it, x, y) {
+  if (!it || it.cracked || it.insulated) return false;
+  it.cracked = true;
+  if (it.type === 'explosive') it.defused = false; // a dud, not a defused charge
+  // until delivery exists, the crate's landing points stand in for its
+  // value: a crack takes back the same share crateWorth() loses
+  const banked = it.banked || 0;
+  const loss = Math.round(banked * (1 - crateWorth(it) / it.value));
+  if (loss > 0) { G.bonus -= loss; it.banked = banked - loss; }
+  // drawn on the crate itself, below the +points and MULTIPLIER popups
+  popup(x, y + 4, loss > 0 ? 'CRACKED! -' + loss : 'CRACKED!', it.type === 'fragile' ? '#e3b7ff' : '#ffcf9e', 18);
+  burst(x, y, 6, () => spawnP(x + rnd(-14, 14), y + rnd(-10, 10), rnd(-60, 60), rnd(-90, -20), 0.5, rnd(1.5, 3), '#3a2a1c', 180, 0, rnd(-6, 6)));
+  AUDIO.shatter(); buzz(25);
+  return true;
+}
+/* the angle at which crate `it` on top falls off the tower */
+function fallAngle(it) {
+  return it.type === 'balloon' ? THFALL * 0.85 : THFALL;
+}
 
 const G = {
   running: false, over: false, overReason: '',
@@ -785,6 +818,7 @@ function attach(d) {
     AUDIO.land(0.2); buzz(30);
   }
   G.bonus += pts;
+  item.banked = pts;
   G.scorePulse = 1;
   G.shakeT = 0.16; G.shakeMag = 2 + acc * 6;
   item.squash = 1; // squash anim from 1 down
@@ -797,6 +831,7 @@ function attach(d) {
   // physics reaction
   G.omega += Math.sign(off || rnd(-1, 1)) * Math.min(0.5, acc * 0.38 * (1 + G.speed * 0.012)) + rnd(-0.03, 0.03);
   syncSynergy();
+  if (acc > (item.type === 'fragile' ? CRACK.landFragile : CRACK.landOther)) crackCrate(item, ax, ay);
   // milestone confetti
   const total = Math.floor(G.scoreF + G.bonus);
   if (total >= G.milestone) {
@@ -811,7 +846,7 @@ function attach(d) {
 /* ----- cross-type synergy sync: DEFUSE + INSULATED -----
  * An explosive directly adjacent to a frozen clump is defused (keeps its 50,
  * falls inert if it detaches). A fragile adjacent to a frozen clump keeps the
- * normal 0.30 tilt threshold (insulated). Losing the protecting clump
+ * protection from cracking (insulated). Losing the protecting clump
  * re-arms the explosive / exposes the fragile. Runs after any stack change. */
 function syncSynergy() {
   const s = G.stack;
@@ -827,6 +862,7 @@ function syncSynergy() {
     const near = (i > 0 && s[i - 1].frozen) || (i < s.length - 1 && s[i + 1].frozen);
     const px = crateX(i), py = RACK_Y + G.camOff - (i + 0.5) * PARCEL_H;
     if (it.type === 'explosive') {
+      if (it.cracked) continue; // a dud: nothing to defuse or re-arm
       if (near && !it.defused) {
         it.defused = true;
         popup(px, py - 34, 'DEFUSED', '#9fe8ff', 22);
@@ -861,7 +897,7 @@ function detachTop(reason) {
   const d = {
     x, y, vx: sway * (60 + Math.abs(G.omega) * 90), vy: -120, rot: G.angle, vr: sway * rnd(2, 4),
     type: top.type, value: top.value, kind: 'lost', frozen: top.frozen,
-    defused: top.defused, insulated: top.insulated,
+    defused: top.defused, insulated: top.insulated, cracked: top.cracked,
   };
   G.debris.push(d);
   G.combo = 0;
@@ -869,18 +905,18 @@ function detachTop(reason) {
   G.shakeT = 0.3; G.shakeMag = 6;
   AUDIO.fall(); buzz(60);
 
-  if (top.type === 'explosive' && !top.defused) { explode(x, y); return; }
+  if (top.type === 'explosive' && !top.defused && !top.cracked) { explode(x, y); return; }
   if (top.type === 'balloon') {
     d.kind = 'float'; d.vy = -170; d.vx = sway * 30;
     popup(x, y - 26, 'FLOATED!', '#7fe3ff', 18);
     AUDIO.pop();
   } else if (top.type === 'explosive') {
-    // defused: tumbles down inert — no detonation, no stack wipe
-    popup(x, y - 26, 'INERT!', '#9fe8ff', 20);
+    // defused or cracked: tumbles down inert — no detonation, no stack wipe
+    popup(x, y - 26, top.cracked && !top.defused ? 'DUD!' : 'INERT!', '#9fe8ff', 20);
     d.vr *= 0.35; // slow icy tumble
     AUDIO.inertFall();
   } else if (top.type === 'fragile') {
-    popup(x, y - 26, 'CRACKED!', '#e3b7ff', 18);
+    popup(x, y - 26, 'SMASHED!', '#e3b7ff', 18);
   } else {
     popup(x, y - 26, 'LOST!', '#ffb3ac', 18);
   }
@@ -1125,9 +1161,11 @@ function update(dt) {
     if (G.detachCd > 0) G.detachCd -= dt;
     if (n > 0 && G.detachCd <= 0) {
       const top = G.stack[n - 1];
-      let th = THFALL;
-      if (top.type === 'fragile' && !top.insulated) th *= 0.65;
-      if (top.type === 'balloon') th *= 0.85;
+      const th = fallAngle(top);
+      const crackAt = th * (top.type === 'fragile' ? CRACK.tiltFragile : CRACK.tiltOther);
+      if (top.type !== 'explosive' && Math.abs(G.angle) > crackAt && Math.abs(G.angle) <= th) {
+        crackCrate(top, crateX(n - 1), RACK_Y + G.camOff - (n - 0.5) * PARCEL_H);
+      }
       if (Math.abs(G.angle) > THHARD) {
         // full collapse: everything goes
         let k = G.stack.length;
@@ -1716,7 +1754,7 @@ const api = {
       combo: G.combo,
       speed: +G.speed.toFixed(2),
       angle: +G.angle.toFixed(4),
-      stack: G.stack.map(s => ({ type: s.type, value: s.value, offset: +s.offset.toFixed(2), frozen: !!s.frozen, defused: !!s.defused, insulated: !!s.insulated })),
+      stack: G.stack.map(s => ({ type: s.type, value: s.value, offset: +s.offset.toFixed(2), frozen: !!s.frozen, defused: !!s.defused, insulated: !!s.insulated, cracked: !!s.cracked })),
       parcel: G.parcel ? { type: G.parcel.type, value: G.parcel.value } : null,
       clawX: Math.round(clawX()),
       incoming: +G.incoming.toFixed(2),

@@ -209,7 +209,7 @@ window.R3D = (function () {
     standard: { value: 10, w: 64, d: 34, front: '#f0a63c', top: '#ffc568', side: '#c9801f', line: '#5b3413' },
     fragile:  { value: 20, w: 58, d: 34, front: '#c9a0f5', top: '#e2caff', side: '#9a6fd4', line: '#5b3a8f' },
     explosive:{ value: 50, w: 56, d: 34, front: '#f04a3e', top: '#ff8574', side: '#b92c22', line: '#5e0f0a' },
-    balloon:  { value: 12, w: 50, d: 30, front: '#8fd07c', top: '#bdf3a4', side: '#5f9e4a', line: '#2f6e22' },
+    balloon:  { value: 30, w: 50, d: 30, front: '#8fd07c', top: '#bdf3a4', side: '#5f9e4a', line: '#2f6e22' },
     icecream: { value: 15, w: 44, d: 30, front: '#e89a4e', top: '#ff9ecb', side: '#7c4a16', line: '#7c4a16' },
   };
   /* every boxed type is a flush-height crate (PH=50 level pitch, 0.2 working
@@ -407,6 +407,20 @@ window.R3D = (function () {
       frost.visible = false; g.add(frost);
       g.userData.frost = frost;
     }
+    /* crack (cracked state): a dark zig-zag across the front face */
+    const crack = new THREE.Group();
+    const dk = mat('#1d140c');
+    const segs = [[-12, 14, 8, -0.9], [-6, 6, 9, 0.7], [1, -1, 9, -0.8], [7, -9, 8, 0.6]];
+    for (const [cx, cy, len, rot] of segs) {
+      const seg = new THREE.Mesh(boxGeo, dk);
+      seg.scale.set(len, 2.2, 1); seg.position.set(cx, cy, 0); seg.rotation.z = rot;
+      crack.add(seg);
+    }
+    /* ice cream has no crate face: a smaller crack sits on the cone, clear of the value tag */
+    if (type === 'icecream') { crack.scale.set(0.55, 0.55, 1); crack.position.set(-2, -4, 9.5); }
+    else crack.position.set(0, 0, PDIM[type].d / 2 + 0.7);
+    crack.visible = false; g.add(crack);
+    g.userData.crack = crack;
     // insulated shell (fragile): translucent protective wrap
     const shell = new THREE.Mesh(boxGeo, mat('#dff4ff', 't0.28'));
     const d0 = PDIM[type];
@@ -426,21 +440,30 @@ window.R3D = (function () {
   function freeSlot(slot) {
     if (slot.g) { slot.g.parent && slot.g.parent.remove(slot.g); slot.g = null; slot.type = null; }
   }
+  /* state key + dressing shared by stack slots and falling debris */
+  function stateKey(it) {
+    return it.type + '|' + (it.frozen ? 1 : 0) + '|' + (it.defused ? 'd' : '') + (it.insulated ? 'i' : '') + (it.cracked ? 'c' : '');
+  }
+  function dress(g, it) {
+    const u = g.userData;
+    if (u.frost) u.frost.visible = !!it.frozen;
+    if (u.defuseCap) u.defuseCap.visible = !!it.defused;
+    if (u.spark) u.spark.visible = it.type === 'explosive' && !it.defused && !it.cracked;
+    if (u.shell) u.shell.visible = !!it.insulated;
+    if (u.crack) u.crack.visible = !!it.cracked;
+    /* art-preserving frost: tinted variants replace the flat #aee6ff swap */
+    if (u.frostSwap) {
+      for (const sw of u.frostSwap) sw[0].material = it.frozen ? sw[2] : sw[1];
+    }
+  }
   function setSlot(slot, item) {
-    const key = item.type + '|' + (item.frozen ? 1 : 0) + '|' + (item.defused ? 'd' : '') + (item.insulated ? 'i' : '');
+    const key = stateKey(item);
     if (slot.key === key && slot.g) return;
     freeSlot(slot);
     slot.g = buildParcel(item.type);
     slot.type = item.type; slot.key = key;
     stackRoot.add(slot.g);
-    if (slot.g.userData.frost) slot.g.userData.frost.visible = !!item.frozen;
-    if (slot.g.userData.defuseCap) slot.g.userData.defuseCap.visible = !!item.defused;
-    if (slot.g.userData.spark) slot.g.userData.spark.visible = item.type === 'explosive' && !item.defused;
-    if (slot.g.userData.shell) slot.g.userData.shell.visible = !!item.insulated;
-    /* art-preserving frost: tinted variants replace the flat #aee6ff swap */
-    if (slot.g.userData.frostSwap) {
-      for (const sw of slot.g.userData.frostSwap) sw[0].material = item.frozen ? sw[2] : sw[1];
-    }
+    dress(slot.g, item);
   }
 
   /* shared frost clump shells: one translucent white ice block wrapping each
@@ -1672,19 +1695,13 @@ window.R3D = (function () {
       if (i >= debrisPool.length) debrisPool.push({ type: null, key: '', g: null });
       const s = debrisPool[i];
       if (!s.g) { s.g = buildParcel('standard'); scene.add(s.g); }
-      const key = d.type + '|' + (d.frozen ? 1 : 0) + '|' + (d.defused ? 'd' : '') + (d.insulated ? 'i' : '');
+      const key = stateKey(d);
       if (s.key !== key) {
         scene.remove(s.g);
         s.g = buildParcel(d.type);
         scene.add(s.g);
         s.key = key;
-        if (s.g.userData.frost) s.g.userData.frost.visible = !!d.frozen;
-        if (s.g.userData.defuseCap) s.g.userData.defuseCap.visible = !!d.defused;
-        if (s.g.userData.spark) s.g.userData.spark.visible = d.type === 'explosive' && !d.defused;
-        if (s.g.userData.shell) s.g.userData.shell.visible = !!d.insulated;
-        if (s.g.userData.frostSwap) {
-          for (const sw of s.g.userData.frostSwap) sw[0].material = d.frozen ? sw[2] : sw[1];
-        }
+        dress(s.g, d);
       }
       s.g.visible = true;
       s.g.position.set(WX(d.x), dispW(GROUND + SIM.camOff - d.y), 24);
