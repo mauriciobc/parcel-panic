@@ -1,0 +1,25 @@
+/* Not a test: bot survival per skill (10 seeds x 300 s), perfect and
+ * human-ish (aim noise + lean lag). Usage: node tests/balance-probe.cjs */
+const { makeGame, bot } = require('./harness.cjs');
+const PROFILES = [['perfect', {}], ['human', { noise: 22, lag: 0.25 }]];
+for (const [label, opts] of PROFILES) {
+  for (const skill of [0.4, 0.7, 0.95]) {
+    const res = {}; let tAlive = 0, maxStack = 0, blasts = 0, misses = 0;
+    for (let seed = 1; seed <= 10; seed++) {
+      const g = makeGame({ seed });
+      g.api.start();
+      const b = bot(g, skill, Object.assign({ seed }, opts));
+      let t = 0, ms = 0, seen = new Set();
+      g.step(300, () => {
+        b(); t++; ms = Math.max(ms, g.G.stack.length);
+        const ps = g.popups();
+        for (const p of ps) if (!seen.has(p)) { if (p.startsWith('BOOM! -')) blasts++; if (p === 'MISSED!' || p === 'LOOK OUT!') misses++; }
+        seen = new Set(ps);
+        if (g.G.over) return false;
+      });
+      const r = g.G.over ? g.G.overReason : 'alive';
+      res[r] = (res[r] || 0) + 1; tAlive += t / 60; maxStack += ms;
+    }
+    console.log(label, skill, JSON.stringify(res), 'avg s', (tAlive / 10).toFixed(0), 'avg max stack', (maxStack / 10).toFixed(1), 'misses', misses, 'blasts', blasts);
+  }
+}

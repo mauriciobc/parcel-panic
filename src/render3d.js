@@ -1471,9 +1471,12 @@ window.R3D = (function () {
     const show = !!(SIM.parcel && n > 0 && SIM.incoming <= 0);
     teleGood.visible = telePerf.visible = tickA.visible = tickB.visible = show;
     if (!show) return;
+    /* marker sits where the next crate lands as drawn: the tower rotates
+     * about the bed pivot, so the tilt moves the top (matches sim aimX) */
     let acc = 0;
-    for (const s of SIM.stack) acc += s.offset;
-    const ax = acc, ty = STACK_BASE + stackMapY(n * PH) + 2;
+    for (let k = 0; k < n; k++) acc += SIM.stack[k].offset;
+    const ax = tiltX(n);
+    const ty = STACK_BASE + stackMapY(n * PH) * Math.cos(SIM.angle) - acc * Math.sin(SIM.angle) + 2; // on the tilted top
     teleGood.scale.set(0.80 * 64, 5, 10); teleGood.position.set(ax, ty, 20);
     telePerf.scale.set(0.38 * 64, 6, 10); telePerf.position.set(ax, ty, 20);
     const tick = 3 + Math.sin(SIM.t * 9) * 1.6;
@@ -1482,8 +1485,16 @@ window.R3D = (function () {
   }
 
   /* ------------------------------ drone ------------------------------- */
+  /* world x of level i's center as drawn by syncStack (same rotation) */
+  function tiltX(i) {
+    let acc = 0;
+    for (let k = 0; k < i && k < SIM.stack.length; k++) acc += SIM.stack[k].offset;
+    return acc * Math.cos(SIM.angle) + stackMapY((i + 0.5) * PH) * Math.sin(SIM.angle);
+  }
+  /* same amplitude as the sim claw (game.js clawX): the drawn crate is
+   * exactly where the dropped crate starts its fall */
   function clawX() {
-    const amp = 120 * (0.72 + clamp((SIM.speed - 6) / 10, 0, 1) * 0.35);
+    const amp = 82 * (0.72 + clamp((SIM.speed - 6) / 10, 0, 1) * 0.35);
     return VW / 2 + Math.sin(SIM.swingPhase) * amp;
   }
   /* the drone hovers relative to the DISPLAYED tower top (never the sim top)
@@ -1554,7 +1565,9 @@ window.R3D = (function () {
     if (carrying && SIM.stack.length > 0) {
       let acc = 0;
       for (const s of SIM.stack) acc += s.offset;
-      const tx = acc, tyw = hv.topS;
+      /* beam ends on the tilted top, where the marker sits */
+      const tx = tiltX(SIM.stack.length);
+      const tyw = STACK_BASE + stackMapY(DISP.F) * Math.cos(SIM.angle) - acc * Math.sin(SIM.angle);
       /* beam starts below the carried crate: no pole through the parcel */
       const cxw = WX(dx), cyw = hv.clawH - 30;
       droneBeam.visible = true;
@@ -2155,9 +2168,7 @@ window.R3D = (function () {
     return { x, y, vis: V3.z < 1 && V3.z > -1 && x > -80 && x < VW + 80 && y > -60 && y < VH + 60 };
   }
   function stackTopScreen() {
-    let acc = 0;
-    for (const s of SIM.stack) acc += s.offset;
-    return project(acc, STACK_BASE + stackMapY(SIM.stack.length * PH), 0);
+    return project(tiltX(SIM.stack.length), STACK_BASE + stackMapY(SIM.stack.length * PH), 0);
   }
   /* screen anchor just above the carried parcel (DEFUSE pill attaches here) */
   function carryScreen() {
@@ -2199,7 +2210,7 @@ window.R3D = (function () {
 
   return {
     init, resize, frame, project, stackTopScreen, rivalTopScreen, carryScreen, info,
-    disp: DISP, dispW,
+    disp: DISP, dispW, mapY: stackMapY,
     get ok() { return ok; },
   };
 })();

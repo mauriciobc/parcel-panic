@@ -578,7 +578,7 @@ function resetRun() {
   G.stack = [{ type: 'standard', value: 10, offset: 0, frozen: false, squash: 0, bob: 0 }];
   G.debris.length = 0; G.camOff = 0; G.shakeT = 0; G.freezeClumps = 0; G.bumpTimer = 2; G.detachCd = 0;
   G.bumpWarn = 0; G.bumpKick = 0; G.bumpDir = 1;
-  G.milestone = 500; G.nextForced = null;
+  G.milestone = 500; G.nextForced = null; G.refuseLeft = REFUSE_MAX;
   G.leanHold = null; G.hintDefuse = false; G.hintFreeze = false; G.lastPop = '';
   G.feed = null; G.hint = null;
   G.depth = 0; G.intensity = 0.35; G.zoomPunch = 0; G.drift = 0;
@@ -637,7 +637,8 @@ function drop() {
   if (!G.parcel || G.incoming > 0) return;
   const x = clawX(), y = droneBaseY() + 96;
   G.debris.push({
-    x, y, vx: clawVX() * 0.1, vy: 40, rot: Math.sin(G.swingPhase) * 0.5, vr: clawVX() * 0.001,
+    // falls straight down: it lands under the point of release (spin is cosmetic)
+    x, y, vx: 0, vy: 40, rot: Math.sin(G.swingPhase) * 0.5, vr: clawVX() * 0.001,
     type: G.parcel.type, value: G.parcel.value, kind: 'falling', frozen: false,
   });
   G.parcel = null;
@@ -645,17 +646,57 @@ function drop() {
   AUDIO.click(); AUDIO.whoosh();
 }
 
+/* refuse: a swipe down throws the claw's crate away, 3 per leg (base fix 3) */
+const REFUSE_MAX = 3;
+function refuse() {
+  if (!G.running || G.over) return false;
+  if (!G.parcel || G.incoming > 0) return false;
+  if (G.refuseLeft <= 0) {
+    popup(clawX(), droneBaseY() + 40, 'NO TOSSES LEFT', '#ffb3ac', 17);
+    AUDIO.click(); buzz(30);
+    return false;
+  }
+  G.refuseLeft--;
+  const x = clawX(), side = x < VW / 2 ? -1 : 1;
+  G.debris.push({
+    x, y: droneBaseY() + 96, vx: side * 620, vy: -260, rot: 0, vr: side * 7,
+    type: G.parcel.type, value: G.parcel.value, kind: 'lost', tossed: true, frozen: false,
+  });
+  popup(x, droneBaseY() + 40, G.refuseLeft > 0 ? 'TOSSED! ' + G.refuseLeft + ' LEFT' : 'TOSSED! LAST ONE', '#cfe3ff', 18);
+  G.parcel = null;
+  G.reload = 0.45;
+  AUDIO.whoosh();
+  return true;
+}
+
 function stackTopX(i) { // screen x of parcel i center (chain offsets)
   let x = VW / 2 - 14;
   for (let k = 0; k <= i && k < G.stack.length; k++) x += G.stack[k].offset;
   return x;
 }
+/* height of level i's center as the player SEES it: the 3D view compresses
+ * tall towers, so the tilt moves the drawn top by the displayed height */
+function levelDispH(i) {
+  const h = (i + 0.5) * PARCEL_H;
+  return (window.R3D && typeof R3D.mapY === 'function') ? R3D.mapY(h) : h;
+}
+/* screen x of the tower AXIS at level i as drawn, i.e. where a crate with
+ * zero offset would sit (the whole tower rotates about the bed pivot, like
+ * render3d syncStack). Aim, landing and marker use this. */
+function levelX(i) {
+  let acc = 0;
+  for (let k = 0; k < i && k < G.stack.length; k++) acc += G.stack[k].offset;
+  return VW / 2 - 14 + acc * Math.cos(G.angle) + levelDispH(i) * Math.sin(G.angle);
+}
+function aimX() { return levelX(G.stack.length); } // where the next crate must land
+/* screen x of crate i itself as drawn (axis + its own offset) */
+function crateX(i) { return levelX(i) + (G.stack[i] ? G.stack[i].offset : 0) * Math.cos(G.angle); }
 
 function attach(d) {
   const n = G.stack.length;
-  // aim at the unrotated chain point of the new level
-  const ax = stackTopX(n - 1), ay = RACK_Y + G.camOff - (n + 0.5) * PARCEL_H;
-  let off = clamp(d.x - ax, -PARCEL_W * 0.55, PARCEL_W * 0.55);
+  // aim at the new level as drawn: the tilt shifts the visible top
+  const ax = levelX(n), ay = RACK_Y + G.camOff - (n + 0.5) * PARCEL_H;
+  let off = clamp((d.x - ax) / Math.max(0.5, Math.cos(G.angle)), -PARCEL_W * 0.55, PARCEL_W * 0.55);
   const item = { type: d.type, value: d.value, offset: off, frozen: false, squash: 1, bob: 0 };
   G.stack.push(item);
   const below = G.stack[n - 1];
@@ -748,7 +789,7 @@ function syncSynergy() {
     const it = s[i];
     if (it.type !== 'explosive' && it.type !== 'fragile') continue;
     const near = (i > 0 && s[i - 1].frozen) || (i < s.length - 1 && s[i + 1].frozen);
-    const px = stackTopX(i), py = RACK_Y + G.camOff - (i + 0.5) * PARCEL_H;
+    const px = crateX(i), py = RACK_Y + G.camOff - (i + 0.5) * PARCEL_H;
     if (it.type === 'explosive') {
       if (near && !it.defused) {
         it.defused = true;
@@ -777,7 +818,7 @@ function syncSynergy() {
 function detachTop(reason) {
   const n = G.stack.length;
   if (n === 0) return;
-  const x = stackTopX(n - 1);
+  const x = crateX(n - 1);
   const top = G.stack.pop();
   const y = RACK_Y + G.camOff - (n - 0.5) * PARCEL_H;
   const sway = Math.sign(G.omega || G.angle || 1);
@@ -811,6 +852,21 @@ function detachTop(reason) {
   if (G.stack.length === 0) gameOver('STACK COLLAPSED!');
 }
 
+/* an explosive that missed the stack goes off on the street: big shake,
+ * the top 2 crates fly off, the run continues (spec: base fix 2) */
+function groundBlast(x, y) {
+  if (!G.running || G.over) return; // the run already ended: no late blast
+  AUDIO.boom(); buzz([60, 30, 60]);
+  G.shakeT = 0.5; G.shakeMag = 13;
+  burst(0, 0, 34, () => spawnP(x + rnd(-24, 24), y + rnd(-18, 6), rnd(-240, 240), rnd(-300, -20), rnd(0.5, 1.0), rnd(3, 6), ['#ff6a3e', '#ffd447', '#7a7a85', '#f04a3e'][(Math.random() * 4) | 0], 240, rnd(0, 1) | 0, rnd(-10, 10)));
+  burst(0, 0, 10, () => spawnP(x, y, rnd(-70, 70), rnd(-50, 10), 1.1, rnd(8, 13), 'rgba(90,90,100,0.5)', -40, 2, rnd(-3, 3)));
+  let lost = 0;
+  for (let k = 0; k < 2 && G.running && !G.over && G.stack.length > 0; k++) { detachTop('blast'); lost++; }
+  if (G.over) return; // a knocked-off live explosive wiped the tower, or nothing is left
+  popup(x, y - 60, 'BOOM! -' + lost + (lost === 1 ? ' CRATE' : ' CRATES'), '#ff8a6a', 22);
+  G.omega += (Math.sign(aimX() - x) || 1) * 0.12; // the shock rocks the tower away from the blast
+}
+
 function explode(x, y) {
   AUDIO.boom(); buzz([80, 40, 80]);
   G.shakeT = 0.7; G.shakeMag = 18;
@@ -819,7 +875,7 @@ function explode(x, y) {
   // wipe remaining stack
   const n = G.stack.length;
   for (let i = 0; i < n; i++) {
-    const sx = stackTopX(i) - 0, sy = RACK_Y + G.camOff - (i + 0.5) * PARCEL_H;
+    const sx = crateX(i), sy = RACK_Y + G.camOff - (i + 0.5) * PARCEL_H;
     burst(sx, sy, 3, () => spawnP(sx + rnd(-16, 16), sy, rnd(-200, 200), rnd(-280, -60), 0.9, rnd(3, 5), '#c9a06a', 260, 0, rnd(-8, 8)));
   }
   G.stack.length = 0;
@@ -1098,30 +1154,36 @@ function update(dt) {
     }
     d.vy += 1500 * dt;
     d.x += d.vx * dt; d.y += d.vy * dt; d.rot += d.vr * dt;
-    if (d.x < -90 || d.x > VW + 90) { G.debris.splice(i, 1); continue; }
+    if (d.bomb) d.x = clamp(d.x, 24, VW - 24); // a missed live explosive always reaches the street
+    else if (d.x < -90 || d.x > VW + 90) { G.debris.splice(i, 1); continue; }
     if (d.kind === 'falling') {
       const ty = RACK_Y + G.camOff - (G.stack.length + 0.5) * PARCEL_H;
       if (d.y >= ty) {
         /* support rule: a parcel whose center is past the edge of the one
          * below topples off instead of snapping onto the pile */
-        const ax = stackTopX(G.stack.length - 1);
+        const ax = aimX();
         if (G.stack.length > 0 && Math.abs(d.x - ax) > PARCEL_W * 0.55) {
           const dir = Math.sign(d.x - ax) || 1;
           G.combo = 0;
           G.omega += dir * 0.16;
           G.shakeT = 0.22; G.shakeMag = 3;
           AUDIO.fall(); buzz(40);
-          if (d.type === 'explosive' && !d.defused) {
-            explode(ax + dir * 30, ty);
-            G.debris.splice(i, 1);
-            continue;
-          }
-          popup(d.x, ty - 26, 'MISSED!', '#ffb3ac', 18);
+          /* a missed explosive keeps falling and goes off on the street:
+           * the blast knocks the top 2 crates off, the run goes on */
+          const live = d.type === 'explosive' && !d.defused;
+          popup(d.x, ty - 26, live ? 'LOOK OUT!' : 'MISSED!', live ? '#ff8a6a' : '#ffb3ac', 18);
           d.kind = 'lost'; d.vx = dir * 130; d.vy = -90; d.vr = dir * rnd(2, 4);
+          if (live) d.bomb = true;
         } else { attach(d); continue; }
       }
     }
     if (d.y > groundY - 10) {
+      if (d.tossed) { G.debris.splice(i, 1); continue; }
+      if (d.bomb) {
+        groundBlast(d.x, groundY - 10);
+        G.debris.splice(i, 1);
+        continue;
+      }
       if (d.defused) {
         // distinct ice-shatter for a defused explosive hitting the street
         burst(d.x, groundY - 8, 14, () => spawnP(d.x + rnd(-16, 16), groundY - 14, rnd(-150, 150), rnd(-240, -40), 0.7, rnd(2, 4.5), '#d5f4ff', 300, 0, rnd(-8, 8)));
@@ -1502,7 +1564,10 @@ function drawTints() {
 }
 
 /* ============================== input ============================== */
-let pointer = { down: false, x0: 0, y0: 0, x: 0, t0: 0, dragged: false };
+let pointer = { down: false, x0: 0, y0: 0, x: 0, y: 0, t0: 0, dragged: false };
+/* gesture tuning (design px / ms): a tap drops, a sideways drag leans, a
+ * quick downward swipe tosses the crate; anything in between does nothing */
+const GESTURE = { tapMs: 350, tapSlop: 18, dragX: 12, swipeDy: 60, swipeMs: 600, swipeRatio: 1.3 };
 let dragLean = 0, keyLean = 0;
 function firstGesture() {
   AUDIO.init(); AUDIO.resume();
@@ -1511,7 +1576,7 @@ cv.addEventListener('pointerdown', e => {
   e.preventDefault();
   firstGesture();
   const x = e.clientX / S, y = e.clientY / S;
-  pointer.down = true; pointer.x0 = x; pointer.y0 = y; pointer.x = x; pointer.t0 = performance.now(); pointer.dragged = false;
+  pointer.down = true; pointer.x0 = x; pointer.y0 = y; pointer.x = x; pointer.y = y; pointer.t0 = performance.now(); pointer.dragged = false;
   if (x > muteRect.x - 6 && x < muteRect.x + muteRect.w + 6 && y > muteRect.y - 6 && y < muteRect.y + muteRect.h + 6) {
     AUDIO.setMuted(!AUDIO.muted);
     pointer.down = false;
@@ -1521,10 +1586,11 @@ cv.addEventListener('pointerdown', e => {
 }, { passive: false });
 cv.addEventListener('pointermove', e => {
   if (!pointer.down) return;
-  const x = e.clientX / S;
-  const dx = x - pointer.x0;
-  if (Math.abs(dx) > 12) pointer.dragged = true;
-  pointer.x = x;
+  const x = e.clientX / S, y = e.clientY / S;
+  const dx = x - pointer.x0, dy = y - pointer.y0;
+  pointer.x = x; pointer.y = y;
+  if (!pointer.dragged && dy > GESTURE.tapSlop && dy > Math.abs(dx) * GESTURE.swipeRatio) { dragLean = 0; return; } // a downward swipe never leans
+  if (Math.abs(dx) > GESTURE.dragX) pointer.dragged = true;
   if (pointer.dragged) {
     dragLean = clamp(dx / 85, -1, 1);
   }
@@ -1532,9 +1598,13 @@ cv.addEventListener('pointermove', e => {
 function pointerEnd(e) {
   if (!pointer.down) return;
   pointer.down = false;
-  if (pointer.dragged) return; // lean decays in update
   const dt = performance.now() - pointer.t0;
-  if (dt < 350) drop();
+  if (e && e.clientY !== undefined) { pointer.x = e.clientX / S; pointer.y = e.clientY / S; }
+  const dx = pointer.x - pointer.x0, dy = pointer.y - pointer.y0;
+  if (pointer.dragged) return; // a lean gesture never drops or tosses; lean decays in update
+  if (dy > GESTURE.swipeDy && dy > Math.abs(dx) * GESTURE.swipeRatio && dt < GESTURE.swipeMs) { G.leanIn = 0; dragLean = 0; refuse(); return; }
+  if (Math.abs(dy) > GESTURE.tapSlop) return; // a short flick is not a tap: never drop by accident
+  if (dt < GESTURE.tapMs) drop();
 }
 cv.addEventListener('pointerup', e => { e.preventDefault(); pointerEnd(e); }, { passive: false });
 cv.addEventListener('pointercancel', () => { pointer.down = false; G.leanIn = 0; });
@@ -1545,6 +1615,7 @@ window.addEventListener('keydown', e => {
   if (e.code === 'Space') { e.preventDefault(); if (!G.running) tryStartFromTap(); else drop(); }
   else if (e.code === 'ArrowLeft') keyLean = -1;
   else if (e.code === 'ArrowRight') keyLean = 1;
+  else if (e.code === 'ArrowDown') { e.preventDefault(); if (G.running) refuse(); }
   else if (e.code === 'KeyM') AUDIO.setMuted(!AUDIO.muted);
   else if (e.code === 'KeyR' && G.over && !restartLocked()) startRun();
 });
@@ -1576,6 +1647,7 @@ const api = {
   start() { firstGesture(); startRun(); },
   reset() { firstGesture(); startRun(); },
   drop() { drop(); },
+  refuse() { return refuse(); },
   // lean(v): the given lean holds steadily until lean(0) clears it.
   // Real pointer/keyboard lean is untouched (keyboard > drag > hold > decay).
   lean(v) {
@@ -1604,6 +1676,8 @@ const api = {
       parcel: G.parcel ? { type: G.parcel.type, value: G.parcel.value } : null,
       clawX: Math.round(clawX()),
       incoming: +G.incoming.toFixed(2),
+      refuseLeft: G.refuseLeft,
+      aimX: +aimX().toFixed(1),
       stackX: Math.round(stackTopX(G.stack.length - 1)),
       fps: Math.round(G.fps),
       gameOver: G.over,
