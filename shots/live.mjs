@@ -1,0 +1,13 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ executablePath: '/usr/bin/chromium', args: ['--no-sandbox','--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader'] });
+const p = await b.newPage({ viewport:{width:390,height:844}, deviceScaleFactor:2, isMobile:true, hasTouch:true });
+const errs=[]; p.on('pageerror',e=>errs.push(e.message)); p.on('console',m=>{if(m.type()==='error')errs.push(m.text())});
+const reqs=[]; p.on('request',r=>{ const u=r.url(); if(!u.startsWith('https://mauriciobc.github.io/parcel-panic/')&&!u.startsWith('data:')) reqs.push(u); });
+await p.goto('https://mauriciobc.github.io/parcel-panic/', { waitUntil:'networkidle', timeout:60000 });
+await p.waitForFunction(()=>window.__game && window.__game.ready, null, { timeout:20000 });
+await p.evaluate(()=>window.__game.start()); await p.waitForTimeout(800);
+await p.tap('canvas').catch(()=>{});
+await p.waitForTimeout(1200);
+await p.screenshot({ path:'rounds/live-pages.png' });
+console.log(JSON.stringify({ title: await p.title(), ready: await p.evaluate(()=>!!window.__game?.ready), externalRequests: reqs, errors: errs.slice(0,5) }));
+await b.close();
