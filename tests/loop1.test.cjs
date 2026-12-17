@@ -69,12 +69,14 @@ test('explosive that misses: no instant loss, blast on the street knocks 2 off',
   assert.strictEqual(g.G.stack.length, 4, 'top 2 knocked off');
 });
 
-test('explosive falling from the tower still wipes the stack', () => {
+test('explosive falling from the tower still wipes the stack (a failed delivery since loop 4)', () => {
   const g = setup(4, 0);
   g.G.stack.push(crate('explosive'));
+  const rep = g.G.route.rep;
   g.T.detachTop('test');
-  assert.strictEqual(g.G.over, true);
-  assert.strictEqual(g.G.overReason, 'BOOM! STACK WIPED!');
+  assert.strictEqual(g.G.over, false);
+  assert.strictEqual(g.G.route.rep, rep - 1);
+  assert.strictEqual(g.G.stack.length, 1, 'a fresh tower');
 });
 
 test('defused explosive that misses does not blast', () => {
@@ -86,12 +88,14 @@ test('defused explosive that misses does not blast', () => {
   assert.strictEqual(g.G.over, false);
 });
 
-test('blast with 2 or fewer crates left ends the run as a collapse', () => {
+test('blast with 2 or fewer crates left fails the delivery as a collapse', () => {
   const g = setup(2, 0);
+  const rep = g.G.route.rep;
   dropAt(g, g.T.aimX() + g.T.PARCEL_W, 'explosive');
   g.step(2);
-  assert.strictEqual(g.G.over, true);
-  assert.strictEqual(g.G.overReason, 'STACK COLLAPSED!');
+  assert.strictEqual(g.G.over, false);
+  assert.strictEqual(g.G.route.rep, rep - 1, 'one failed delivery, not two');
+  assert.strictEqual(g.G.stack.length, 1, 'the new tower is not blasted');
 });
 
 function swipeDown(g, dy, ms) {
@@ -230,9 +234,10 @@ test('blast popup shows the real count; a live explosive knocked off wipes the t
   const g = setup(4, 0);
   g.G.stack.push(crate('explosive'));
   dropAt(g, g.T.aimX() + g.T.PARCEL_W, 'explosive');
+  const rep = g.G.route.rep;
   g.step(2);
-  assert.strictEqual(g.G.over, true);
-  assert.strictEqual(g.G.overReason, 'BOOM! STACK WIPED!');
+  assert.strictEqual(g.G.route.rep, rep - 1);
+  assert.strictEqual(g.G.stack.length, 1);
   assert.ok(!g.popups().some(p => p.startsWith('BOOM! -')));
 });
 

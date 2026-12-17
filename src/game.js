@@ -96,9 +96,17 @@ function hintFree() {
   return !h || !h.teach || h.max - h.t >= HINT_GUARD;
 }
 
+function typeWeight(k) {
+  // difficulty per stop: each stop moves a little weight from standard to explosive
+  const stop = G.route ? G.route.stop : 1;
+  const extra = Math.min(ROUTE.bombMax, (stop - 1) * ROUTE.bombPerStop);
+  if (k === 'explosive') return TYPES[k].w + extra;
+  if (k === 'standard') return TYPES[k].w - extra;
+  return TYPES[k].w;
+}
 function pickType() {
   let r = Math.random(), acc = 0;
-  for (const k of TYPE_KEYS) { acc += TYPES[k].w; if (r <= acc) return k; }
+  for (const k of TYPE_KEYS) { acc += typeWeight(k); if (r <= acc) return k; }
   return 'standard';
 }
 
@@ -371,6 +379,10 @@ const AUDIO = {
   insulate() { this.tone('sine', 900, 1500, 0.16, 0.14, 0, true); },
   inertFall() { this.tone('sine', 700, 120, 0.4, 0.16); this.noise(0.2, 0.22, 3000, 0.35); this.tone('triangle', 1600, 700, 0.12, 0.1, 0.38); },
   pop() { this.tone('sine', 500, 900, 0.08, 0.2); },
+  tally(i, n) { // delivery count: pitch climbs up to two octaves by the last crate
+    const f = 520 * Math.pow(1.0595, n > 1 ? (i / (n - 1)) * 24 : 0);
+    this.tone('square', f, f, 0.07, 0.16, 0, true);
+  },
   crane() { this.tone('triangle', 300, 380, 0.1, 0.08); this.noise(0.08, 0.06, 1200); },
   milestone() {
     [523, 659, 784, 1046].forEach((f, i) => this.tone('square', f, f, 0.1, 0.16, i * 0.07, true));
@@ -490,19 +502,15 @@ const CRACK = {
   tiltFragile: 0.65,  // top fragile cracks past this share of the fall angle
   tiltOther: 0.90,    // top standard/ice cream/balloon: a warning just before it falls
 };
-/* what a crate is worth on delivery (stops arrive in a later loop) */
+/* what a crate is worth when it is counted at delivery */
 function crateWorth(it) { return it.cracked ? it.value / 2 : it.value; }
 function crackCrate(it, x, y) {
   if (!it || it.cracked || it.insulated) return false;
   it.cracked = true;
   if (it.type === 'explosive') it.defused = false; // a dud, not a defused charge
-  // until delivery exists, the crate's landing points stand in for its
-  // value: a crack takes back the same share crateWorth() loses
-  const banked = it.banked || 0;
-  const loss = Math.round(banked * (1 - crateWorth(it) / it.value));
-  if (loss > 0) { G.bonus -= loss; it.banked = banked - loss; }
-  // drawn on the crate itself, below the +points and MULTIPLIER popups
-  popup(x, y + 4, loss > 0 ? 'CRACKED! -' + loss : 'CRACKED!', it.type === 'fragile' ? '#e3b7ff' : '#ffcf9e', 18);
+  // the cost shows up at delivery: crateWorth() halves this crate there
+  // drawn on the crate itself, below the landing and MULTIPLIER popups
+  popup(x, y + 4, 'CRACKED! ½', it.type === 'fragile' ? '#e3b7ff' : '#ffcf9e', 18);
   burst(x, y, 6, () => spawnP(x + rnd(-14, 14), y + rnd(-10, 10), rnd(-60, 60), rnd(-90, -20), 0.5, rnd(1.5, 3), '#3a2a1c', 180, 0, rnd(-6, 6)));
   AUDIO.shatter(); buzz(25);
   return true;
@@ -533,6 +541,7 @@ const G = {
   depth: 0, intensity: 0, zoomPunch: 0, drift: 0,
   flashT: 0, flashCol: '#fff7d0', passFlash: 0, ringPulse: 0, scorePulse: 0,
   rival: null,
+  route: null,           // stops: see ROUTE / newLeg()
 };
 
 /* ---------- particles (pooled) ---------- */
@@ -573,7 +582,7 @@ function showHint(txt, col, dur) {
 }
 
 /* cached HUD strings */
-const hud = { score: -1, scoreTxt: '0', speed: -1, speedTxt: '', dist: -1, distTxt: '', stack: -1, stackTxt: '' };
+const hud = { score: -1, scoreTxt: '0', speed: -1, speedTxt: '', dist: -1, distTxt: '', stack: -1, stackTxt: '', signTxt: '', signKey: -3, signW: -1 };
 
 /* ============================ background =========================== */
 const clouds = [];
@@ -648,19 +657,26 @@ function resetRun() {
   G.debris.length = 0; G.camOff = 0; G.shakeT = 0; G.freezeClumps = 0; G.bumpTimer = 2; G.detachCd = 0;
   G.bumpWarn = 0; G.bumpKick = 0; G.bumpDir = 1;
   G.milestone = 500; G.nextForced = null; G.refuseLeft = REFUSE_MAX;
+  G.route = { stop: 0, rep: ROUTE.rep, legLen: 0, legLeft: 0, customer: '', phase: 'ride', t: 0,
+    countI: 0, sum: 0, total: 0, failed: false, delivered: 0 };
+  newLeg();
   G.leanHold = null; G.hintDefuse = false; G.hintFreeze = false; G.lastPop = '';
   G.feed = null; G.hint = null;
   G.depth = 0; G.intensity = 0.35; G.zoomPunch = 0; G.drift = 0;
   G.flashT = 0; G.passFlash = 0; G.ringPulse = 0; G.scorePulse = 0;
+  resetRival();
+  for (const p of POOL) p.on = false;
+  for (const p of POPS) p.on = false;
+  hud.score = hud.speed = hud.dist = hud.stack = -1; hud.signKey = -3;
+}
+/* the rival race is per stop: a new rival tower starts with each new tower */
+function resetRival() {
   G.rival = {
     name: RIVAL_NAMES[(Math.random() * RIVAL_NAMES.length) | 0],
     count: 3, timer: 2.4, bias: 0, biasTarget: rnd(-1.5, 0.6), biasT: 6,
     adding: false, addAnim: 0, passed: false, ph: rnd(0, TAU),
     tenants: [{ ph: 0, col: '#f2b98c' }, { ph: 2.1, col: '#8fd07c' }, { ph: 4.2, col: '#7fc4ff' }],
   };
-  for (const p of POOL) p.on = false;
-  for (const p of POPS) p.on = false;
-  hud.score = hud.speed = hud.dist = hud.stack = -1;
 }
 function startRun() {
   resetRun();
@@ -703,6 +719,7 @@ function clawVX() {
 
 function drop() {
   if (!G.running || G.over) return;
+  if (G.route && G.route.phase !== 'ride') return; // braking / counting at a stop
   if (!G.parcel || G.incoming > 0) return;
   const x = clawX(), y = droneBaseY() + 96;
   G.debris.push({
@@ -718,6 +735,7 @@ function drop() {
 /* refuse: a swipe down throws the claw's crate away, 3 per leg (base fix 3) */
 const REFUSE_MAX = 3;
 function refuse() {
+  if (G.route && G.route.phase !== 'ride') return false; // tosses are for the ride
   if (!G.running || G.over) return false;
   if (!G.parcel || G.incoming > 0) return false;
   if (G.refuseLeft <= 0) {
@@ -736,6 +754,112 @@ function refuse() {
   G.reload = 0.45;
   AUDIO.whoosh();
   return true;
+}
+
+/* ============================ route (stops) ========================
+ * The run is a route of stops (spec: destination loop). Each leg the player
+ * stacks as before; on arrival the bike brakes, the crates are counted
+ * bottom to top and the delivery is scored. A failed delivery costs one of
+ * 3 reputation points; with none left the run ends. */
+const ROUTE = {
+  firstLeg: 300, legStep: 50,   // metres: first leg, then +50 per stop
+  rep: 3,                        // failed deliveries the run survives - 1
+  minCrates: 3,                  // fewer on arrival = failed delivery
+  brakeT: 1.3,                   // s to stop at the customer
+  countStep: 0.3,                // s per crate counted ...
+  countMax: 3.5,                 // ... but the whole count never takes longer than this
+  doneT: 1.6,                    // s the total stays before the next leg
+  speedBase: 6, speedPerStop: 0.7, speedMax: 14,
+  bombPerStop: 0.012, bombMax: 0.12,
+  bumpPerStop: 0.05, bumpMax: 0.6, // road bumps come more often each stop
+  heightFrom: 5, heightStep: 0.10, heightMax: 1.0, // +10% per crate above 5, up to +100%
+};
+const CUSTOMERS = ['ANA', 'RUI', 'DONA LIA', 'SR. JOÃO', 'BIA', 'THEO', 'NINA', 'CAIO', 'LOLA', 'DUDA', 'TIO BETO', 'MEL'];
+function countStep(n) { return Math.min(ROUTE.countStep, ROUTE.countMax / Math.max(1, n)); }
+function legSpeed() {
+  return Math.min(ROUTE.speedMax, ROUTE.speedBase + (G.route.stop - 1) * ROUTE.speedPerStop);
+}
+function heightMult(n) {
+  return 1 + Math.min(ROUTE.heightMax, Math.max(0, n - ROUTE.heightFrom) * ROUTE.heightStep);
+}
+function newLeg() {
+  const r = G.route;
+  r.stop++;
+  r.legLen = ROUTE.firstLeg + (r.stop - 1) * ROUTE.legStep;
+  r.legLeft = r.legLen;
+  let c; do { c = CUSTOMERS[(Math.random() * CUSTOMERS.length) | 0]; } while (c === r.customer && CUSTOMERS.length > 1);
+  r.customer = c;
+  r.phase = 'ride'; r.t = 0; r.countI = 0; r.sum = 0; r.total = 0;
+  G.refuseLeft = REFUSE_MAX; // tosses are per leg
+}
+/* a fresh tower: one base crate on the trailer */
+function newTower() {
+  G.stack = [{ type: 'standard', value: 10, offset: 0, frozen: false, squash: 0, bob: 0 }];
+  G.angle = 0; G.omega = 0; G.detachCd = 0.6; G.freezeClumps = 0; G.combo = 0;
+  // crates still in the air belonged to the old tower: they fall past it
+  // inert, so a dropped or missed explosive cannot blast the fresh tower
+  for (const d of G.debris) {
+    if (d.bomb) d.bomb = false;
+    if (d.kind === 'falling') { d.kind = 'lost'; d.vx = 0; }
+  }
+  resetRival();
+}
+function arrive() {
+  const r = G.route;
+  r.phase = 'brake'; r.t = 0;
+  showFeed('ARRIVING: ' + r.customer, '#ffd447', 1.6);
+}
+function failDelivery(reason) {
+  const r = G.route;
+  if (!r || r.failed || G.over) return;
+  r.failed = true; // one failure per frame at most
+  r.rep--;
+  if (r.rep <= 0) { gameOver('3 FAILED DELIVERIES · ' + r.delivered + ' DELIVERED'); return; }
+  showFeed('DELIVERY FAILED · ' + r.rep + ' LEFT', '#ff8f7a', 2.4);
+  G.flashT = 0.2; G.flashCol = '#ffb3a0';
+  AUDIO.rearm();
+  newTower();
+  newLeg();
+}
+function updateRoute(dt) {
+  const r = G.route;
+  r.t += dt;
+  if (r.phase === 'ride') {
+    r.legLeft -= G.speed * dt;
+    if (r.legLeft <= 0) { r.legLeft = 0; arrive(); }
+  } else if (r.phase === 'brake') {
+    // wait for crates still in the air, and for a missed bomb to go off first
+    if (r.t >= ROUTE.brakeT && !G.debris.some(d => d.kind === 'falling' || d.bomb)) {
+      if (G.stack.length < ROUTE.minCrates) { failDelivery('TOO FEW CRATES'); return; }
+      r.phase = 'count'; r.t = 0; r.countI = 0; r.sum = 0;
+    }
+  } else if (r.phase === 'count') {
+    // crates come down one by one, bottom to top, each with its value
+    const step = countStep(G.stack.length);
+    while (r.t >= step && r.countI < G.stack.length) {
+      r.t -= step;
+      const i = r.countI++, it = G.stack[i];
+      const v = crateWorth(it);
+      r.sum += v; it.counted = true;
+      const y = RACK_Y + G.camOff - (i + 0.5) * PARCEL_H;
+      popup(crateX(i) + 46, y, '+' + v, it.cracked ? '#ffcf9e' : '#ffffff', 17);
+      AUDIO.tally(i, G.stack.length);
+    }
+    if (r.countI >= G.stack.length && r.t >= step) {
+      const hm = heightMult(G.stack.length);
+      r.total = Math.round(r.sum * hm);
+      G.bonus += r.total; G.scorePulse = 1;
+      r.delivered++;
+      const top = RACK_Y + G.camOff - G.stack.length * PARCEL_H - 50;
+      popup(VW / 2, top, 'DELIVERED +' + r.total, '#4ee3a5', 26);
+      if (hm > 1) popup(VW / 2, top + 28, r.sum + ' × ' + hm.toFixed(1) + ' HEIGHT', '#bfe0ff', 16);
+      checkMilestone(top - 34);
+      AUDIO.fanfare(); buzz([20, 40, 20]);
+      r.phase = 'done'; r.t = 0;
+    }
+  } else if (r.phase === 'done') {
+    if (r.t >= ROUTE.doneT) { newTower(); newLeg(); }
+  }
 }
 
 function stackTopX(i) { // screen x of parcel i center (chain offsets)
@@ -805,21 +929,22 @@ function attach(d) {
     G.zoomPunch = 0.04;
     AUDIO.perfect(G.combo); buzz([12, 40, 12]);
   } else if (acc < GOOD_ACC) {
+    // spec: points come from delivery; only perfect drops score on landing.
+    // The cue shows what the crate will be worth at the stop.
     quality = 0.7;
     G.combo++;
-    pts = Math.round(item.value * prevMult);
-    popup(ax, ay - 30, '+' + pts, '#ffffff', 19);
+    pts = 0;
+    popup(ax, ay - 30, 'GOOD · ' + item.value, '#ffffff', 18);
     AUDIO.land(0.7); buzz(15);
   } else {
     quality = 0.3;
     G.combo = 0;
-    pts = Math.round(item.value * 0.5);
-    popup(ax, ay - 30, '+' + pts, '#d8e6ff', 17);
+    pts = 0;
+    popup(ax, ay - 30, 'OK · ' + item.value, '#d8e6ff', 16);
     AUDIO.land(0.2); buzz(30);
   }
   G.bonus += pts;
-  item.banked = pts;
-  G.scorePulse = 1;
+  if (pts > 0) G.scorePulse = 1;
   G.shakeT = 0.16; G.shakeMag = 2 + acc * 6;
   item.squash = 1; // squash anim from 1 down
   const newMult = Math.min(6, 1 + Math.floor(G.combo / 2));
@@ -832,15 +957,18 @@ function attach(d) {
   G.omega += Math.sign(off || rnd(-1, 1)) * Math.min(0.5, acc * 0.38 * (1 + G.speed * 0.012)) + rnd(-0.03, 0.03);
   syncSynergy();
   if (acc > (item.type === 'fragile' ? CRACK.landFragile : CRACK.landOther)) crackCrate(item, ax, ay);
-  // milestone confetti
+  checkMilestone();
+}
+/* milestone confetti: once per score change that crosses one or more 500s,
+ * wherever the points came from (perfect drop, delivery, rival pass) */
+function checkMilestone(y) {
   const total = Math.floor(G.scoreF + G.bonus);
-  if (total >= G.milestone) {
-    G.milestone += 500;
-    const my = RACK_Y + G.camOff - G.stack.length * PARCEL_H - 40;
-    popup(VW / 2, my, 'MILESTONE!', '#4ee3a5', 26);
-    burst(VW / 2, my, 26, () => spawnP(rnd(60, VW - 60), my + rnd(-130, 100), rnd(-70, 70), rnd(-40, 90), 1.1, rnd(3, 5), ['#ffd447', '#ff6a5e', '#4ee3a5', '#7fc4ff'][(Math.random() * 4) | 0], 40, 1, rnd(-9, 9)));
-    AUDIO.milestone();
-  }
+  if (total < G.milestone) return;
+  while (G.milestone <= total) G.milestone += 500;
+  const my = y !== undefined ? y : RACK_Y + G.camOff - G.stack.length * PARCEL_H - 40;
+  popup(VW / 2, my, 'MILESTONE!', '#4ee3a5', 26);
+  burst(VW / 2, my, 26, () => spawnP(rnd(60, VW - 60), my + rnd(-130, 100), rnd(-70, 70), rnd(-40, 90), 1.1, rnd(3, 5), ['#ffd447', '#ff6a5e', '#4ee3a5', '#7fc4ff'][(Math.random() * 4) | 0], 40, 1, rnd(-9, 9)));
+  AUDIO.milestone();
 }
 
 /* ----- cross-type synergy sync: DEFUSE + INSULATED -----
@@ -921,7 +1049,7 @@ function detachTop(reason) {
     popup(x, y - 26, 'LOST!', '#ffb3ac', 18);
   }
   syncSynergy();
-  if (G.stack.length === 0) gameOver('STACK COLLAPSED!');
+  if (G.stack.length === 0) failDelivery('STACK COLLAPSED!');
 }
 
 /* an explosive that missed the stack goes off on the street: big shake,
@@ -933,8 +1061,12 @@ function groundBlast(x, y) {
   burst(0, 0, 34, () => spawnP(x + rnd(-24, 24), y + rnd(-18, 6), rnd(-240, 240), rnd(-300, -20), rnd(0.5, 1.0), rnd(3, 6), ['#ff6a3e', '#ffd447', '#7a7a85', '#f04a3e'][(Math.random() * 4) | 0], 240, rnd(0, 1) | 0, rnd(-10, 10)));
   burst(0, 0, 10, () => spawnP(x, y, rnd(-70, 70), rnd(-50, 10), 1.1, rnd(8, 13), 'rgba(90,90,100,0.5)', -40, 2, rnd(-3, 3)));
   let lost = 0;
-  for (let k = 0; k < 2 && G.running && !G.over && G.stack.length > 0; k++) { detachTop('blast'); lost++; }
-  if (G.over) return; // a knocked-off live explosive wiped the tower, or nothing is left
+  const stop0 = G.route.stop;
+  for (let k = 0; k < 2 && G.running && !G.over && G.stack.length > 0; k++) {
+    detachTop('blast'); lost++;
+    if (G.route.stop !== stop0) break; // the tower is gone: a new one is not blasted
+  }
+  if (G.over || G.route.stop !== stop0) return; // a knocked-off live explosive wiped the tower, or nothing is left
   popup(x, y - 60, 'BOOM! -' + lost + (lost === 1 ? ' CRATE' : ' CRATES'), '#ff8a6a', 22);
   G.omega += (Math.sign(aimX() - x) || 1) * 0.12; // the shock rocks the tower away from the blast
 }
@@ -952,7 +1084,8 @@ function explode(x, y) {
   }
   G.stack.length = 0;
   G.freezeClumps = 0;
-  gameOver('BOOM! STACK WIPED!');
+  popup(x, y - 40, 'BOOM!', '#ff6a3e', 30);
+  failDelivery('BOOM! STACK WIPED!');
 }
 
 /* ============================ rival tower =========================== */
@@ -1008,6 +1141,7 @@ function updateRival(dt, pn) {
   if (pn > eff && !r.passed) {
     r.passed = true;
     G.bonus += 200;
+    checkMilestone();
     G.passFlash = 1;
     G.flashT = 0.18; G.flashCol = '#ffe9a0';
     G.zoomPunch = Math.max(G.zoomPunch, 0.05);
@@ -1073,6 +1207,7 @@ function updateSkyLife(dt, depth) {
 
 function update(dt) {
   G.t += dt;
+  if (G.route) G.route.failed = false;
   // lean input: keyboard wins, then active drag, then held hook lean, else decay
   if (keyLean !== 0) G.leanIn = keyLean;
   else if (pointer.down && pointer.dragged) G.leanIn = dragLean;
@@ -1080,10 +1215,13 @@ function update(dt) {
   else G.leanIn *= Math.exp(-7 * dt);
   // speed
   if (G.running) {
-    if (G.speedOverride !== null) G.speed = lerp(G.speed, G.speedOverride, 1 - Math.exp(-3 * dt));
-    else G.speed = 6 + Math.min(8, G.dist * 0.01);
+    const ph = G.route.phase;
+    if (ph !== 'ride') G.speed = ph === 'brake' ? Math.max(0, G.speed - G.speed * dt * 4 - dt * 2) : 0; // brake at the stop
+    else if (G.speedOverride !== null) G.speed = lerp(G.speed, G.speedOverride, 1 - Math.exp(-3 * dt));
+    else G.speed = lerp(G.speed, legSpeed(), 1 - Math.exp(-1.5 * dt)); // pulls away again after a stop
     G.dist += G.speed * dt;
     G.scoreF += G.speed * dt * 0.5;
+    if (!G.over) updateRoute(dt);
   }
   const norm = clamp((G.speed - 6) / 8, 0, 1);
 
@@ -1133,7 +1271,12 @@ function update(dt) {
     // road bumps (telegraphed): a striped hump slides in with the road during
     // the warn window, then a small fair kick rocks the pendulum even while
     // idle — visible tension, never an instant loss from a random shock
-    G.bumpTimer -= dt * (0.6 + norm * 0.8);
+    // stopped at a customer: no bumps, the tower settles while it is counted
+    if (G.route.phase !== 'ride') {
+      G.bumpWarn = 0; G.bumpTimer = Math.max(G.bumpTimer, 1.2);
+      G.omega *= Math.exp(-6 * dt); G.angle *= Math.exp(-3 * dt);
+    }
+    G.bumpTimer -= dt * (0.6 + norm * 0.8) * (1 + Math.min(ROUTE.bumpMax, (G.route.stop - 1) * ROUTE.bumpPerStop));
     if (G.bumpTimer <= 0) {
       G.bumpTimer = 1.6 + Math.random() * 1.6;
       G.bumpWarn = 0.9; G.bumpDir = Math.random() < 0.5 ? -1 : 1;
@@ -1169,7 +1312,8 @@ function update(dt) {
       if (Math.abs(G.angle) > THHARD) {
         // full collapse: everything goes
         let k = G.stack.length;
-        while (k > 0 && G.stack.length) { detachTop('collapse'); k--; if (G.over) break; }
+        const stop0 = G.route.stop;
+        while (k > 0 && G.stack.length) { detachTop('collapse'); k--; if (G.over || G.route.stop !== stop0) break; }
       } else if (Math.abs(G.angle) > th) {
         detachTop('tilt');
         G.detachCd = 0.35;
@@ -1320,6 +1464,17 @@ function update(dt) {
   if (kmh !== hud.speed) { hud.speed = kmh; hud.speedTxt = kmh + ' km/h'; }
   const dm = Math.floor(G.dist);
   if (dm !== hud.dist) { hud.dist = dm; hud.distTxt = dm >= 1000 ? (dm / 1000).toFixed(1) + ' km' : dm + ' m'; }
+  if (G.route) {
+    // rebuilt only when the stop, phase or whole metres change
+    const r = G.route, lm = Math.ceil(r.legLeft);
+    const key = r.stop * 1e6 + (r.phase === 'ride' ? lm : r.phase === 'brake' ? -1 : -2);
+    if (key !== hud.signKey) {
+      hud.signKey = key;
+      const where = r.phase === 'ride' ? lm + ' m' : r.phase === 'brake' ? 'ARRIVING' : 'DELIVERY';
+      hud.signTxt = '#' + r.stop + ' ' + r.customer + ' · ' + where;
+      hud.signW = -1; // measured again at draw time
+    }
+  }
   if (G.stack.length !== hud.stack) { hud.stack = G.stack.length; hud.stackTxt = '×' + G.stack.length; }
 }
 
@@ -1380,6 +1535,24 @@ function drawPassFX() {
 }
 
 /* ------------------------------- HUD ------------------------------- */
+/* HUD rects that must never overlap (tests/loop4 checks them per width).
+ * The sign sits in its own row under the tilt meter (pointer ends ~y98),
+ * clear of the NEXT preview and of the multiplier ring (pulses to R 31). */
+const SIGN_Y = 102, SIGN_H = 26, SIGN_PAD = 52, SIGN_FONT = '900 13px system-ui, sans-serif';
+function hudLayout(vw, textW) {
+  const next = { x: vw - 74, y: 14, w: 62, h: 62 };
+  const ring = { x: vw - 43 - 31, y: 106 - 31, w: 62, h: 62 };
+  const w = Math.min(textW + SIGN_PAD + 12, ring.x - 6 - 12);
+  const x = Math.max(12, Math.min(vw / 2 - w / 2, ring.x - 6 - w));
+  return { sign: { x, y: SIGN_Y, w, h: SIGN_H }, next, ring, textMax: w - SIGN_PAD - 12 };
+}
+function heart(x, y, r) {
+  cx2.beginPath();
+  cx2.moveTo(x, y + r);
+  cx2.bezierCurveTo(x - r * 1.6, y - r * 0.2, x - r * 0.7, y - r * 1.5, x, y - r * 0.5);
+  cx2.bezierCurveTo(x + r * 0.7, y - r * 1.5, x + r * 1.6, y - r * 0.2, x, y + r);
+  cx2.fill();
+}
 function roundChip(x, y, w, h, r, fill, stroke) {
   cx2.fillStyle = fill; rr(cx2, x, y, w, h, r); cx2.fill();
   if (stroke) { cx2.strokeStyle = stroke; cx2.lineWidth = 3; cx2.stroke(); }
@@ -1388,7 +1561,7 @@ function roundChip(x, y, w, h, r, fill, stroke) {
 function drawHUD() {
   const mTop = 14;
   cx2.textAlign = 'center'; cx2.textBaseline = 'middle';
-  // score plate (pops on every landing)
+  // score plate (pops on perfect drops and deliveries)
   const sp = 1 + Math.max(0, G.scorePulse) * 0.07;
   cx2.save();
   cx2.translate(VW / 2, mTop + 22);
@@ -1407,6 +1580,30 @@ function drawHUD() {
   cx2.fillStyle = '#bfe0ff'; cx2.fillText(hud.speedTxt, speedX + 36, row2 + 15);
   roundChip(VW / 2 + mw2 / 2 + 12, row2, 72, 28, 10, 'rgba(16,28,48,0.6)');
   cx2.fillStyle = '#bfe0ff'; cx2.fillText(hud.distTxt, VW / 2 + mw2 / 2 + 48, row2 + 15);
+  // row 3: customer sign (spec: sign and distance) with the 3 reputation hearts
+  if (G.route) {
+    cx2.font = SIGN_FONT;
+    if (hud.signW < 0) {
+      hud.signW = cx2.measureText(hud.signTxt).width;
+      const max = hudLayout(VW, 1e4).textMax; // narrow phones: shorten the name, keep the metres
+      while (hud.signW > max && hud.signTxt.length > 8) {
+        const cut = hud.signTxt.indexOf(' · ');
+        if (cut < 5) break;
+        hud.signTxt = hud.signTxt.slice(0, cut - 2) + '…' + hud.signTxt.slice(cut);
+        hud.signW = cx2.measureText(hud.signTxt).width;
+      }
+    }
+    const L = hudLayout(VW, hud.signW).sign;
+    roundChip(L.x, L.y, L.w, L.h, 10, 'rgba(22,104,64,0.94)', '#e9fff1');
+    for (let i = 0; i < ROUTE.rep; i++) {
+      cx2.fillStyle = i < G.route.rep ? '#ff6a5e' : 'rgba(255,255,255,0.22)';
+      heart(L.x + 14 + i * 13, L.y + L.h / 2, 5.2);
+    }
+    cx2.textAlign = 'left';
+    cx2.fillStyle = G.route.phase === 'ride' ? '#ffffff' : '#ffd447';
+    cx2.fillText(hud.signTxt, L.x + SIGN_PAD, L.y + L.h / 2 + 1);
+    cx2.textAlign = 'center';
+  }
   // tilt meter (balance) with safe zone
   const mw = mw2, mh = 15, mx = VW / 2 - mw2 / 2, my = row2 + 2;
   roundChip(mx - 4, my - 4, mw + 8, mh + 8, 10, 'rgba(16,28,48,0.72)', '#ffd447');
@@ -1602,8 +1799,9 @@ function drawBanners() {
     cx2.restore();
     cx2.globalAlpha = 1;
   };
-  banner(G.feed, 120, 20, false);
-  banner(G.hint, G.feed ? 158 : 120, 17, true);
+  // below the customer sign row (SIGN_Y + SIGN_H = 128)
+  banner(G.feed, 150, 20, false);
+  banner(G.hint, G.feed ? 190 : 150, 17, true);
 }
 
 let muteRect = { x: 12, y: 14, w: 44, h: 44 };
@@ -1759,6 +1957,8 @@ const api = {
       clawX: Math.round(clawX()),
       incoming: +G.incoming.toFixed(2),
       refuseLeft: G.refuseLeft,
+      route: G.route ? { stop: G.route.stop, rep: G.route.rep, customer: G.route.customer, legLen: G.route.legLen,
+        left: Math.ceil(G.route.legLeft), phase: G.route.phase, delivered: G.route.delivered, lastTotal: G.route.total } : null,
       aimX: +aimX().toFixed(1),
       stackX: Math.round(stackTopX(G.stack.length - 1)),
       fps: Math.round(G.fps),

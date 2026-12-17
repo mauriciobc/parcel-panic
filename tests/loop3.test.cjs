@@ -106,46 +106,38 @@ test('an explosive that tips off with real motion still blows the tower (no tilt
     const g = setup(4);
     g.G.stack.push(crate('explosive'));
     g.G.angle = 0.2; g.G.omega = w;
-    let fell = false;
+    let fell = false; const rep = g.G.route.rep;
     g.step(3, () => { if (!fell && g.G.stack.length < 5) fell = true; });
     assert.ok(fell, 'tipped off at omega ' + w);
-    assert.strictEqual(g.G.over, true, 'run over at omega ' + w);
+    assert.strictEqual(g.G.route.rep, rep - 1, 'tower wiped at omega ' + w);
     assert.ok(!g.popups().includes('DUD!'));
   }
 });
 
-test('a crate cracks once only: no second penalty while it stays tilted', () => {
+test('a crate cracks once only: one CRACKED popup while it stays tilted', () => {
   const g = setup(4);
-  g.G.stack.push(crate('fragile', { banked: 40 }));
+  g.G.stack.push(crate('fragile'));
   const TH = g.T.THFALL;
   holdAngle(g, TH * 0.7, 0.1);
   assert.ok(g.G.stack[4].cracked);
-  assert.strictEqual(g.G.stack[4].banked, 20);
   let seen = 0;
   g.step(1, () => {
     g.G.angle = TH * (0.68 + 0.07 * Math.random()); g.G.omega = 0;
     seen = Math.max(seen, g.popups().filter(p => p.startsWith('CRACKED')).length);
   });
-  assert.strictEqual(g.G.stack[4].banked, 20, 'no second penalty while held in the band');
   assert.strictEqual(seen, 1, 'one CRACKED popup only');
 });
 
-test('cracking takes back half the crate\'s landing points', () => {
-  // through a real landing crack
-  let g = setup(3);
+test('a cracked crate counts half at delivery (no claw-back on landing points)', () => {
+  const g = setup(3);
   const b0 = g.G.bonus;
   const c = landAt(g, 'fragile', 0.6);
   assert.ok(c.cracked);
-  const gross = c.banked * 2; // banked keeps the half that remains
-  assert.ok(gross > 0);
-  assert.strictEqual(g.G.bonus - b0, gross / 2, 'net gain is half the landing points');
-  assert.ok(g.popups().some(p => p === 'CRACKED! -' + gross / 2));
-  // through a tilt crack on a crate already on the tower
-  g = setup(4);
-  g.G.stack.push(crate('fragile', { banked: 40 }));
-  holdAngle(g, g.T.THFALL * 0.7, 0.1);
-  assert.strictEqual(g.G.stack[4].banked, 20);
-  assert.ok(g.popups().includes('CRACKED! -20'));
+  assert.strictEqual(g.G.bonus, b0, 'a non-perfect landing banks nothing, the crack takes nothing');
+  g.G.route.legLeft = 0.01;
+  let t = 0;
+  while (g.G.route.phase !== 'done' && t < 15) { g.step(1 / 30, () => { g.G.bumpTimer = 99; }); t += 1 / 30; }
+  assert.strictEqual(g.G.route.total, 10 * 3 + 10, '3 standard + a cracked fragile at half');
 });
 
 test('a cracked explosive does not explode when it falls', () => {

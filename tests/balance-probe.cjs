@@ -4,7 +4,7 @@ const { makeGame, bot } = require('./harness.cjs');
 const PROFILES = [['perfect', {}], ['human', { noise: 22, lag: 0.25 }]];
 for (const [label, opts] of PROFILES) {
   for (const skill of [0.4, 0.7, 0.95]) {
-    const res = {}; let tAlive = 0, maxStack = 0, blasts = 0, misses = 0;
+    const res = {}; let tAlive = 0, maxStack = 0, blasts = 0, misses = 0, stops = 0, deliv = 0, fails = 0;
     for (let seed = 1; seed <= 10; seed++) {
       const g = makeGame({ seed });
       g.api.start();
@@ -17,9 +17,11 @@ for (const [label, opts] of PROFILES) {
         seen = new Set(ps);
         if (g.G.over) return false;
       });
-      const r = g.G.over ? g.G.overReason : 'alive';
+      const r = g.G.over ? g.G.overReason.replace(/ · \d+ DELIVERED/, '') : 'alive';
+      if (g.G.route) { stops += g.G.route.stop; deliv += g.G.route.delivered; fails += 3 - g.G.route.rep; }
       res[r] = (res[r] || 0) + 1; tAlive += t / 60; maxStack += ms;
     }
-    console.log(label, skill, JSON.stringify(res), 'avg s', (tAlive / 10).toFixed(0), 'avg max stack', (maxStack / 10).toFixed(1), 'misses', misses, 'blasts', blasts);
+    console.log(label, skill, JSON.stringify(res), 'avg s', (tAlive / 10).toFixed(0), 'avg max stack', (maxStack / 10).toFixed(1), 'misses', misses, 'blasts', blasts,
+      'stops', (stops / 10).toFixed(1), 'delivered', (deliv / 10).toFixed(1), 'failed', (fails / 10).toFixed(1));
   }
 }
