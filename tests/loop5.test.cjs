@@ -13,6 +13,8 @@ function crate(type, extra) { return Object.assign({ type, value: VAL[type], off
 const calm = g => () => { g.G.bumpTimer = 99; g.G.bumpWarn = 0; };
 function setup(types) {
   const g = makeGame({ seed: 5 }); g.api.start(); g.step(0.5);
+  // a request nobody meets, so these numbers test the count alone (loop 6 tests requests)
+  g.sandbox.makeRequest = () => ({ kind: 'crates', n: 99 }); g.G.route.request = g.sandbox.makeRequest();
   if (types) g.G.stack = types.map(t => typeof t === 'string' ? crate(t) : t);
   g.G.angle = 0; g.G.omega = 0; g.G.bumpTimer = 99; g.G.bumpWarn = 0;
   g.G.rival.count = 1000; // keep the +200 pass bonus out of the numbers
@@ -178,7 +180,7 @@ test('choice buttons fit the screen and clear the HUD from 320 to 520 px wide', 
   const VH = g.T.VH;
   for (let vw = 320; vw <= 520; vw += 10) {
     const L = g.T.chooseLayout(vw, VH);
-    const gauge = { x: 14, y: 238, w: 20, h: 300 };
+    const gauge = g.T.GAUGE;
     const sign = g.T.hudLayout(vw, 200).sign;
     for (const q of [L.deliver, L.cont]) {
       assert.ok(q.x >= 8 && q.x + q.w <= vw - 8 && q.y + q.h <= VH - 12, 'inside at ' + vw);
@@ -288,7 +290,7 @@ test('the HUD draws the stake on the buttons, hides STACK, and greys CONTINUE at
   toChoice(g);
   let st = g.api.state().route, t = g.drawn();
   assert.ok(t.includes('DELIVER +' + st.deliverValue), t.join('|'));
-  assert.ok(t.includes('×1.5 → +' + st.continueValue), t.join('|'));
+  assert.ok(t.includes('×1.5 → +' + st.continueValue + ' · NEW REQ'), t.join('|'));
   assert.ok(t.includes('8 CRATES'));
   assert.ok(!t.includes('STACK'), 'STACK chip hidden');
   g.step(0.3, calm(g)); g.T.chooseDelivery('continue');

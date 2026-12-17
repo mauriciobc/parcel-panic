@@ -14,7 +14,7 @@ const vm = require('vm');
 
 const SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'game.js'), 'utf8');
 const EXPORTS = [
-  'G', 'TYPES', 'update', 'drop', 'attach', 'detachTop', 'clawX', 'stackTopX', 'aimX', 'levelX', 'crateX', 'refuse', 'groundBlast', 'SEEN', 'STORE', 'crateWorth', 'CRACK', 'fallAngle', 'syncSynergy', 'ROUTE', 'newLeg', 'newTower', 'failDelivery', 'heightMult', 'legSpeed', 'typeWeight', 'explode', 'hudLayout', 'countStep', 'resetRival', 'SIGN_Y', 'drawHUD', 'carryLabel', 'chooseDelivery', 'carryMult', 'chooseLayout', 'hud', 'canCarry', 'deliverPreview', 'continuePreview', 'showStackChip', 'deliveryWorth', 'VW', 'VH', 'S',
+  'G', 'TYPES', 'update', 'drop', 'attach', 'detachTop', 'clawX', 'stackTopX', 'aimX', 'levelX', 'crateX', 'refuse', 'groundBlast', 'SEEN', 'STORE', 'crateWorth', 'CRACK', 'fallAngle', 'syncSynergy', 'ROUTE', 'newLeg', 'newTower', 'failDelivery', 'heightMult', 'legSpeed', 'typeWeight', 'explode', 'hudLayout', 'countStep', 'resetRival', 'SIGN_Y', 'REQ_Y', 'drawHUD', 'makeRequest', 'requestStatus', 'requestLabel', 'requestText', 'reqMult', 'REQUEST', 'carryLabel', 'chooseDelivery', 'carryMult', 'chooseLayout', 'hud', 'canCarry', 'deliverPreview', 'continuePreview', 'showStackChip', 'deliveryWorth', 'VW', 'VH', 'S', 'GAUGE', 'bannerYs', 'deliverSub', 'continueSub', 'drawBanners', 'showFeed', 'showHint', 'drawRoute',
   'resetRun', 'startRun', 'gameOver', 'api', 'THFALL', 'THHARD', 'PARCEL_W',
   'PARCEL_H', 'RACK_Y', 'POPS', 'pointer', 'nextParcel',
 ];
@@ -49,14 +49,16 @@ function fakeEl(id) {
   };
   return el;
 }
-const TEXTS = [];
+const TEXTS = [], TEXTPOS = []; let LAST_T = [0, 0];
 function ctx2d() {
   const grad = { addColorStop() {} };
   return new Proxy({}, {
     get(t, k) {
       if (k in t) return t[k];
       if (k === 'measureText') return s => ({ width: String(s).length * 8 });
-      if (k === 'fillText') return s => TEXTS.push(String(s)); // tests read what the HUD drew
+      if (k === 'fillText') return (s, x, y) => { TEXTS.push(String(s)); TEXTPOS.push({ s: String(s), x, y, ty: LAST_T[1] }); }; // tests read what the HUD drew
+      if (k === 'translate') return (x, y) => { LAST_T = [x, y]; };
+      if (k === 'save' || k === 'restore') return () => { LAST_T = [0, 0]; };
       if (k === 'createLinearGradient' || k === 'createRadialGradient' || k === 'createPattern') return () => grad;
       if (k === 'getImageData') return () => ({ data: new Uint8ClampedArray(4) });
       return () => {};
@@ -146,6 +148,8 @@ function makeGame(opts) {
     popups() { return T.POPS.filter(p => p.on).map(p => p.txt); },
     /* run drawHUD once and return every string it drew */
     drawn() { TEXTS.length = 0; T.drawHUD(); return TEXTS.slice(); },
+    /* where text lands: run a draw function, return {s, x, y, ty} (ty = last translate y) */
+    drawnAt(fn) { TEXTPOS.length = 0; fn(); return TEXTPOS.slice(); },
   };
   return g;
 }

@@ -661,7 +661,8 @@ function resetRun() {
   G.bumpWarn = 0; G.bumpKick = 0; G.bumpDir = 1;
   G.milestone = 500; G.nextForced = null; G.refuseLeft = REFUSE_MAX;
   G.route = { stop: 0, rep: ROUTE.rep, legLen: 0, legLeft: 0, customer: '', phase: 'ride', t: 0,
-    countI: 0, sum: 0, total: 0, failed: false, delivered: 0, carry: 0, carried: 0 };
+    countI: 0, sum: 0, total: 0, failed: false, delivered: 0, carry: 0, carried: 0,
+    request: null, requestsMet: 0, metStreak: 0, lastMet: false, reqPulse: 0 };
   newLeg();
   G.leanHold = null; G.hintDefuse = false; G.hintFreeze = false; G.lastPop = '';
   G.feed = null; G.hint = null;
@@ -707,6 +708,7 @@ function nextParcel() {
   G.nextForced = null;
   return { type, value: TYPES[type].value };
 }
+const GAUGE = { x: 14, y: 252, w: 20, h: 300 }; // route gauge (PASS! chip sits 24 px above it)
 function droneBaseY() {
   const top = RACK_Y - G.stack.length * PARCEL_H + G.camOff;
   return clamp(top - 300, 178, 620);
@@ -783,6 +785,59 @@ const ROUTE = {
   bumpPerStop: 0.05, bumpMax: 0.6, // road bumps come more often each stop
   heightFrom: 5, heightStep: 0.10, heightMax: 1.0, // +10% per crate above 5, up to +100%
 };
+/* customer requests (spec): each stop asks one simple thing; meeting it is
+ * ×1.5 on that delivery. Kinds unlock and numbers grow with the stop. */
+const REQUEST = { bonus: 1.5 };
+const REQUEST_KINDS = [
+  { kind: 'crates', from: 1 }, { kind: 'fragile', from: 1 }, { kind: 'noBalloon', from: 2 },
+  { kind: 'icecream', from: 2 }, { kind: 'noTNT', from: 3 }, { kind: 'noCracks', from: 4 },
+];
+function makeRequest(stop, last) {
+  // a carried tower may already break a "no X" ask: never draw one that is lost before it starts
+  const broken = k => (k === 'noBalloon' || k === 'noTNT' || k === 'noCracks') && !requestStatus({ kind: k, n: 0 }).met;
+  const pool = REQUEST_KINDS.filter(k => k.from <= stop && k.kind !== last && !broken(k.kind));
+  const kind = pool[(Math.random() * pool.length) | 0].kind;
+  const tier = Math.floor((stop - 1) / 3); // +1 every 3 stops
+  const n = kind === 'crates' ? Math.min(15, 6 + (stop - 1))
+    : kind === 'fragile' || kind === 'icecream' ? Math.min(3, 1 + tier) : 0;
+  return { kind, n };
+}
+function requestStatus(req) {
+  const st = G.stack;
+  const cnt = f => st.reduce((a, it) => a + (f(it) ? 1 : 0), 0);
+  let have;
+  switch (req.kind) {
+    case 'crates': have = st.length; break;
+    case 'fragile': have = cnt(it => it.type === 'fragile' && !it.cracked); break;
+    case 'icecream': have = cnt(it => it.type === 'icecream' && !it.cracked); break;
+    case 'noBalloon': have = cnt(it => it.type === 'balloon'); break;
+    case 'noTNT': have = cnt(it => it.type === 'explosive'); break;
+    case 'noCracks': have = cnt(it => it.cracked); break;
+    default: have = 0;
+  }
+  const none = req.kind === 'noBalloon' || req.kind === 'noTNT' || req.kind === 'noCracks';
+  return { have, need: req.n, met: none ? have === 0 : have >= req.n, none };
+}
+function requestLabel(req) {
+  switch (req.kind) {
+    case 'crates': return req.n + '+ CRATES';
+    case 'fragile': return req.n + ' FRAGILE INTACT';
+    case 'icecream': return req.n + ' ICE CREAM INTACT';
+    case 'noBalloon': return 'NO BALLOONS';
+    case 'noTNT': return 'NO TNT';
+    case 'noCracks': return 'NO CRACKED CRATES';
+  }
+  return '';
+}
+/* the chip under the sign: what this customer wants and where you stand */
+function requestText() {
+  const r = G.route;
+  if (!r || !r.request) return '';
+  const q = requestStatus(r.request);
+  const prog = q.none ? (q.met ? '✓' : '✗ ' + q.have) : (q.met ? '✓' : q.have + '/' + q.need);
+  return requestLabel(r.request) + ' · ' + prog;
+}
+function reqMult() { return G.route && G.route.request && requestStatus(G.route.request).met ? REQUEST.bonus : 1; }
 const CUSTOMERS = ['ANA', 'RUI', 'DONA LIA', 'SR. JOÃO', 'BIA', 'THEO', 'NINA', 'CAIO', 'LOLA', 'DUDA', 'TIO BETO', 'MEL'];
 function countStep(n) { return Math.min(ROUTE.countStep, ROUTE.countMax / Math.max(1, n)); }
 function legSpeed() {
@@ -801,6 +856,8 @@ function newLeg() {
   r.legLeft = r.legLen;
   let c; do { c = CUSTOMERS[(Math.random() * CUSTOMERS.length) | 0]; } while (c === r.customer && CUSTOMERS.length > 1);
   r.customer = c;
+  r.request = makeRequest(r.stop, r.request && r.request.kind);
+  r.reqPulse = 1; // the chip pops so the new ask is noticed
   r.phase = 'ride'; r.t = 0; r.countI = 0; r.sum = 0; r.total = 0;
   G.refuseLeft = REFUSE_MAX; // tosses are per leg
 }
@@ -826,7 +883,7 @@ function failDelivery(reason) {
   const r = G.route;
   if (!r || r.failed || G.over) return;
   r.failed = true; // one failure per frame at most
-  r.rep--;
+  r.rep--; r.metStreak = 0;
   if (r.rep <= 0) { gameOver('3 FAILED DELIVERIES · ' + r.delivered + ' DELIVERED'); return; }
   showFeed('DELIVERY FAILED · ' + r.rep + ' LEFT', '#ff8f7a', 2.4);
   G.flashT = 0.2; G.flashCol = '#ffb3a0';
@@ -858,9 +915,9 @@ function chooseDelivery(kind, auto) {
 /* what each button is worth right now: the stake of the choice */
 function deliverPreview() {
   let s = 0; for (const it of G.stack) s += Math.round(deliveryWorth(it));
-  return Math.round(s * heightMult(G.stack.length));
+  return Math.round(s * heightMult(G.stack.length) * reqMult());
 }
-function continuePreview() { // the same crates one stop later (crates added on the way come on top)
+function continuePreview() { // the same crates one stop later, before that stop's request (not known yet)
   let s = 0; for (const it of G.stack) s += Math.round(crateWorth(it) * carryMult((it.carry || 0) + 1));
   return Math.round(s * heightMult(G.stack.length));
 }
@@ -888,6 +945,7 @@ const inRect = (q, x, y) => x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y +
 function updateRoute(dt) {
   const r = G.route;
   r.t += dt;
+  r.reqPulse = Math.max(0, (r.reqPulse || 0) - dt / 1.2);
   if (r.phase === 'ride') {
     r.legLeft -= G.speed * dt;
     if (r.legLeft <= 0) { r.legLeft = 0; arrive(); }
@@ -916,16 +974,20 @@ function updateRoute(dt) {
       AUDIO.tally(i, G.stack.length);
     }
     if (r.countI >= G.stack.length && r.t >= step) {
-      const hm = heightMult(G.stack.length);
-      r.total = Math.round(r.sum * hm);
+      const hm = heightMult(G.stack.length), met = requestStatus(r.request).met, rm = met ? REQUEST.bonus : 1;
+      r.total = Math.round(r.sum * hm * rm);
+      r.lastMet = met;
+      if (met) { r.requestsMet++; r.metStreak++; } else r.metStreak = 0;
       G.bonus += r.total; G.scorePulse = 1;
       r.delivered++;
       const top = RACK_Y + G.camOff - G.stack.length * PARCEL_H - 50;
       popup(VW / 2, top, 'DELIVERED +' + r.total, '#4ee3a5', 26);
-      if (hm > 1) popup(VW / 2, top + 28, r.sum + ' × ' + hm.toFixed(1) + ' HEIGHT', '#bfe0ff', 16);
-      // what carrying really added, after the height multiplier
-      const extra = r.total - Math.round(r.plainSum * hm);
-      if (extra > 0) popup(VW / 2, top + (hm > 1 ? 54 : 28), 'CARRY BONUS +' + extra, '#ffc07a', 16);
+      let line = top + 28;
+      if (hm > 1) { popup(VW / 2, line, r.sum + ' × ' + hm.toFixed(1) + ' HEIGHT', '#bfe0ff', 16); line += 26; }
+      // what carrying really added, after the height and request multipliers
+      const extra = r.total - Math.round(r.plainSum * hm * rm);
+      if (extra > 0) { popup(VW / 2, line, 'CARRY BONUS +' + extra, '#ffc07a', 16); line += 26; }
+      popup(VW / 2, line, met ? 'REQUEST MET × ' + REQUEST.bonus : 'REQUEST MISSED', met ? '#7dffb6' : '#c4cbd8', 16);
       checkMilestone(top - 34);
       AUDIO.fanfare(); buzz([20, 40, 20]);
       r.phase = 'done'; r.t = 0;
@@ -1612,12 +1674,17 @@ function drawPassFX() {
  * The sign sits in its own row under the tilt meter (pointer ends ~y98),
  * clear of the NEXT preview and of the multiplier ring (pulses to R 31). */
 const SIGN_Y = 102, SIGN_H = 26, SIGN_PAD = 52, SIGN_FONT = '900 13px system-ui, sans-serif';
-function hudLayout(vw, textW) {
+const REQ_Y = SIGN_Y + SIGN_H + 4, REQ_H = 22, REQ_FONT = '800 12px system-ui, sans-serif';
+function hudLayout(vw, textW, reqTextW) {
   const next = { x: vw - 74, y: 14, w: 62, h: 62 };
   const ring = { x: vw - 43 - 31, y: 106 - 31, w: 62, h: 62 };
   const w = Math.min(textW + SIGN_PAD + 12, ring.x - 6 - 12);
   const x = Math.max(12, Math.min(vw / 2 - w / 2, ring.x - 6 - w));
-  return { sign: { x, y: SIGN_Y, w, h: SIGN_H }, next, ring, textMax: w - SIGN_PAD - 12 };
+  // request chip under the sign, same column rules (clear of the ring)
+  const rw = Math.min((reqTextW || 0) + 24, ring.x - 6 - 12);
+  const rx = Math.max(12, Math.min(vw / 2 - rw / 2, ring.x - 6 - rw));
+  return { sign: { x, y: SIGN_Y, w, h: SIGN_H }, req: { x: rx, y: REQ_Y, w: rw, h: REQ_H }, next, ring,
+    textMax: w - SIGN_PAD - 12, reqMax: rw - 24 };
 }
 function heart(x, y, r) {
   cx2.beginPath();
@@ -1676,6 +1743,22 @@ function drawHUD() {
     cx2.fillStyle = G.route.phase === 'ride' ? '#ffffff' : '#ffd447';
     cx2.fillText(hud.signTxt, L.x + SIGN_PAD, L.y + L.h / 2 + 1);
     cx2.textAlign = 'center';
+    // the customer's request and progress
+    const rq = requestText();
+    if (rq) {
+      cx2.font = REQ_FONT;
+      const tw = cx2.measureText(rq).width;
+      const R = hudLayout(VW, 0, tw).req;
+      const met = requestStatus(G.route.request).met;
+      const pz = G.route.reqPulse || 0, sc = 1 + 0.12 * pz * pz; // pops on arrival, settles
+      cx2.save();
+      cx2.translate(R.x + R.w / 2, R.y + R.h / 2); cx2.scale(sc, sc); cx2.translate(-(R.x + R.w / 2), -(R.y + R.h / 2));
+      roundChip(R.x, R.y, R.w, R.h, 9, met ? 'rgba(22,104,64,0.9)' : 'rgba(16,28,48,0.78)',
+        pz > 0 ? '#ffd447' : met ? '#7dffb6' : 'rgba(255,255,255,0.45)');
+      cx2.fillStyle = met ? '#eafff2' : '#ffe9a8';
+      cx2.fillText(rq, R.x + R.w / 2, R.y + R.h / 2 + 1, R.w - 16);
+      cx2.restore();
+    }
   }
   // tilt meter (balance) with safe zone
   const mw = mw2, mh = 15, mx = VW / 2 - mw2 / 2, my = row2 + 2;
@@ -1770,19 +1853,21 @@ function drawHUD() {
   drawBanners();
 }
 
+/* the buttons' second lines: what each number includes */
+function deliverSub() { return G.stack.length + ' CRATES' + (reqMult() > 1 ? ' · REQ ✓' : ''); }
+function continueSub() { return '×' + fmtMult(carryMult(G.route.carry + 1)) + ' → +' + continuePreview() + ' · NEW REQ'; }
 function drawChoice() {
   const r = G.route;
   if (!r || r.phase !== 'choose' || G.over) return;
   const L = chooseLayout(VW, VH);
-  const nextM = fmtMult(carryMult(r.carry + 1));
   const btn = (q, fill, edge, l1, l2) => {
     roundChip(q.x, q.y, q.w, q.h, 16, fill, edge);
     cx2.fillStyle = '#fff'; cx2.textAlign = 'center';
     cx2.font = '900 17px system-ui, sans-serif'; cx2.fillText(l1, q.x + q.w / 2, q.y + 22, q.w - 12);
     cx2.font = '800 12px system-ui, sans-serif'; cx2.fillText(l2, q.x + q.w / 2, q.y + 41, q.w - 12);
   };
-  btn(L.deliver, 'rgba(22,104,64,0.95)', '#e9fff1', 'DELIVER +' + deliverPreview(), G.stack.length + ' CRATES');
-  if (canCarry()) btn(L.cont, 'rgba(150,72,10,0.95)', '#ffe2b8', 'CONTINUE', '×' + nextM + ' → +' + continuePreview());
+  btn(L.deliver, 'rgba(22,104,64,0.95)', '#e9fff1', 'DELIVER +' + deliverPreview(), deliverSub());
+  if (canCarry()) btn(L.cont, 'rgba(150,72,10,0.95)', '#ffe2b8', 'CONTINUE', continueSub());
   else btn(L.cont, 'rgba(60,66,80,0.85)', 'rgba(255,255,255,0.35)', 'MAX CARRY', '×' + fmtMult(carryMult(r.carry)) + ' REACHED');
   const left = clamp(1 - r.t / ROUTE.chooseT, 0, 1);
   cx2.fillStyle = 'rgba(0,0,0,0.35)'; rr(cx2, L.bar.x, L.bar.y, L.bar.w, L.bar.h, 3); cx2.fill();
@@ -1819,7 +1904,7 @@ function drawMultRing(x, y, R) {
  * Tier bands follow the real biome ramp (city / cloud / space), height ticks
  * every 10 crates give the absolute read, gold crate = you, red = rival. */
 function drawRoute() {
-  const gx = 14, gy = 238, gw = 20, gh = 300;
+  const { x: gx, y: gy, w: gw, h: gh } = GAUGE;
   const eff = G.rival ? rivalEff() : 0;
   const maxF = Math.max(24, G.stack.length + 3, eff + 3);
   const yF = n => gy + gh - clamp(n / maxF, 0, 1) * gh;
@@ -1884,6 +1969,9 @@ function drawRoute() {
 
 /* race-feed / teach-hint banners: solid pills below the top HUD, clear of the
  * tilt meter cluster (its pointer reaches ~y98) and of the skyline */
+/* below the customer sign and request rows (REQ_Y + REQ_H = 154); the hint
+ * pill (left) ends above the route gauge's PASS! chip */
+function bannerYs(feed) { return { feed: 175, hint: feed ? 211 : 175 }; }
 function drawBanners() {
   cx2.textAlign = 'center'; cx2.textBaseline = 'middle';
   const banner = (b, y, size, left) => {
@@ -1904,9 +1992,9 @@ function drawBanners() {
     cx2.restore();
     cx2.globalAlpha = 1;
   };
-  // below the customer sign row (SIGN_Y + SIGN_H = 128)
-  banner(G.feed, 150, 20, false);
-  banner(G.hint, G.feed ? 190 : 150, 17, true);
+  const B = bannerYs(!!G.feed);
+  banner(G.feed, B.feed, 20, false);
+  banner(G.hint, B.hint, 17, true);
 }
 
 let muteRect = { x: 12, y: 14, w: 44, h: 44 };
@@ -2075,6 +2163,8 @@ const api = {
       route: G.route ? { stop: G.route.stop, rep: G.route.rep, customer: G.route.customer, legLen: G.route.legLen,
         left: Math.ceil(G.route.legLeft), phase: G.route.phase, delivered: G.route.delivered, lastTotal: G.route.total,
         carry: G.route.carry, carryMult: carryMult(G.route.carry), carried: G.route.carried,
+        request: G.route.request ? Object.assign({ label: requestLabel(G.route.request) }, G.route.request, requestStatus(G.route.request)) : null,
+        requestsMet: G.route.requestsMet, metStreak: G.route.metStreak, lastMet: G.route.lastMet,
         canCarry: canCarry(), deliverValue: G.route.phase === 'choose' ? deliverPreview() : null,
         continueValue: G.route.phase === 'choose' && canCarry() ? continuePreview() : null,
         chooseLeft: G.route.phase === 'choose' ? +Math.max(0, ROUTE.chooseT - G.route.t).toFixed(2) : null } : null,

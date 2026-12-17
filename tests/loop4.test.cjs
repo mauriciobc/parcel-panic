@@ -13,6 +13,8 @@ const VAL = { standard: 10, fragile: 20, icecream: 15, balloon: 30, explosive: 5
 function crate(type, extra) { return Object.assign({ type, value: VAL[type], offset: 0, frozen: false, squash: 0, bob: 0 }, extra || {}); }
 function setup(types) {
   const g = makeGame({ seed: 5 }); g.api.start(); g.step(0.5);
+  // a request nobody meets, so these numbers test the count alone (loop 6 tests requests)
+  g.sandbox.makeRequest = () => ({ kind: 'crates', n: 99 }); g.G.route.request = g.sandbox.makeRequest();
   if (types) g.G.stack = types.map(t => typeof t === 'string' ? crate(t) : t);
   g.G.angle = 0; g.G.omega = 0; g.G.bumpTimer = 99; g.G.bumpWarn = 0;
   return g;
