@@ -164,10 +164,10 @@ test('crateWorth: a cracked crate is worth half on delivery', () => {
   assert.strictEqual(g.T.crateWorth(crate('balloon')), 30);
 });
 
-test('the 3D view shows the crack and drops the fuse spark of a cracked explosive', () => {
+test('the 3D view shows the crack and stops the TNT blink of a cracked explosive', () => {
   const r3 = fs.readFileSync(path.join(__dirname, '..', 'src', 'render3d.js'), 'utf8');
   assert.ok(/u\.crack\.visible = !!it\.cracked/.test(r3));
-  assert.ok(/!it\.defused && !it\.cracked/.test(r3));
+  assert.ok(/\(it\.defused \|\| it\.cracked\) \? tntDeadMat : tntLiveMat/.test(r3));
   assert.ok(/\(it\.cracked \? 'c' : ''\)/.test(r3), 'state key rebuilds on crack');
 });
 

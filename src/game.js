@@ -117,8 +117,7 @@ function pickType() {
   return 'standard';
 }
 
-/* Chunky rounded parcel body with thick outline. flat=true draws only the
- * front face (used to bake 3D face textures — no fake extrusion). */
+/* rounded-rect path */
 function rr(c, x, y, w, h, r) {
   c.beginPath();
   c.moveTo(x + r, y);
@@ -128,168 +127,97 @@ function rr(c, x, y, w, h, r) {
   c.arcTo(x, y, x + w, y, r);
   c.closePath();
 }
-function dotEye(c, x, y) { c.fillStyle = '#26201a'; c.beginPath(); c.arc(x, y, 2.6, 0, TAU); c.fill(); }
-
-/* Deluxe 2.5D parcel: front face + lit top + shaded side + contact seam */
-function box3(c, w, h, d, front, top, side, line, flat) {
-  const x = -w / 2, y = -h / 2;
-  if (flat) {
-    c.strokeStyle = line; c.lineWidth = 3; c.lineJoin = 'round';
-    c.fillStyle = front;
-    rr(c, x, y, w, h, 6); c.fill(); c.stroke();
-    c.save(); rr(c, x, y, w, h, 6); c.clip();
-    c.fillStyle = 'rgba(25,12,0,0.16)';
-    c.fillRect(x, y + h - 7, w, 7);
-    c.restore();
-    return;
+/* 2D crate (NEXT preview): the same toy crate as the 3D model in render3d.js —
+ * body + protruding lid, thick dark outline, beige tape, "+N" label at the
+ * bottom-left of the front; only width, depth and colour change by type. */
+const CRATE2D = {
+  standard: { w: 64, d: 34, front: '#f29a2e', top: '#ffb54a', side: '#c9761c' },
+  fragile:  { w: 58, d: 34, front: '#a874ea', top: '#c39bff', side: '#8152c4' },
+  icecream: { w: 50, d: 32, front: '#6cc2f0', top: '#9ad9ff', side: '#4596c9' },
+  balloon:  { w: 70, d: 38, front: '#7ccd48', top: '#a3e66e', side: '#58a32e' },
+  explosive:{ w: 52, d: 34, front: '#ec3d32', top: '#ff6a5a', side: '#b8261d' },
+  ink: '#24160c', tape: '#ecdcb8', lidH: 12, lidOver: 2.4, skew: 0.36,
+  balloons: ['#45a8f0', '#a65ee8', '#ff8a2a', '#f0384a', '#ffd23a'],
+};
+/* NEXT tile (62 x 62, title centred at y 10): where the preview crate sits; the
+ * balloon crate is smaller and lower so its bunch stays under the title */
+const NEXT_PV = { tile: 62, titleY: 10, crate: { x: 29, y: 42, s: 0.62 }, balloon: { x: 28, y: 47, s: 0.48 } };
+function quad(c, pts) { c.beginPath(); c.moveTo(pts[0], pts[1]); for (let i = 2; i < pts.length; i += 2) c.lineTo(pts[i], pts[i + 1]); c.closePath(); }
+function drawParcelBody(c, type, frozen, flags) {
+  const K = CRATE2D, t = K[type] || K.standard, fx = flags || {};
+  const H = PARCEL_H, W = t.w, D = t.d * K.skew;           // oblique depth
+  const x = -W / 2, y = -H / 2, lo = K.lidOver, lh = K.lidH;
+  const dx = D, dy = -D * 0.8;
+  if (type === 'balloon') drawBunch2D(c, x + W * 0.7 + dx * 0.5, y + dy * 0.5 - 2);
+  c.lineJoin = 'round'; c.lineWidth = 3; c.strokeStyle = K.ink;   // after the bunch, which sets its own strokes
+  c.textAlign = 'center'; c.textBaseline = 'middle';
+  // body: side then front
+  c.fillStyle = t.side; quad(c, [x + W, y + lh, x + W + dx, y + lh + dy, x + W + dx, y + H + dy, x + W, y + H]); c.fill(); c.stroke();
+  c.fillStyle = t.front; c.beginPath(); c.rect(x, y + lh, W, H - lh); c.fill(); c.stroke();
+  // lid: top, side, front (sticks out by lo)
+  const lx = x - lo, lw = W + 2 * lo;
+  c.fillStyle = t.top; quad(c, [lx, y, lx + dx, y + dy, lx + lw + dx, y + dy, lx + lw, y]); c.fill(); c.stroke();
+  c.fillStyle = t.side; quad(c, [lx + lw, y, lx + lw + dx, y + dy, lx + lw + dx, y + lh + dy, lx + lw, y + lh]); c.fill(); c.stroke();
+  c.fillStyle = t.front; c.beginPath(); c.rect(lx, y, lw, lh); c.fill(); c.stroke();
+  // tape: over the lid top, down the lid front and onto the body
+  const tw = 11, tx = -tw / 2;
+  c.fillStyle = K.tape;
+  quad(c, [tx, y, tx + dx, y + dy, tx + tw + dx, y + dy, tx + tw, y]); c.fill();
+  c.fillRect(tx, y, tw, lh + 13);
+  c.strokeStyle = 'rgba(36,22,12,0.35)'; c.lineWidth = 1.2; c.strokeRect(tx, y + 0.5, tw, lh + 12.5);
+  // decals: label bottom-left, ice-cream sticker / TNT bottom-right
+  label2D(c, x + 3.5, y + H - 16.5, 23, 13, '+' + TYPES[type].value);
+  if (type === 'icecream') sticker2D(c, x + W - 12, y + lh + (H - lh) / 2 + 1, 8.5);
+  if (type === 'explosive') {
+    c.font = '900 10.5px system-ui, sans-serif'; c.fillStyle = '#140c0a';
+    c.fillText('TNT', x + W - 12, y + H - 11);
   }
-  const dx = d * 0.9, dy = -d * 0.62;
-  c.strokeStyle = line; c.lineWidth = 3; c.lineJoin = 'round';
-  c.fillStyle = side;
-  c.beginPath(); c.moveTo(x + w, y + 3); c.lineTo(x + w + dx, y + dy + 3); c.lineTo(x + w + dx, y + h + dy); c.lineTo(x + w, y + h - 3); c.closePath(); c.fill(); c.stroke();
-  c.fillStyle = top;
-  c.beginPath(); c.moveTo(x + 3, y); c.lineTo(x + dx + 3, y + dy); c.lineTo(x + w + dx - 2, y + dy); c.lineTo(x + w - 3, y); c.closePath(); c.fill(); c.stroke();
-  c.fillStyle = front;
-  rr(c, x, y, w, h, 6); c.fill(); c.stroke();
-  c.save(); rr(c, x, y, w, h, 6); c.clip();
-  c.fillStyle = 'rgba(25,12,0,0.16)';
-  c.fillRect(x, y + h - 7, w, 7);
+  // state layers
+  if (fx.insulated && !fx.defused) zebra2D(c, x, y + lh + 1.2, W, 8);
+  if (fx.defused) { c.fillStyle = '#2f7fe8'; c.fillRect(x - 1.5, y + lh + 1.2, W + 3, 8); c.fillStyle = '#8cc4ff'; c.fillRect(x - 1.5, y + lh + 1.2, W + 3, 1.6); }
+  if (fx.cracked) {
+    c.strokeStyle = '#120b07'; c.lineWidth = 2.4; c.beginPath();
+    const cx = W * 0.17;
+    c.moveTo(cx + 1, y); c.lineTo(cx - 2, y + 6); c.lineTo(cx + 2, y + lh);
+    c.lineTo(cx - 3, y + lh + 6); c.lineTo(cx + 2, y + lh + 12); c.lineTo(cx - 2, y + lh + 18); c.lineTo(cx + 3, y + lh + 24); c.lineTo(cx, y + H - 3);
+    c.stroke();
+  }
+  if (frozen) {
+    c.fillStyle = 'rgba(205,238,255,0.42)'; rr(c, x - lo - 3, y + dy - 3, lw + dx + 6, H - dy + 6, 6); c.fill();
+    c.strokeStyle = '#4fc8ff'; c.lineWidth = 2.5; rr(c, x - lo - 3, y + dy - 3, lw + dx + 6, H - dy + 6, 6); c.stroke();
+  }
+}
+function label2D(c, x, y, w, h, txt) {
+  c.fillStyle = '#fbf7ee'; rr(c, x, y, w, h, 3.5); c.fill();
+  c.strokeStyle = CRATE2D.ink; c.lineWidth = 2; rr(c, x, y, w, h, 3.5); c.stroke();
+  c.fillStyle = '#1d222b'; c.font = '900 9.5px system-ui, sans-serif';
+  c.fillText(txt, x + w / 2, y + h / 2 + 0.5);
+}
+function sticker2D(c, cx, cy, r) {
+  c.fillStyle = '#fbf7ee'; c.beginPath(); c.arc(cx, cy, r, 0, TAU); c.fill();
+  c.strokeStyle = CRATE2D.ink; c.lineWidth = 1.6; c.stroke();
+  c.fillStyle = '#e39a4c'; quad(c, [cx - 3.2, cy - 0.5, cx + 3.2, cy - 0.5, cx, cy + 6.5]); c.fill();
+  c.fillStyle = '#ff8fc0'; c.beginPath(); c.arc(cx, cy - 2.5, 3.8, 0, TAU); c.fill();
+}
+function zebra2D(c, x, y, w, h) {
+  c.save(); c.beginPath(); c.rect(x - 1, y, w + 2, h); c.clip();
+  c.fillStyle = '#ffd23a'; c.fillRect(x - 1, y, w + 2, h);
+  c.fillStyle = '#1d1a16';
+  for (let i = -h; i < w + h; i += 8) quad(c, [x + i, y + h, x + i + 4, y, x + i + 8, y, x + i + 4, y + h]), c.fill();
   c.restore();
 }
-
-function frostOverlay(c, x, y, W, H) {
-  c.fillStyle = 'rgba(190,228,255,0.20)';
-  rr(c, x + 2, y + 2, W - 4, H - 4, 5); c.fill();
-  c.strokeStyle = 'rgba(215,242,255,0.9)'; c.lineWidth = 3;
-  rr(c, x + 2, y + 2, W - 4, H - 4, 5); c.stroke();
-  c.strokeStyle = 'rgba(255,255,255,0.95)'; c.lineWidth = 2;
-  for (const [ox, oy] of [[x + 9, y + 9], [x + W - 10, y + 8], [x + 10, y + H - 9], [x + W - 9, y + H - 10]]) {
-    c.beginPath(); c.moveTo(ox - 3, oy); c.lineTo(ox + 3, oy); c.moveTo(ox, oy - 3); c.lineTo(ox, oy + 3); c.stroke();
+/* balloon bunch tied above the crate (drawn first, so the crate covers the strings' ends) */
+function drawBunch2D(c, kx, ky) {
+  const B = [[-17, -12, 6.5], [17, -13, 6.5], [-7, -18, 7], [8, -19, 7], [0, -23, 7.5]];   // low and wide: clears the NEXT title
+  c.strokeStyle = '#d9b878'; c.lineWidth = 1.2;
+  for (const [bx, by] of B) { c.beginPath(); c.moveTo(kx, ky); c.lineTo(kx + bx, ky + by + 6); c.stroke(); }
+  for (let i = B.length - 1; i >= 0; i--) {
+    const [bx, by, r] = B[i];
+    c.fillStyle = CRATE2D.balloons[i]; c.beginPath(); c.ellipse(kx + bx, ky + by, r, r * 1.12, 0, 0, TAU); c.fill();
+    c.strokeStyle = 'rgba(36,22,12,0.6)'; c.lineWidth = 1.4; c.stroke();
+    c.fillStyle = 'rgba(255,255,255,0.55)'; c.beginPath(); c.ellipse(kx + bx - r * 0.35, ky + by - r * 0.4, r * 0.25, r * 0.35, -0.4, 0, TAU); c.fill();
   }
-}
-function drawParcelBody(c, type, frozen, flags, flat) {
-  const W = PARCEL_W, H = PARCEL_H, x = -W / 2, y = -H / 2, D = 13;
-  const fx = flags || null;
-  c.textAlign = 'center'; c.textBaseline = 'middle';
-  if (type === 'standard') {
-    box3(c, W, H, D, '#f0a63c', '#ffc568', '#c9801f', '#5b3413', flat);
-    c.fillStyle = '#fff3d6';
-    c.fillRect(x + W / 2 - 5, y + 3, 10, H - 6);
-    c.strokeStyle = 'rgba(91,52,19,0.55)'; c.lineWidth = 2;
-    c.strokeRect(x + W / 2 - 5, y + 3, 10, H - 6);
-    c.strokeStyle = '#5b3413'; c.lineWidth = 2;
-    c.beginPath(); c.moveTo(x + 4, y + H * 0.34); c.lineTo(x + W - 4, y + H * 0.34); c.stroke();
-    dotEye(c, x + W / 2 - 14, -6); dotEye(c, x + W / 2 + 14, -6);
-    c.strokeStyle = '#26201a'; c.lineWidth = 2; c.beginPath(); c.arc(0, 0, 4, 0.15 * Math.PI, 0.85 * Math.PI); c.stroke();
-  } else if (type === 'explosive') {
-    box3(c, W, H, D, '#f04a3e', '#ff8574', '#b92c22', '#5e0f0a', flat);
-    c.save(); rr(c, x + 2, y + 2, W - 4, H - 4, 5); c.clip();
-    c.fillStyle = '#ffd447';
-    c.beginPath(); c.moveTo(x + 2, y + H); c.lineTo(x + 16, y - 2); c.lineTo(x + 24, y - 2); c.lineTo(x + 10, y + H); c.closePath(); c.fill();
-    c.fillStyle = '#26201a';
-    c.beginPath(); c.moveTo(x + 10, y + H); c.lineTo(x + 24, y - 2); c.lineTo(x + 28, y - 2); c.lineTo(x + 14, y + H); c.closePath(); c.fill();
-    c.restore();
-    c.strokeStyle = '#5e0f0a'; c.lineWidth = 3; rr(c, x, y, W, H, 6); c.stroke();
-    if (!flat) { // fuse nub: real 3D fuse in the 3D build
-      c.fillStyle = '#7a4a1e';
-      c.fillRect(x + W / 2 + D * 0.9 - 3, y - D * 0.62 - 5, 6, 6);
-    }
-    c.fillStyle = '#fff'; c.font = '900 16px system-ui, sans-serif';
-    c.fillText('!', -18, 1);
-  } else if (type === 'icecream') {
-    // waffle cone with shading
-    c.fillStyle = '#e89a4e';
-    c.beginPath(); c.moveTo(-12, y + H * 0.42); c.lineTo(12, y + H * 0.42); c.lineTo(0, y + H + 3); c.closePath(); c.fill();
-    c.strokeStyle = '#7c4a16'; c.lineWidth = 3; c.lineJoin = 'round'; c.stroke();
-    c.lineWidth = 1.6;
-    c.beginPath();
-    c.moveTo(-8, y + H * 0.52); c.lineTo(3, y + H * 0.78); c.moveTo(-4, y + H * 0.5); c.lineTo(6, y + H * 0.66);
-    c.moveTo(8, y + H * 0.52); c.lineTo(-3, y + H * 0.78); c.moveTo(4, y + H * 0.5); c.lineTo(-6, y + H * 0.66);
-    c.stroke();
-    // scoop: lit top-left, shaded bottom-right
-    const sco = frozen ? '#aee6ff' : '#ff9ecb';
-    const scoD = frozen ? '#7cc4e8' : '#e87fae';
-    const scoL = frozen ? '#eafaff' : '#ffd3e6';
-    c.fillStyle = sco;
-    c.beginPath(); c.arc(0, y + 4, 15, 0, TAU); c.fill();
-    c.fillStyle = scoD;
-    c.beginPath(); c.arc(0, y + 4, 15, -0.25 * Math.PI, 0.65 * Math.PI); c.lineTo(0, y + 4); c.closePath(); c.fill();
-    c.fillStyle = scoL;
-    c.beginPath(); c.arc(-5, y - 1, 5.5, 0, TAU); c.fill();
-    c.strokeStyle = frozen ? '#3f7fae' : '#c2508a'; c.lineWidth = 3; c.lineJoin = 'round';
-    c.beginPath(); c.arc(0, y + 4, 15, 0, TAU); c.stroke();
-    c.fillStyle = '#e0244a'; c.beginPath(); c.arc(6, y - 7, 4, 0, TAU); c.fill();
-    c.strokeStyle = '#8e1620'; c.lineWidth = 1.5; c.stroke();
-    if (frozen) {
-      c.strokeStyle = '#eafaff'; c.lineWidth = 2;
-      for (let i = -1; i <= 1; i++) {
-        c.beginPath(); c.moveTo(i * 9 - 2, y + 15); c.lineTo(i * 9 + 2, y + 21); c.moveTo(i * 9 + 2, y + 15); c.lineTo(i * 9 - 2, y + 21); c.stroke();
-      }
-    }
-  } else if (type === 'fragile') {
-    box3(c, W, H, D, '#c9a0f5', '#e2caff', '#9a6fd4', '#5b3a8f', flat);
-    c.fillStyle = '#a676e0';
-    c.fillRect(x + 5, y + 5, W - 10, 6);
-    c.fillStyle = '#f2ebff';
-    c.beginPath(); c.moveTo(-7, -7); c.lineTo(7, -7); c.lineTo(4, 7); c.lineTo(-4, 7); c.closePath(); c.fill();
-    c.strokeStyle = '#5b3a8f'; c.lineWidth = 2.5; c.stroke();
-    dotEye(c, -14, -9); dotEye(c, 14, -9);
-    c.strokeStyle = '#26201a'; c.lineWidth = 2;
-    c.beginPath(); c.moveTo(-5, 5); c.lineTo(-2, 2); c.moveTo(5, 5); c.lineTo(2, 2); c.stroke();
-    c.fillStyle = '#fff'; c.font = '900 9px system-ui, sans-serif';
-    c.fillText('FRAGILE', 0, y + H - 8);
-  } else if (type === 'balloon') {
-    const bw = W * 0.78, bh = H * 0.7;
-    // (value label appended after this branch — see end of function)
-    c.save();
-    c.translate(0, 6);
-    box3(c, bw, bh, 10, '#8fd07c', '#bdf3a4', '#5f9e4a', '#2f6e22', flat);
-    dotEye(c, -6, 0); dotEye(c, 6, 0);
-    c.strokeStyle = '#26201a'; c.lineWidth = 2; c.beginPath(); c.arc(0, 3, 3.5, 0.1 * Math.PI, 0.9 * Math.PI); c.stroke();
-    c.restore();
-    if (!flat) {
-    // string
-    c.strokeStyle = '#b3404a'; c.lineWidth = 2;
-    c.beginPath(); c.moveTo(0, y + 8); c.quadraticCurveTo(4, y, 0, y - 8); c.stroke();
-    // balloon: lit + shaded
-    c.fillStyle = '#ff5a68';
-    c.beginPath(); c.ellipse(0, y - 20, 12, 14, 0, 0, TAU); c.fill();
-    c.fillStyle = '#d23846';
-    c.beginPath(); c.ellipse(0, y - 20, 12, 14, 0, 0.15 * Math.PI, 0.85 * Math.PI); c.closePath(); c.fill();
-    c.strokeStyle = '#8e1620'; c.lineWidth = 3; c.lineJoin = 'round';
-    c.beginPath(); c.ellipse(0, y - 20, 12, 14, 0, 0, TAU); c.stroke();
-    c.fillStyle = 'rgba(255,255,255,0.6)';
-    c.beginPath(); c.ellipse(-4, y - 25, 3.5, 5, -0.4, 0, TAU); c.fill();
-    } // end !flat (balloon art)
-  } // end balloon branch
-  // synergy dress: ice cap on a defused explosive, frost rim on insulated fragile
-  if (fx && fx.defused) {
-    if (!flat) {
-    c.fillStyle = '#eafaff';
-    rr(c, x + W / 2 + D * 0.9 - 7, y - D * 0.62 - 9, 14, 11, 4); c.fill();
-    c.strokeStyle = '#7cc4e8'; c.lineWidth = 2.5; c.stroke();
-    }
-    c.strokeStyle = 'rgba(200,240,255,0.95)'; c.lineWidth = 3;
-    rr(c, x + 2, y + 2, W - 4, H - 4, 5); c.stroke();
-    c.strokeStyle = 'rgba(255,255,255,0.95)'; c.lineWidth = 2;
-    for (const [ox, oy] of [[x + 8, y + 8], [x + W - 10, y + H - 12], [x + W - 14, y + 9]]) {
-      c.beginPath(); c.moveTo(ox - 3, oy); c.lineTo(ox + 3, oy); c.moveTo(ox, oy - 3); c.lineTo(ox, oy + 3); c.stroke();
-    }
-  }
-  if (fx && fx.insulated) {
-    c.strokeStyle = 'rgba(205,240,255,0.95)'; c.lineWidth = 3.5;
-    rr(c, x - 1.5, y - 1.5, W + 3, H + 3, 8); c.stroke();
-    c.fillStyle = 'rgba(255,255,255,0.9)';
-    c.beginPath(); c.arc(x + 7, y + 3, 1.8, 0, TAU); c.arc(x + W - 9, y + H - 6, 1.8, 0, TAU); c.fill();
-  }
-  // a frozen non-ice-cream parcel wears frost so the clump reads at a glance
-  if (frozen && type !== 'icecream') frostOverlay(c, x, y, W, H);
-  // contract: every parcel shows its value
-  c.font = '900 10px system-ui, sans-serif';
-  c.lineWidth = 3; c.strokeStyle = 'rgba(20,28,44,0.85)';
-  c.strokeText(String(TYPES[type].value), -19, -15);
-  c.fillStyle = '#fff';
-  c.fillText(String(TYPES[type].value), -19, -15);
+  c.fillStyle = '#d9b878'; c.beginPath(); c.arc(kx, ky, 2.4, 0, TAU); c.fill();
 }
 
 /* ============================== audio ============================== */
@@ -1968,8 +1896,9 @@ function drawHUD() {
   const pv = G.preview || G.hold || G.parcel;
   if (pv) {
     cx2.save();
-    cx2.translate(nxr + 31, nyr + 44);
-    cx2.scale(0.55, 0.55);
+    const P = pv.type === 'balloon' ? NEXT_PV.balloon : NEXT_PV.crate;
+    cx2.translate(nxr + P.x, nyr + P.y);
+    cx2.scale(P.s, P.s);
     drawParcelBody(cx2, pv.type, false);
     cx2.restore();
   } else {

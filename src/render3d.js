@@ -205,17 +205,157 @@ window.R3D = (function () {
   }
 
   /* ------------------------ parcel construction ------------------------ */
+  /* one toy-crate model for every type (art direction, loop 8): body + a lid
+   * that sticks out, thick dark outline, beige tape over the lid and down the
+   * front, "+N" label bottom-left of the front. Only width, depth and colour
+   * change by type; ice cream wears a cone sticker, the explosive "TNT". */
   const PDIM = {
-    standard: { value: 10, w: 64, d: 34, front: '#f0a63c', top: '#ffc568', side: '#c9801f', line: '#5b3413' },
-    fragile:  { value: 20, w: 58, d: 34, front: '#c9a0f5', top: '#e2caff', side: '#9a6fd4', line: '#5b3a8f' },
-    explosive:{ value: 50, w: 56, d: 34, front: '#f04a3e', top: '#ff8574', side: '#b92c22', line: '#5e0f0a' },
-    balloon:  { value: 30, w: 50, d: 30, front: '#8fd07c', top: '#bdf3a4', side: '#5f9e4a', line: '#2f6e22' },
-    icecream: { value: 15, w: 44, d: 30, front: '#e89a4e', top: '#ff9ecb', side: '#7c4a16', line: '#7c4a16' },
+    standard: { value: 10, w: 64, d: 34, front: '#f29a2e', top: '#ffb54a', side: '#c9761c' },
+    fragile:  { value: 20, w: 58, d: 34, front: '#a874ea', top: '#c39bff', side: '#8152c4' },
+    icecream: { value: 15, w: 50, d: 32, front: '#6cc2f0', top: '#9ad9ff', side: '#4596c9' },
+    balloon:  { value: 30, w: 70, d: 38, front: '#7ccd48', top: '#a3e66e', side: '#58a32e' },
+    explosive:{ value: 50, w: 52, d: 34, front: '#ec3d32', top: '#ff6a5a', side: '#b8261d' },
   };
   /* every boxed type is a flush-height crate (PH=50 level pitch, 0.2 working
    * seam) so a stacked tower reads as one bonded object from any angle */
   const BOX_H = 49.8;
+  const CRATE = {
+    lidH: 12, lidOver: 2.4, line: 2.1, ink: '#24160c', tape: '#ecdcb8', tapeW: 11,
+    tapeDown: 13,                         // tape runs this far down the body front
+    label: { w: 23, h: 13, inset: 3.5 },  // bottom-left of the front
+    band: { h: 8, gap: 1.2 },             // insulated / defused band under the lid
+    sticker: 8.5,                         // ice-cream sticker radius
+    tnt: { w: 22, h: 12 },
+    balloonR: [10, 9.5, 9, 9, 8.5, 8.5, 8],
+    selfLight: 0.28,                      // emissive share so faces stay bright in shade
+  };
+  const BALLOON_COLS = ['#45a8f0', '#a65ee8', '#ff8a2a', '#f0384a', '#ffd23a', '#ff6fae', '#5fd0ff'];
+  /* balloon bunch, top pose (crate is the tower top) and spread pose (a crate
+   * sits on it: balloons swing out beside the tower) — offsets from the knot */
+  const BUNCH_TOP = [[-2, 46, -3], [13, 39, 2], [-14, 37, 3], [3, 33, 6], [-11, 25, -4], [14, 25, -3], [0, 21, 2]];
+  const BUNCH_SPREAD = [[-52, 34, -6], [50, 30, 4], [-62, 18, 4], [58, 16, -4], [-50, 6, 6], [50, 6, -6], [-58, -2, 0]];   // x from the crate centre
 
+  function texSRGB(t) {
+    if ('colorSpace' in t) t.colorSpace = THREE.SRGBColorSpace; else t.encoding = THREE.sRGBEncoding;
+    return t;
+  }
+  const crateTexCache = new Map();
+  function cachedTex(key, w, h, draw) {
+    let t = crateTexCache.get(key);
+    if (t) return t;
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    draw(cv.getContext('2d'), w, h);
+    t = texSRGB(new THREE.CanvasTexture(cv));
+    t.anisotropy = 2;
+    crateTexCache.set(key, t);
+    return t;
+  }
+  /* "+N" label: white card, dark outline, dark digits (all types alike) */
+  function labelTexture(val) {
+    return cachedTex('label' + val, 128, 64, (g) => {
+      g.fillStyle = '#fbf7ee'; rr(g, 5, 5, 118, 54, 12); g.fill();
+      g.strokeStyle = CRATE.ink; g.lineWidth = 7; rr(g, 5, 5, 118, 54, 12); g.stroke();
+      g.fillStyle = 'rgba(36,22,12,0.12)'; g.fillRect(9, 44, 110, 10);
+      g.fillStyle = '#1d222b'; g.font = '900 40px system-ui, sans-serif';
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText('+' + val, 64, 34);
+    });
+  }
+  /* ice-cream sticker: round white sticker with a pink scoop on a cone */
+  function stickerTexture() {
+    return cachedTex('sticker', 64, 64, (g) => {
+      g.fillStyle = '#fbf7ee'; g.beginPath(); g.arc(32, 32, 29, 0, TAU); g.fill();
+      g.strokeStyle = CRATE.ink; g.lineWidth = 4; g.stroke();
+      g.fillStyle = '#e39a4c'; g.beginPath(); g.moveTo(22, 30); g.lineTo(42, 30); g.lineTo(32, 55); g.closePath(); g.fill();
+      g.strokeStyle = '#7c4a16'; g.lineWidth = 2.5; g.lineJoin = 'round'; g.stroke();
+      g.lineWidth = 1.4; g.beginPath(); g.moveTo(26, 35); g.lineTo(36, 46); g.moveTo(38, 35); g.lineTo(28, 46); g.stroke();
+      g.fillStyle = '#ff8fc0'; g.beginPath(); g.arc(32, 24, 12, 0, TAU); g.fill();
+      g.strokeStyle = '#c2508a'; g.lineWidth = 2.5; g.stroke();
+      g.fillStyle = 'rgba(255,255,255,0.7)'; g.beginPath(); g.arc(27, 20, 3.5, 0, TAU); g.fill();
+      g.fillStyle = '#e0244a'; g.beginPath(); g.arc(36, 13, 3.5, 0, TAU); g.fill();
+    });
+  }
+  /* "TNT": white glyphs, tinted by material colour (black, gently pulsing while live) */
+  function tntTexture() {
+    return cachedTex('tnt', 128, 64, (g) => {
+      g.fillStyle = '#ffffff'; g.font = '900 58px system-ui, sans-serif';
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText('TNT', 64, 34);
+    });
+  }
+  function zebraTexture() {
+    const t = cachedTex('zebra', 64, 16, (g) => {
+      g.fillStyle = '#ffd23a'; g.fillRect(0, 0, 64, 16);
+      g.fillStyle = '#1d1a16';
+      for (let x = -16; x < 64; x += 16) { g.beginPath(); g.moveTo(x, 16); g.lineTo(x + 8, 0); g.lineTo(x + 16, 0); g.lineTo(x + 8, 16); g.closePath(); g.fill(); }
+    });
+    t.wrapS = THREE.RepeatWrapping;
+    return t;
+  }
+  const decalMats = new Map();
+  function decalMat(key, tex) {
+    let m = decalMats.get(key);
+    if (!m) { m = new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.08 }); decalMats.set(key, m); }
+    return m;
+  }
+  /* live TNT shares one material so every live crate blinks in step */
+  let tntLiveMat = null, tntDeadMat = null;
+  function tntMats() {
+    if (!tntLiveMat) {
+      tntLiveMat = new THREE.MeshBasicMaterial({ map: tntTexture(), transparent: true, alphaTest: 0.08, color: '#140c0a' });
+      tntDeadMat = new THREE.MeshBasicMaterial({ map: tntTexture(), transparent: true, alphaTest: 0.08, color: '#140c0a' });
+    }
+    return tntLiveMat;
+  }
+  const TNT_BLINK = { hz: 0.8, glow: '#ffb02e', k: 0.6, sharp: 4 };
+  function blinkTNT(t) {
+    if (!tntLiveMat) return;
+    const k = TNT_BLINK.k * Math.pow(0.5 + 0.5 * Math.sin(t * TAU * TNT_BLINK.hz), TNT_BLINK.sharp);
+    tntLiveMat.color.set('#140c0a').lerp(COL2.set(TNT_BLINK.glow), k);
+  }
+  const crateMats = new Map();
+  function crateMat(hex) {
+    let m = crateMats.get(hex);
+    if (!m) {
+      m = new THREE.MeshLambertMaterial({ color: hex });
+      m.emissive = new THREE.Color(hex).multiplyScalar(CRATE.selfLight);
+      crateMats.set(hex, m);
+    }
+    return m;
+  }
+  let outlineMat = null, seamMat = null;
+  function seamMatOf() {
+    if (!seamMat) seamMat = new THREE.MeshBasicMaterial({ color: CRATE.ink });
+    return seamMat;
+  }
+  function inkHull(w, h, d, x, y, z) {
+    if (!outlineMat) outlineMat = new THREE.MeshBasicMaterial({ color: CRATE.ink, side: THREE.BackSide });
+    const L = CRATE.line;
+    const m = new THREE.Mesh(boxGeo, outlineMat);
+    m.scale.set(w + 2 * L, h + 2 * L, d + 2 * L);
+    m.position.set(x, y, z);
+    return m;
+  }
+  function plane(w, h, material) {
+    if (!planeGeo) planeGeo = new THREE.PlaneGeometry(1, 1);
+    const m = new THREE.Mesh(planeGeo, material);
+    m.scale.set(w, h, 1);
+    return m;
+  }
+  let planeGeo = null;
+  /* crate geometry in parcel-local space (origin = crate centre) */
+  function crateGeom(type) {
+    const d = PDIM[type], C = CRATE;
+    const bodyH = BOX_H - C.lidH;
+    return {
+      w: d.w, d: d.d, bodyH, bodyY: -BOX_H / 2 + bodyH / 2,
+      lidW: d.w + 2 * C.lidOver, lidD: d.d + 2 * C.lidOver, lidY: BOX_H / 2 - C.lidH / 2,
+      top: BOX_H / 2, front: d.d / 2, lidFront: d.d / 2 + C.lidOver,
+      labelX: -d.w / 2 + C.label.inset + C.label.w / 2,
+      labelY: -BOX_H / 2 + C.label.inset + C.label.h / 2,
+      bandY: BOX_H / 2 - C.lidH - C.band.gap - C.band.h / 2,
+    };
+  }
   /* frost treatment: desaturate + push a color toward ice white instead of a
    * flat material swap, so the original parcel art stays readable inside a
    * frozen clump */
@@ -291,26 +431,6 @@ window.R3D = (function () {
     nextTagTex = t;
     return t;
   }
-  /* small parcel value tag (the ice-cream cone has no crate face to print on) */
-  const tagTexCache = new Map();
-  function valueTagTexture(val) {
-    let t = tagTexCache.get(val);
-    if (t) return t;
-    const cv = document.createElement('canvas'); cv.width = 64; cv.height = 48;
-    const g = cv.getContext('2d');
-    g.fillStyle = '#fff6e6'; rr(g, 3, 3, 58, 42, 10); g.fill();
-    g.strokeStyle = '#8a5a2e'; g.lineWidth = 5; rr(g, 3, 3, 58, 42, 10); g.stroke();
-    g.fillStyle = '#26201a'; g.font = '900 30px system-ui, sans-serif';
-    g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillText(String(val), 37, 25);
-    g.fillStyle = '#b6afa2'; g.beginPath(); g.arc(13, 24, 4.5, 0, TAU); g.fill();
-    g.strokeStyle = '#8a5a2e'; g.lineWidth = 2.5; g.beginPath(); g.arc(13, 24, 4.5, 0, TAU); g.stroke();
-    t = new THREE.CanvasTexture(cv);
-    if ('colorSpace' in t) t.colorSpace = THREE.SRGBColorSpace; else t.encoding = THREE.sRGBEncoding;
-    tagTexCache.set(val, t);
-    return t;
-  }
-
   /* near-side storefront row (street life on the camera side of the road) */
   const STORES = [];
   for (let i = 0; i < 7; i++) STORES.push({
@@ -320,115 +440,156 @@ window.R3D = (function () {
   const STORE_TONES = ['#e8836c', '#e8b04f', '#7fc4c9', '#c9b8e8', '#8fd07c'];
   const STORE_TONES_D = ['#c96450', '#c98a3a', '#63a7ac', '#a896cf', '#6fae5a'];
   const STORE_AWN = ['#e05548', '#4ea3e0', '#f0b23e', '#54b86a', '#c9a0f5'];
-  const faceTexCache = new Map();
-  function faceTexture(type, frozen, flags) {
-    const key = type + '|' + (frozen ? 1 : 0) + '|' + (flags && flags.defused ? 'd' : '') + (flags && flags.insulated ? 'i' : '');
-    let t = faceTexCache.get(key);
-    if (t) return t;
-    const cv = document.createElement('canvas');
-    cv.width = 128; cv.height = 100;
-    const g = cv.getContext('2d');
-    // base fill: some parcel art (balloon crate) leaves canvas margins that
-    // would otherwise read as black on the box's front face
-    g.fillStyle = PDIM[type].front;
-    g.fillRect(0, 0, 128, 100);
-    g.scale(2, 2);
-    g.translate(32, 25); // parcel art is drawn centered on the origin
-    window.drawParcelBody(g, type, frozen, flags || null, true);
-    t = new THREE.CanvasTexture(cv);
-    t.anisotropy = 2;
-    if ('colorSpace' in t) t.colorSpace = THREE.SRGBColorSpace; else t.encoding = THREE.sRGBEncoding;
-    faceTexCache.set(key, t);
-    return t;
-  }
-  function typeMats(type, frozen, flags) {
-    const d = PDIM[type];
-    const front = new THREE.MeshLambertMaterial({ map: faceTexture(type, frozen, flags) });
-    const side = mat(d.side), topm = mat(d.top), bot = mat(d.side), back = mat(d.side);
-    return [side, side, topm, bot, front, back];
-  }
-
-  /* Build one parcel mesh group (box body + type-specific 3D dress). */
+  /* Build one parcel mesh group: the shared toy crate + type dress + state layers. */
   function buildParcel(type) {
     const g = new THREE.Group();
+    const d = PDIM[type], C = CRATE, k = crateGeom(type);
+    /* body + protruding lid, each wrapped in an inverted-hull ink outline */
+    const sideM = crateMat(d.side), frontM = crateMat(d.front), topM = crateMat(d.top);
+    const body = new THREE.Mesh(boxGeo, [sideM, sideM, topM, sideM, frontM, sideM]);
+    body.scale.set(k.w, k.bodyH, k.d); body.position.y = k.bodyY;
+    body.castShadow = true; body.receiveShadow = true;
+    const lid = new THREE.Mesh(boxGeo, [sideM, sideM, topM, sideM, frontM, sideM]);
+    lid.scale.set(k.lidW, C.lidH, k.lidD); lid.position.y = k.lidY;
+    lid.castShadow = true; lid.receiveShadow = true;
+    g.add(body, lid,
+      inkHull(k.w, k.bodyH, k.d, 0, k.bodyY, 0),
+      inkHull(k.lidW, C.lidH, k.lidD, 0, k.lidY, 0));
+    g.userData.body = body; g.userData.lid = lid;
+    /* solid ink seam under the lid front, so the lid reads at a near-level camera */
+    const seam = at(box(k.lidW + 2 * C.line, C.line * 1.2, 0.6, seamMatOf()), 0, k.lidY - C.lidH / 2 + C.line * 0.4, k.lidFront + 0.3);
+    g.add(seam); g.userData.seam = seam;
+    /* beige tape: over the lid, down the lid front and onto the body front */
+    const tapeM = mat(C.tape);
+    g.add(at(box(C.tapeW, 0.8, k.lidD + 0.6, tapeM), 0, k.top + 0.35, 0));
+    g.add(at(box(C.tapeW, C.lidH + 0.6, 0.8, tapeM), 0, k.lidY, k.lidFront + 0.35));
+    g.add(at(box(C.tapeW, C.tapeDown, 0.8, tapeM), 0, k.lidY - C.lidH / 2 - C.tapeDown / 2, k.front + 0.35));
+    /* "+N" label, bottom-left of the front */
+    const label = at(plane(C.label.w, C.label.h, decalMat('label' + d.value, labelTexture(d.value))),
+      k.labelX, k.labelY, k.front + 0.5);
+    g.add(label); g.userData.label = label;
     if (type === 'icecream') {
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(16, 34, 10), mat('#e89a4e'));
-      cone.rotation.x = Math.PI;                 // apex down
-      at(cone, 0, -7, 0);                        // apex at -24, base at +10
-      cone.castShadow = true; g.add(cone);
-      const sco = at(ball(17, mat('#ff9ecb')), 0, 15, 0);
-      sco.castShadow = true; g.add(sco);
-      const ch = at(ball(4, mat('#e0244a')), 5, 26, 3); g.add(ch);
-      /* waffle dish the cone stands on: keeps the level seated in the stack */
-      const dish = new THREE.Mesh(cylGeo, mat('#c98a5a'));
-      dish.scale.set(15, 3, 15); at(dish, 0, -26, 0); g.add(dish);
-      /* value tag: the cone+scatter mesh has no crate face to print on, so a
-       * readable tag rides on the scoop, facing the camera */
-      const tag = new THREE.Mesh(new THREE.PlaneGeometry(32, 24),
-        new THREE.MeshBasicMaterial({ map: valueTagTexture(PDIM[type].value), transparent: true }));
-      at(tag, 12, 24, 21); tag.rotation.set(-0.18, -0.26, 0);
-      g.add(tag);
-      /* art-preserving frost: prebuilt tinted variants, not a flat swap */
-      g.userData.frostSwap = [
-        [sco, sco.material, mat(frostHex('#ff9ecb', 0.05))],
-        [cone, cone.material, mat(frostHex('#e89a4e', 0.12))],
-      ];
-      const frost = new THREE.Mesh(boxGeo, mat('#cfeeff', 't0.08'));
-      frost.scale.set(56, 64, 40); at(frost, 0, 3, 0);
-      frost.visible = false; g.add(frost);
-      g.userData.frost = frost;
-    } else {
-      const d = PDIM[type];
-      const body = new THREE.Mesh(boxGeo, typeMats(type, false, null));
-      body.scale.set(d.w, BOX_H, d.d);
-      body.castShadow = true; body.receiveShadow = true;
-      g.add(body);
-      g.userData.body = body;
-      if (type === 'balloon') {
-        /* the balloon rides on top of its crate (lift identity kept) */
-        const b = at(ball(12, mat('#ff5a68')), 3, 36, 0);
-        b.castShadow = true; g.add(b);
-        const str = tube(0, 22, 0, 3, 30, 0, 0.8, mat('#b3404a')); g.add(str);
-        g.userData.balloon = b;
-      }
-      if (type === 'explosive') {
-        const fuse = new THREE.Mesh(cylGeo, mat('#7a4a1e'));
-        fuse.scale.set(2.5, 7, 2.5); at(fuse, 10, 27, 0); g.add(fuse);
-        const cap = at(ball(7, mat('#eafaff')), 10, 32, 0);
-        cap.scale.y = 5; cap.visible = false; g.add(cap);
-        g.userData.defuseCap = cap; g.userData.fuse = fuse;
-        /* lit fuse spark: the in-hand explosive reads as a live bomb-crate */
-        const spark = at(ball(3.6, mat('#ffd447', 'e')), 10, 35, 0);
-        spark.visible = false; g.add(spark);
-        g.userData.spark = spark;
-      }
-      const frost = new THREE.Mesh(boxGeo, mat('#cfeeff', 't0.20'));
-      frost.scale.set(d.w + 8, BOX_H + 6, d.d + 8);
-      frost.visible = false; g.add(frost);
-      g.userData.frost = frost;
+      const st = at(plane(C.sticker * 2, C.sticker * 2, decalMat('sticker', stickerTexture())),
+        k.w / 2 - C.label.inset - C.sticker, k.bodyY - 1, k.front + 0.5);
+      g.add(st); g.userData.sticker = st;
     }
-    /* crack (cracked state): a dark zig-zag across the front face */
+    if (type === 'explosive') {
+      const tnt = at(plane(C.tnt.w, C.tnt.h, tntMats()),
+        k.w / 2 - C.label.inset - C.tnt.w / 2 + 1, k.labelY + 3, k.front + 0.5);
+      g.add(tnt); g.userData.tnt = tnt;
+    }
+    if (type === 'balloon') buildBunch(g, k);
+    /* crack (cracked state): one continuous black zig-zag down the front,
+     * through the lid front and across the lid top, over the decals */
     const crack = new THREE.Group();
-    const dk = mat('#1d140c');
-    const segs = [[-12, 14, 8, -0.9], [-6, 6, 9, 0.7], [1, -1, 9, -0.8], [7, -9, 8, 0.6]];
-    for (const [cx, cy, len, rot] of segs) {
-      const seg = new THREE.Mesh(boxGeo, dk);
-      seg.scale.set(len, 2.2, 1); seg.position.set(cx, cy, 0); seg.rotation.z = rot;
-      crack.add(seg);
-    }
-    /* ice cream has no crate face: a smaller crack sits on the cone, clear of the value tag */
-    if (type === 'icecream') { crack.scale.set(0.55, 0.55, 1); crack.position.set(-2, -4, 9.5); }
-    else crack.position.set(0, 0, PDIM[type].d / 2 + 0.7);
+    const dk = mat('#120b07');
+    const cx0 = k.w * 0.17;
+    const front = crackLine([[2, 0], [-3, -6], [2, -12], [-2, -18], [3, -24], [0, -k.bodyH + 3]], 2.3, dk);
+    front.position.set(cx0, k.bodyY + k.bodyH / 2, k.front + 0.9);
+    const lidF = crackLine([[1, C.lidH / 2], [-2, 1], [2, -C.lidH / 2]], 2.1, dk);
+    lidF.position.set(cx0, k.lidY, k.lidFront + 0.9);
+    const lidT = crackLine([[2, k.lidD / 2 - 1], [-3, k.lidD / 4], [2, 0], [-2, -k.lidD / 4], [1, -k.lidD / 2 + 4]], 2.1, dk);
+    lidT.rotation.x = -Math.PI / 2;                 // lie flat on the lid (local y -> -z)
+    lidT.position.set(cx0, k.top + 0.9, 0);
+    crack.add(front, lidF, lidT);
     crack.visible = false; g.add(crack);
     g.userData.crack = crack;
-    // insulated shell (fragile): translucent protective wrap
-    const shell = new THREE.Mesh(boxGeo, mat('#dff4ff', 't0.28'));
-    const d0 = PDIM[type];
-    shell.scale.set(d0.w + 6, BOX_H + 6, d0.d + 6);
-    shell.visible = false; g.add(shell);
-    g.userData.shell = shell;
+    /* insulated: yellow-black zebra band just under the lid; defused: blue band */
+    const zt = zebraTexture();
+    const band = new THREE.Mesh(boxGeo, new THREE.MeshLambertMaterial({ map: zt }));
+    band.material.map = zt.clone(); band.material.map.needsUpdate = true;
+    band.material.map.repeat.set(Math.round(k.w / 9), 1);
+    band.scale.set(k.w + 1.6, C.band.h, k.d + 1.6); band.position.y = k.bandY;
+    band.visible = false; g.add(band);
+    g.userData.band = band;
+    const blue = at(box(k.w + 3.2, C.band.h, k.d + 3.2, mat('#2f7fe8')), 0, k.bandY, 0);
+    const blueHi = at(box(k.w + 3.4, 1.6, k.d + 3.4, mat('#8cc4ff')), 0, k.bandY + C.band.h / 2 - 0.6, 0);
+    const defuse = new THREE.Group(); defuse.add(blue, blueHi);
+    defuse.visible = false; g.add(defuse);
+    g.userData.defuse = defuse;
+    /* frozen: translucent ice block with glowing blue edges */
+    const frost = new THREE.Group();
+    const ice = new THREE.Mesh(boxGeo, mat('#cdeeff', 't0.30'));
+    ice.scale.set(k.lidW + 5, BOX_H + 5, k.lidD + 5);
+    ice.renderOrder = 4;
+    const glow = new THREE.Mesh(boxGeo, new THREE.MeshBasicMaterial({
+      color: '#4fc8ff', side: THREE.BackSide, transparent: true, opacity: 0.9, depthWrite: false,
+      blending: THREE.AdditiveBlending }));
+    glow.scale.set(k.lidW + 9, BOX_H + 9, k.lidD + 9);
+    glow.renderOrder = 3;
+    frost.add(glow, ice);
+    frost.visible = false; g.add(frost);
+    g.userData.frost = frost;
     g.userData.type = type;
     return g;
+  }
+  /* a continuous crack polyline in the local xy plane (joints capped) */
+  function crackLine(pts, th, m) {
+    const grp = new THREE.Group();
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [ax, ay] = pts[i], [bx, by] = pts[i + 1];
+      const seg = new THREE.Mesh(boxGeo, m);
+      seg.scale.set(th, Math.hypot(bx - ax, by - ay) + th * 0.6, 1);
+      seg.position.set((ax + bx) / 2, (ay + by) / 2, 0);
+      seg.rotation.z = Math.atan2(-(bx - ax), by - ay);
+      grp.add(seg);
+    }
+    return grp;
+  }
+  /* balloon crate: beige rope crossing the lid, knot on top, a bunch of
+   * coloured balloons on strings (drawing only, no physics) */
+  function buildBunch(g, k) {
+    const C = CRATE, rope = mat('#d9b878');
+    const rx = k.w * 0.2;
+    // rope A: front-to-back loop at x = rx (over the lid, down front and back)
+    g.add(at(box(2.2, 1.4, k.lidD + 1.4, rope), rx, k.top + 0.7, 0));
+    g.add(at(box(2.2, C.lidH + 0.8, 1.4, rope), rx, k.lidY, k.lidFront + 0.7));
+    g.add(at(box(2.2, k.bodyH + 0.8, 1.4, rope), rx, k.bodyY, k.front + 0.7));
+    // rope B: side-to-side loop over the lid, down both ends
+    g.add(at(box(k.lidW + 1.4, 1.4, 2.2, rope), 0, k.top + 0.7, 0));
+    g.add(at(box(1.4, C.lidH + 0.8, 2.2, rope), -k.lidW / 2 - 0.7, k.lidY, 0));
+    g.add(at(box(1.4, C.lidH + 0.8, 2.2, rope), k.lidW / 2 + 0.7, k.lidY, 0));
+    const knotY = k.top + 3.4;
+    const knot = at(ball(3.4, rope), rx, knotY, 0); g.add(knot);
+    const bunch = new THREE.Group();
+    bunch.position.set(rx, knotY, 0);
+    const balls = [], strings = [];
+    for (let i = 0; i < BUNCH_TOP.length; i++) {
+      const b = ball(C.balloonR[i], mat(BALLOON_COLS[i]));
+      b.scale.y *= 1.12;
+      b.castShadow = true;
+      const s = new THREE.Mesh(cylGeo, rope);
+      bunch.add(b, s);
+      balls.push(b); strings.push(s);
+    }
+    g.add(bunch);
+    g.userData.bunch = { group: bunch, balls, strings, spread: 0 };
+    poseBunch(g, 0, 0);
+  }
+  /* per frame: ease toward spread (a crate sits on it) or top pose, and keep
+   * the balloons round when the stack compression squashes the level */
+  function animBunch(g, covered, dt, bob) {
+    const B = g.userData.bunch, tgt = covered ? 1 : 0;
+    poseBunch(g, B.spread + (tgt - B.spread) * Math.min(1, dt * 7), bob);
+    B.group.scale.y = 1 / Math.max(0.2, g.scale.y);
+  }
+  /* 0 = top pose, 1 = spread beside the tower; bob lifts the whole bunch */
+  function poseBunch(g, spread, bob) {
+    const B = g.userData.bunch;
+    if (!B) return;
+    B.spread = spread;
+    for (let i = 0; i < B.balls.length; i++) {
+      const a = BUNCH_TOP[i], c = BUNCH_SPREAD[i];
+      const x = lerp(a[0], c[0] - B.group.position.x, spread), y = lerp(a[1], c[1], spread) + bob, z = lerp(a[2], c[2], spread);
+      const r = CRATE.balloonR[i];
+      B.balls[i].position.set(x, y, z);
+      // string from the knot to the balloon's tied neck (just under it)
+      const nx = x, ny = y - r * 1.05, len = Math.hypot(nx, ny) || 0.01;
+      const st = B.strings[i];
+      st.scale.set(0.55, len, 0.55);
+      st.position.set(nx / 2, ny / 2, z / 2);
+      st.rotation.set(0, 0, Math.atan2(-nx, ny));
+    }
   }
 
   /* Pooled parcel slots for the carried stack (rebuilt on type change). */
@@ -447,14 +608,11 @@ window.R3D = (function () {
   function dress(g, it) {
     const u = g.userData;
     if (u.frost) u.frost.visible = !!it.frozen;
-    if (u.defuseCap) u.defuseCap.visible = !!it.defused;
-    if (u.spark) u.spark.visible = it.type === 'explosive' && !it.defused && !it.cracked;
-    if (u.shell) u.shell.visible = !!it.insulated;
+    if (u.band) u.band.visible = !!it.insulated && !it.defused;
+    if (u.defuse) u.defuse.visible = !!it.defused;
     if (u.crack) u.crack.visible = !!it.cracked;
-    /* art-preserving frost: tinted variants replace the flat #aee6ff swap */
-    if (u.frostSwap) {
-      for (const sw of u.frostSwap) sw[0].material = it.frozen ? sw[2] : sw[1];
-    }
+    /* TNT blinks only while live (not defused, not a cracked dud) */
+    if (u.tnt) { tntMats(); u.tnt.material = (it.defused || it.cracked) ? tntDeadMat : tntLiveMat; }
   }
   function setSlot(slot, item) {
     const key = stateKey(item);
@@ -473,14 +631,14 @@ window.R3D = (function () {
     if (!clumpShells[i]) {
       const g = new THREE.Group();
       const blk = new THREE.Mesh(boxGeo, new THREE.MeshLambertMaterial({
-        map: frostTexture(), transparent: true, opacity: 0.55, depthWrite: false, color: '#eef8ff',
+        map: frostTexture(), transparent: true, opacity: 0.45, depthWrite: false, color: '#e4f5ff',
       }));
       blk.renderOrder = 6;
       const fill = new THREE.Mesh(boxGeo, mat('#e6f1fb', 't0.25'));
       fill.scale.set(0.94, 0.97, 0.94);
       fill.renderOrder = 5;
       const rim = new THREE.LineSegments(new THREE.EdgesGeometry(boxGeo),
-        new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7 }));
+        new THREE.LineBasicMaterial({ color: 0x8fe2ff, transparent: true, opacity: 0.95 }));
       rim.renderOrder = 7;
       g.add(blk); g.add(fill); g.add(rim);
       g.visible = false;
@@ -1303,6 +1461,7 @@ window.R3D = (function () {
     updateDisp(dt);
     syncRig(dt);
     syncStack(dt);
+    blinkTNT(SIM.t);
     syncDrone();
     syncRival();
     syncDebris();
@@ -1408,7 +1567,8 @@ window.R3D = (function () {
       else g.scale.set(1, slot.f, 1);
       g.position.set(bx, by, 0);
       g.rotation.z = -SIM.angle;
-      if (g.userData.balloon) g.userData.balloon.position.y = 36 + item.bob;
+      /* balloon bunch: on top it floats up; once a crate sits on it, it swings out beside the tower */
+      if (g.userData.bunch) animBunch(g, i < n - 1, dt, item.bob || 0);
     }
     /* straps wrap the actual stack: two rings + a front tie down to the bed */
     if (n >= 1) {
@@ -1428,17 +1588,8 @@ window.R3D = (function () {
       };
       ring(strapA, -1);                       // cinched at the trailer bed
       if (n >= 3) ring(strapB, Math.min(n - 1, 4) - 0.5); else strapB.visible = false;
-      if (n >= 2) {
-        const lvB = Math.min(n - 1, 4) - 0.5;
-        const hB = lvB * PH;
-        const mhB = stackMapY(hB);
-        let accB = 0;
-        for (let k = 0; k <= lvB && k < n; k++) accB += SIM.stack[k].offset;
-        strapF.visible = true;
-        strapF.scale.set(7, Math.max(6, (mhB - mhA) * cb), 3);
-        strapF.position.set(accB * cb + ((mhA + mhB) / 2) * sb, STACK_BASE + ((mhA + mhB) / 2) * cb - accB * sb, 21);
-        strapF.rotation.z = -SIM.angle;
-      } else strapF.visible = false;
+      /* no front tie: the crates' own tape and +N label sit on the front centre-left */
+      strapF.visible = false;
     } else { strapA.visible = strapB.visible = strapF.visible = false; }
     /* one shared translucent ice block per contiguous frozen run (AABBs are
      * derived from the display mapping, so shells track compressed slots) */
@@ -1454,9 +1605,7 @@ window.R3D = (function () {
       let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, hz = 0;
       for (let k2 = i; k2 <= j; k2++) {
         const t2 = SIM.stack[k2].type, d2 = PDIM[t2];
-        const e = t2 === 'icecream' ? { hx: 23, y0: 28, y1: 36, hz: 18 }
-          : t2 === 'balloon' ? { hx: d2.w / 2 + 2, y0: 26, y1: 50, hz: d2.d / 2 + 3 }
-          : { hx: d2.w / 2 + 2, y0: 26, y1: 27, hz: d2.d / 2 + 3 };
+        const e = { hx: d2.w / 2 + CRATE.lidOver + 2, y0: 26, y1: 27, hz: d2.d / 2 + CRATE.lidOver + 3 };
         let acc = 0;
         for (let k3 = 0; k3 <= k2; k3++) acc += SIM.stack[k3].offset;
         const mH = stackMapY((k2 + 0.5) * PH);
@@ -1480,7 +1629,7 @@ window.R3D = (function () {
       const pop = age < 0.5 ? 1 - age / 0.5 : 0;
       sh.visible = true;
       sh.userData.blk.opacity = 0.55 + pop * 0.3 + 0.04 * Math.sin(SIM.t * 2.6 + si * 1.7);
-      sh.userData.rim.material.opacity = 0.55 + pop * 0.45;
+      sh.userData.rim.material.opacity = 0.8 + pop * 0.2;
       const ps = 1 + pop * 0.06;
       sh.scale.set(sx2 * ps, sy2 * ps, sz2 * ps);
       sh.position.set(cx, cy, 0);
@@ -1557,18 +1706,16 @@ window.R3D = (function () {
         droneCarry = buildParcel(SIM.parcel.type);
         droneG.add(droneCarry);
         const d0 = PDIM[SIM.parcel.type];
-        droneRim.scale.set(d0.w + 8, BOX_H + 8, d0.d + 8);
-        droneTint.scale.set(d0.w + 13, BOX_H + 13, d0.d + 13);
+        const lo = 2 * CRATE.lidOver;
+        droneRim.scale.set(d0.w + lo + 8, BOX_H + 8, d0.d + lo + 8);
+        droneTint.scale.set(d0.w + lo + 13, BOX_H + 13, d0.d + lo + 13);
       }
       droneCarry.visible = true;
       droneCarry.position.y = hv.parcelH - hv.baseH;
+      /* a carried balloon crate holds its bunch out to the sides, clear of the claw, cable and NEXT tag */
+      if (droneCarry.userData.bunch) poseBunch(droneCarry, 1, Math.sin(SIM.t * 3) * 1.5);
       /* gentle pendulum sway: the parcel hangs as a crate, not a flag */
       droneCarry.rotation.z = Math.sin(SIM.swingPhase) * 0.12;
-      if (droneCarry.userData.spark) {
-        const fs = 1 + 0.35 * Math.sin(SIM.t * 21);
-        droneCarry.userData.spark.scale.setScalar(3.6 * fs);
-        droneCarry.userData.spark.visible = true;
-      }
       /* carried identity: pulsing rim + tint (warm for the explosive), tag */
       const exp = SIM.parcel.type === 'explosive';
       const pu = 0.5 + 0.5 * Math.sin(SIM.t * 6.5);
