@@ -1,64 +1,88 @@
 {
-  "updated": "2026-12-17T18:50:00Z",
-  "goal": "Endless-runner tower-balancing mobile game; delivery biker; parcel types with rules; bar = Tower Bloxx (Symbian, 2005).",
-  "bar": "Tower Bloxx Deluxe (Xbox 360 XBLA, 2009) \u2014 store screenshots + 15m real gameplay; Symbian build as secondary.",
-  "phase": "published",
-  "round": "7",
+  "updated": "2026-12-18T15:40:00Z",
+  "goal": "Improve Parcel Panic graphics until they beat Crossy Road blind. Motorcycle + rider models frozen.",
+  "bar": "Crossy Road — official App Store screenshots (iTunes lookup id 924373886) at ref/crossy/",
+  "phase": "Camera restored for play (pre-G6 side/3-4)",
+  "round": "G13-sky-buildings",
   "rounds": [
     {
-      "title": "R1 \u2014 v1 vs Deluxe",
-      "note": "Bar wins. Flat/static, no reward loop, no music.",
-      "verdict": "bar wins",
-      "shot": "/rounds/v1/02-stack.png"
-    },
-    {
-      "title": "R2 \u2014 v2 spectacle",
-      "note": "Blind pick ours (crop caveat) but concept gate failed: no cross-type synergy. v2 otherwise: 60fps, 0 errors, rules green, rival/city/escalation/music in.",
-      "verdict": "concept fail",
-      "shot": "/rounds/v2/02-stack.png"
-    },
-    {
-      "title": "R3 \u2014 concept synergy",
-      "note": "BuilderR3: defused explosive on frozen clump, insulated fragile, broader freeze, space/rival fixes, lean hook.",
+      "title": "G0 — baseline vs Crossy Road",
+      "note": "Bar set. Bike/rider frozen. Capturing baseline before first graphic pass.",
       "verdict": "",
       "shot": ""
     },
     {
-      "title": "R3 \u2014 concept synergies",
-      "note": "Green: defuse/inert/re-arm, insulated fragile, broadened freeze, lean hold; 60fps, 0 errors.",
-      "verdict": "concept green",
-      "shot": "/rounds/v3-syn/syn-1-defused.png"
-    },
-    {
-      "title": "R4 \u2014 true 3D",
-      "note": "True 3D delivered (bike+rider+trailer, 3D parcels/city). Concept green. Critic: bar wins on world presentation \u2014 floating boxes, empty frame.",
-      "verdict": "bar wins",
-      "shot": "/rounds/v4/02-stack.png"
-    },
-    {
-      "title": "R5 \u2014 world presentation",
-      "note": "Grounded street+shadows+haze+life, motorcycle, contiguous stack, rival parcel tower, HUD; camera fit fixed and verified 7/10/25/41/60 topY>210 baseY=679.",
-      "verdict": "",
-      "shot": "/rounds/v5-world/w1-street.png"
-    },
-    {
-      "title": "R6 \u2014 frost clump + grounded camera",
-      "note": "Shared frost shell with art, 15 label, solid popups/feed, declutter; camera grounded low-eye fit; city stays under road until cloud tier. Fit 7/10/25/41/60 \u2713.",
-      "verdict": "",
-      "shot": "/rounds/v7-beauty/b1.png"
-    },
-    {
-      "title": "R6 \u2014 frost clump + grounded camera",
-      "note": "Concept green; frost block/legibility/grounded street verified. Bar wins: tall-stack diorama.",
-      "verdict": "bar wins",
-      "shot": "/rounds/v7-beauty/b1.png"
-    },
-    {
-      "title": "R7 \u2014 split-scale framing",
-      "note": "Close camera 1:1 bike/road; compressed tower spine + full-size top parcels/carried; ROUTE minimap; explosive clarity; idle bumps.",
+      "title": "G1 — lighting + world colour",
+      "note": "Punchier sun (1.65) + lower hemi (0.42) + BasicShadowMap; candy grass #4db33a, flatter asphalt, clearer #7ec8f0 sky/fog; saturated props/MID/STORE tones; slightly chunkier traffic. Bike/rider untouched.",
       "verdict": "",
       "shot": ""
+    },
+    {
+      "title": "G2 — contact shadows + plastic toy",
+      "note": "Harder contact blobs (0.82 core) + trailer/bike footprints; tight 2048 BasicShadowMap frustum locked to ground; solid plastic asphalt #3a404a; brighter grass #55c442 / warm walk #ebe4d4 / slab #d6c9b4; removed crate inkHull (thicker lids + face contrast); blocky tree/bush canopies; chunkier cars; trailer deck plastic polish. Bike/rider meshes untouched.",
+      "verdict": "",
+      "shot": ""
+    },
+    {
+      "title": "G3 — candy far + stamp silhouettes",
+      "note": "FARC/far2 muted coral·mint·lilac·butter (toy blocks, not grey haze); mid/store thicker roof caps + bolder 2-col window grids + darker sides vs face; props as hard cube toys (hedge stack, hydrant nozzle, single canopy tree); ped cube heads + chunkier limbs; overhead sun (160,920,200) + bias/normalBias for short BasicShadowMap stamps; stripped tyre-wear + wires opacity 0.28. Bike/rider meshes untouched.",
+      "verdict": "",
+      "shot": ""
+    },
+    {
+      "title": "G4 — hard sun carve + HUD quiet + saturated lanes",
+      "note": "Hemi crushed to ~0.22 (lerp 0.22→0.16) + sun 1.98 BasicShadowMap stamps; quieter rim; solid sidewalk (no tile noise); candy grass #4fd63a / slab #e6d7ba / asphalt #2f353e value steps; HUD secondary chrome quieter (speed/dist/sign/request/route/banners/mute) while score+tilt stay loud; drone rim/tint/NEXT quieter. g-beauty adds 04-street lean-0 mid stack. Bike/rider meshes untouched.",
+      "verdict": "critic: bar wins (soft-blob light + mushy silhouettes vs Crossy hard noon stamps)",
+      "shot": "rounds/g4-carve/"
+    },
+    {
+      "title": "G5 — flat stamps + hard contact + dense street",
+      "note": "World MeshBasic flat stamps (lawn/slab/road/walk/curbs/props/stores/mid/far/cars); bike/rider keep Lambert via shade(); harder-edged contact ellipse (0.96 core, sharp falloff); stores 0.96 @ z~198; chunkier parked/traffic + denser props; fog pushed out so early street stays saturated; window.__beauty skips secondary HUD for 04-street. Bike/rider meshes untouched.",
+      "verdict": "critic: bar wins — soft blob shadows + matte limp planes + floating road strip in empty sky vs Crossy dense lane toy world",
+      "shot": "rounds/g5-stamp/"
+    },
+    {
+      "title": "G6 — Lambert carve + hard stamps + dense frame",
+      "note": "World ground/buildings/props/cars back to MeshLambert (candy hexes kept) so hard sun carves faces again; bike/rider/parcels stay Lambert; contact stamps near-opaque hard ellipses (tighter radius); camera more top-down/closer (DCAP 600, FOV 46, higher cy); brighter wider lawns; mid/stores larger closer; more near-field hedge/tree/rock props on both curbs. Bike/rider meshes untouched.",
+      "verdict": "probe-live dense OK; beauty 04-street often white void — depth sink + capture race",
+      "shot": "rounds/g6-dense/"
+    },
+    {
+      "title": "G7 — street-first frame lock (probe density default)",
+      "note": "Root cause: mid-stack depth (~8 crates) sank cityG into fog white before beauty shot. Hold biome depth until stack≥12; streetLock camera (n<12) clamps lookY, higher cy, BASE_TGT 780, DCAP 520; candy carpet + grass horizon tint; second near strip hedges/stores; shops/mids larger/closer; g-beauty calls forceQuality + setSpeed(6) + waits city+streetReady. Bike/rider meshes untouched.",
+      "verdict": "critic: bar wins — user stopped isometric camera push for play readability",
+      "shot": "rounds/g7-frame/"
+    },
+    {
+      "title": "G8-cam-restore — playable side/3-4 camera restored",
+      "note": "User feedback: top-down/isometric camera hurt lean/stack/drop readability. Restored pre-G6 side/3-4 camera (DCAP 715, FOV 50, TOP_TGT 125, BASE_TGT 690, basePin 688, cy 172..225, lookY = cy + topH*0.16 + 10 + pitchBias, removed streetLock). Stopped further isometric Crossy camera experiments. Bike/rider meshes untouched.",
+      "verdict": "camera restored for play",
+      "shot": ""
+    },
+    {
+      "title": "G9 — stylized low-poly toy models",
+      "note": "PCFSoftShadowMap + balanced daylight (hemi 0.55→0.28, sun 1.35→0.55, rim 0.32). Rounded toy models: quadcopter drone (layered shell, dome, visor lens + bezel, LED, angled arms, torus rotor guards, cross blades, two-segment pincer claw); props (puff tree, flowered bush, cylinder hydrant w/ nozzles, slatted bench, ribbed domed bin, cone w/ collar, dodecahedron rocks); near-strip hedges/rocks/cones; peds with sphere heads, hair domes, hip/shoulder-pivot limbs + shoes; trailer plank slats, corner posts, tail-lights, axle bars; parcel lid bumper caps, fragile corner tape, explosive detonator + fuse. Shared geometries reused. Bike/rider/camera untouched.",
+      "verdict": "",
+      "shot": "rounds/g9-models/"
+    },
+    {
+      "title": "G11 — stylized cars & 3D relief buildings",
+      "note": "Replaced car/wheel InstancedMeshes with per-car THREE.Group toy models (sedan, hatchback, small van, 6-wheel cargo truck w/ stripe, round tyres + hubcaps, tinted cabins, bumpers, headlights/tail-lights, side mirrors, dir-facing rotation). Added 3D facade relief to mid buildings (ground band, door, window ledges, stepped cornice, water tank/antenna/AC roof details) and storefronts (striped sloped awnings, 3D sign boards, potted plants/benches, stepped parapets, roof AC/tank). Bike/rider/camera untouched.",
+      "verdict": "fps 28, errs []",
+      "shot": "rounds/g11-cars-buildings/"
+    },
+    {
+      "title": "G12 — street rescaled to bike scale, everything tall behind the rig",
+      "note": "1 m ≈ 66 units (bike tyre ruler). Cars x4.4 (sedan ~255 long, ~122 tall, wheel r ~20), trucks x4.8 (~346 long, ~158 tall), peds x3.6 (~115 tall, walk speed + bob scaled), lamps x3.6 (~340), power poles x3.4 (~510), props per kind (hedge 56, hydrant 52, tree 302, bench seat 30 / 111 long, bin 60, rock ~30, cone 48), near strip x2.4. Road widened backward only: near curb/walk unchanged (+114 edge, +130 curb); rig lane 0, rival -190, divider dashes -232, same-way lane -290, centre dashes -355, oncoming -420, parked -530 (far curb, facing oncoming), far edge -582, far curb -598, far walk -602..-742 (lamps -615, peds -650/-700, bins/hydrants -625, benches -720), poles -748, trees -805/-835, mids -960, far -1160, far2 -1360. Camera side keeps only low props set back past the lowest camera's sightline to the wheels. Traffic wrap 2600 (fixes truck overlap), parked spacing 330, zebra spans the full road, shadow ortho widened (-260/540/480/-180). Bike/rider/trailer/camera untouched.",
+      "verdict": "fps 25-31 (swiftshader), errs []; nothing covers bike/trailer/stack",
+      "shot": "rounds/g12-scale/"
+    },
+    {
+      "title": "G13 — clouds behind the skyline, human-scale buildings",
+      "note": "Foreground cloud layer (z 300) and its FGCL data removed; background clouds pushed along the eye ray from -420 to -3200 (same screen size, fog off), puff pool 110 -> 70. Near-side storefront row removed (real 1-2 storey shops would block the rig); shopfronts folded into the mid row ground floor. Mid row rebuilt in world units at z -1250: 2-4 storeys of 200 (~3 m), facade texture with one window row per storey, ground floor with lit shop windows + 140-tall door, step, door canopy, awnings, string course, sills, cornice, roof kit x5. Far blocks 840-1290 tall at -2100, far2 700-1310 at -2800, spans widened. Sun/moon pushed along the eye ray to -3400 so they stay behind the skyline. Building rows sink an extra 700 with the city so they are under the cloud sea before the city hides. Camera, bike, rider, trailer, parcels, drone, rival, cars, peds, props untouched.",
+      "verdict": "fps 31-32 (swiftshader), errs []; no cloud in front of stack, nothing covers the rig",
+      "shot": "rounds/g13-sky-buildings/"
     }
   ],
-  "verdict": "Published: https://mauriciobc.github.io/parcel-panic/ (GitHub Pages, verified live: ready, 0 external requests, 0 errors). Camera shrink bug fixed; camcheck allFit true."
+  "verdict": "Camera restored to playable pre-G6 side/3-4 framing (DCAP 715, FOV 50, BASE_TGT 690, TOP_TGT 125, no streetLock). Further isometric camera experiments stopped."
 }

@@ -1,5 +1,6 @@
 /* Loop 8a: crate art (spec "Art direction"). One toy-crate model for every
- * type: body + protruding lid, thick dark outline, beige tape, "+N" label at
+ * type: body + protruding lid, face contrast (light top, dark side; the PR #2
+ * city pass replaced the ink outline hull with it), beige tape, "+N" label at
  * the bottom-left of the front; only width, depth and colour change. Ice
  * cream wears a cone sticker, the explosive "TNT" (blinking while live, no
  * fuse). States are layers: frozen ice block, crack, zebra band, blue band.
@@ -23,7 +24,9 @@ const SPEC = {            // spec table: width x depth, value
 };
 const item = (type, o) => Object.assign({ type, frozen: false, cracked: false, insulated: false, defused: false }, o || {});
 const parts = g => g.children;
-const hulls = g => parts(g).filter(m => m.material && m.material.side === THREE.BackSide && m.material.color && m.material.color.getHexString() === '24160c');
+const hulls = g => parts(g).filter(m => m.material && m.material.side === THREE.BackSide);
+const lum = hex => { const n = parseInt(hex.slice(1), 16), r = (n >> 16) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+  return (Math.max(r, g, b) + Math.min(r, g, b)) / 2; };  // plain sRGB HSL lightness
 
 test('every type is the same crate: body + lid, total height 50, only width and depth differ', () => {
   for (const t of TYPES) {
@@ -38,14 +41,12 @@ test('every type is the same crate: body + lid, total height 50, only width and 
   }
 });
 
-test('thick dark outline wraps body and lid', () => {
+test('type reads from face contrast: lighter top, darker side, no outline hull', () => {
   for (const t of TYPES) {
-    const g = R.buildParcel(t), hs = hulls(g);
-    assert.strictEqual(hs.length, 2, t);
-    const b = meshBox(g.userData.body), l = meshBox(g.userData.lid);
-    for (const [h, src] of [[meshBox(hs[0]), b], [meshBox(hs[1]), l]]) {
-      assert.ok(h.x1 - src.x1 >= 2 && h.y1 - src.y1 >= 2 && h.z1 - src.z1 >= 2, t + ' outline is at least 2 px thick');
-    }
+    const g = R.buildParcel(t), P = R.PDIM[t];
+    assert.strictEqual(hulls(g).length, 0, t + ' no inverted-hull outline');
+    assert.ok(lum(P.top) - lum(P.front) >= 0.06, t + ' top is clearly lighter than the front');
+    assert.ok(lum(P.front) - lum(P.side) >= 0.12, t + ' side is clearly darker than the front');
   }
 });
 
@@ -301,7 +302,7 @@ test('NEXT tile: the preview fits the tile and the balloon bunch stays under the
 test('a solid ink seam marks the lid front on every crate', () => {
   for (const t of TYPES) {
     const g = R.buildParcel(t), k = R.crateGeom(t), m = g.userData.seam, b = meshBox(m);
-    assert.strictEqual(m.material.color.getHexString(), '24160c', t + ' seam is ink');
+    assert.strictEqual('#' + m.material.color.getHexString(), R.CRATE.ink, t + ' seam is ink');
     assert.ok(b.x1 - b.x0 >= k.lidW && b.z1 > k.lidFront, t + ' seam spans the lid front');
     assert.ok(Math.abs(b.y0 - (k.lidY - R.CRATE.lidH / 2)) < 1, t + ' seam at the lid bottom');
   }
@@ -314,7 +315,12 @@ test('each type keeps its spec colour family: orange, purple, light blue, green,
     const h = hue(R.PDIM[t].front), deg = h.h * 360 > 300 ? h.h * 360 - 360 : h.h * 360;
     assert.ok(deg >= want[t][0] && deg <= want[t][1] && h.s > 0.5, t + ' front hue ' + deg.toFixed(0));
   }
-  assert.ok(hue(R.PDIM.icecream.front).l > hue(R.PDIM.fragile.front).l, 'ice cream is the light blue one');
+  /* plain sRGB hue (THREE.Color works in linear space, which bends hues) */
+  const hueDeg = hex => { const n = parseInt(hex.slice(1), 16), r = (n >> 16) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+    const mx = Math.max(r, g, b), d = mx - Math.min(r, g, b); if (!d) return 0;
+    const h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; return (h * 60 + 360) % 360; };
+  const hd = (a, b) => { const d = Math.abs(hueDeg(R.PDIM[a].front) - hueDeg(R.PDIM[b].front)); return Math.min(d, 360 - d); };
+  assert.ok(hd('icecream', 'fragile') >= 60, 'ice cream (blue) and fragile (purple) stay far apart in hue');
 });
 
 test('2D and 3D crates share the colours of each type', () => {
