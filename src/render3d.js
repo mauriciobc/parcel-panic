@@ -82,6 +82,8 @@ window.R3D = (function () {
   let worldG, cityG, roadG, skyG, cloudG, seaG, spaceG, rivalG, rigRoot;
   let rider = null;
   let bikeG, bikeBody, riderG, wheels = [], trailerG, trailerDeck, trailerWheels = [];
+  let riderMixer = null, customHero = false;
+  let customBikeRoot = null, customRiderRoot = null;
   let stackRoot, teleGood, telePerf, tickA, tickB, strapA, strapB, strapF;
   let spineG = null, spineBody = null, spineTex = null;
   let droneG, droneBody, droneRotors = [], droneClaw, droneRope, droneBeam, droneCarry;
@@ -1285,6 +1287,264 @@ window.R3D = (function () {
       a.ride.scale.setScalar(Math.hypot(lx, ly) / Math.hypot(d[0], d[1]));
     }
   }
+  /* -------- custom GLB hero (prototype: low-poly bike + rigged rider) -------- */
+  const HERO = {
+    bikeUrl: 'assets/bike_tex.glb', // textured (gltfpack ~31k tris + 1k maps)
+    /* Drive (~3s) is authored on this Meshy skeleton — low-poly clip0 is bind-only */
+    riderUrl: 'assets/rider_hi_anim.glb',
+    bikeScale: 100,         // target world length (auto-fit from bbox; gltfpack bakes tiny node scale)
+    bikeX: 78,
+    /* Mesh local −X = handlebars. yaw=π → nose screen-right (+X), behind the trailer hitch. */
+    bikeYaw: Math.PI,
+    hitchX: 40,
+    /* Armature is Blender-exported at 0.01 → scene height ~1.7; target ~64–70 */
+    riderScale: 36,
+    riderPos: [72, 28, 0],  // overwritten by seatRiderOnBike after mount
+    /* Meshy/Mixamo forward is −Z here: +π/2 faces world +X (bike nose) */
+    riderYaw: Math.PI / 2,
+    seatAlong: 0.40,        // 0 = rear axle, 1 = nose
+    seatUp: 0.42,           // saddle height on the bike bbox
+    hipLift: 22,            // extra world-y after hip→saddle match (fine-tuned vs screenshot)
+  };
+  function bikeEnds(bike) {
+    bike.updateMatrixWorld(true);
+    const b = new THREE.Box3().setFromObject(bike);
+    /* yaw=π: nose (local −X) → world +X = max.x; rear = min.x (on the hitch) */
+    if (Math.abs(HERO.bikeYaw) > 1) return { box: b, rear: b.min.x, nose: b.max.x };
+    return { box: b, rear: b.max.x, nose: b.min.x };
+  }
+  function alignBikeRearToHitch(bike) {
+    const { rear } = bikeEnds(bike);
+    bike.position.x += HERO.hitchX - rear;
+  }
+  function seatFromBike(bike) {
+    const { box: b, rear, nose } = bikeEnds(bike);
+    const x = rear + (nose - rear) * HERO.seatAlong;
+    const y = b.min.y + (b.max.y - b.min.y) * HERO.seatUp;
+    HERO.riderPos[0] = x;
+    HERO.riderPos[1] = y;
+    HERO.riderPos[2] = 0;
+    return HERO.riderPos;
+  }
+  /* Place hips on the saddle (not feet) — grounding alone left him standing on the seat */
+  function seatRiderOnBike(bike, rroot) {
+    const seat = seatFromBike(bike);
+    riderG.position.set(seat[0], seat[1], seat[2]);
+    rroot.position.set(0, 0, 0);
+    riderG.updateMatrixWorld(true);
+    rroot.updateMatrixWorld(true);
+    const hips = rroot.getObjectByName('mixamorigHips') || rroot.getObjectByName('Hips');
+    if (hips) {
+      const hp = new THREE.Vector3();
+      hips.getWorldPosition(hp);
+      const sp = new THREE.Vector3(seat[0], seat[1], seat[2]);
+      bikeBody.localToWorld(sp);
+      rroot.position.y += sp.y - hp.y + (HERO.hipLift || 0);
+    } else {
+      const rb = new THREE.Box3().setFromObject(rroot);
+      rroot.position.y -= (rb.max.y - rb.min.y) * 0.28;
+    }
+    return seat;
+  }
+  /* Keep GLB maps (low-poly has normal only — no albedo yet). Do NOT flat-paint red. */
+  function prepareBikeMaterials(root) {
+    root.traverse(o => {
+      if (!o.isMesh) return;
+      const prev = o.material;
+      if (!prev) return;
+      const m = new THREE.MeshLambertMaterial({
+        color: prev.color ? prev.color.clone() : new THREE.Color(0xffffff),
+        map: prev.map || null,
+        normalMap: prev.normalMap || null,
+      });
+      if (prev.normalMap) m.normalScale = new THREE.Vector2(0.85, 0.85);
+      o.material = m;
+      o.castShadow = true;
+      o.receiveShadow = true;
+    });
+  }
+  function clearHeroMeshes() {
+    for (const w of wheels) bikeG.remove(w);
+    wheels.length = 0;
+    while (bikeBody.children.length) bikeBody.remove(bikeBody.children[0]);
+    if (riderMixer) { riderMixer.stopAllAction(); riderMixer = null; }
+    customBikeRoot = null; customRiderRoot = null;
+    rider = null;
+    customHero = false;
+    riderG = new THREE.Group();
+    bikeBody.add(riderG);
+  }
+  function buildProceduralHero() {
+    clearHeroMeshes();
+    const frameM = mat('#e8544a'), chrome = mat('#aab2be'), engM = mat('#3a4048'), darkM = mat('#26201a');
+    bikeBody.add(tube(44, 26, 0, 96, 58, 0, 4.2, frameM));
+    bikeBody.add(tube(96, 58, 0, 110, 26, 0, 3.8, frameM));
+    bikeBody.add(tube(44, 26, 0, 64, 58, 0, 3.4, frameM));
+    const eng = new THREE.Mesh(boxGeo, engM); eng.scale.set(26, 17, 19); at(eng, 80, 36, 0); eng.castShadow = true; bikeBody.add(eng);
+    const crank = new THREE.Mesh(boxGeo, mat('#565e6a')); crank.scale.set(30, 6, 21); at(crank, 80, 28, 0); bikeBody.add(crank);
+    for (let f = 0; f < 3; f++) {
+      const fin = new THREE.Mesh(boxGeo, mat('#565e6a')); fin.scale.set(20, 2.2, 21); at(fin, 88, 42 + f * 4, 0); bikeBody.add(fin);
+    }
+    const tank = at(ball(1, mat('#e8544a')), 97, 65, 0); tank.scale.set(18, 11, 13); tank.castShadow = true; bikeBody.add(tank);
+    const tankTop = new THREE.Mesh(boxGeo, mat('#f26d5e')); tankTop.scale.set(20, 2.6, 7); at(tankTop, 97, 74, 0); bikeBody.add(tankTop);
+    const seat = new THREE.Mesh(boxGeo, darkM); seat.scale.set(30, 6, 14); at(seat, 62, 63, 0); seat.castShadow = true; bikeBody.add(seat);
+    const pillion = new THREE.Mesh(boxGeo, mat('#39404c')); pillion.scale.set(12, 4.5, 13); at(pillion, 52, 66, 0); bikeBody.add(pillion);
+    bikeBody.add(tube(80, 30, 8, 58, 23, 8, 2.2, chrome));
+    const muffler = new THREE.Mesh(cylGeo, chrome); muffler.scale.set(3.6, 22, 3.6); muffler.rotation.z = Math.PI / 2; at(muffler, 46, 23, 8); bikeBody.add(muffler);
+    const muffleTip = new THREE.Mesh(cylGeo, mat('#20242c')); muffleTip.scale.set(2.2, 2.5, 2.2); muffleTip.rotation.z = Math.PI / 2; at(muffleTip, 35, 23, 8); bikeBody.add(muffleTip);
+    bikeBody.add(tube(104, 66, 0, 112, 72, 0, 3.2, frameM));
+    bikeBody.add(tube(112, 75, -15, 112, 75, 15, 2.4, darkM));
+    bikeBody.add(at(ball(3.4, darkM), 112, 75, -15));
+    bikeBody.add(at(ball(3.4, darkM), 112, 75, 15));
+    for (const fz of [-7, 7]) {
+      bikeBody.add(tube(110, 68, fz, 115, 30, fz * 0.8, 2.2, chrome));
+      bikeBody.add(tube(115, 34, fz * 0.8, 116, 21, fz * 0.8, 2.8, mat('#565e6a')));
+    }
+    const hlBucket = at(ball(1, chrome), 121, 62, 1); hlBucket.scale.set(6, 7.5, 7.5); hlBucket.castShadow = true;
+    hlBucket.userData.part = 'headlight'; bikeBody.add(hlBucket);
+    const hlRim = new THREE.Mesh(new THREE.TorusGeometry(7, 1.7, 8, 18), mat('#e4e8ef'));
+    hlRim.rotation.y = Math.PI / 2 - 0.7; at(hlRim, 125, 62, 3); hlRim.userData.part = 'headlightRim'; bikeBody.add(hlRim);
+    const hlLens = at(ball(1, mat('#fff7d0', 'e')), 125.6, 62, 3.4); hlLens.scale.set(2, 5.6, 5.6); hlLens.rotation.y = -0.7; bikeBody.add(hlLens);
+    for (const mz of [-1, 1]) {
+      bikeBody.add(tube(111, 76, mz * 12, 108, 86, mz * 14, 1.1, chrome));
+      const mir = new THREE.Mesh(cylGeo, chrome); mir.scale.set(4.4, 1.4, 4.4);
+      mir.rotation.order = 'YXZ'; mir.rotation.y = -0.9; mir.rotation.z = Math.PI / 2;
+      at(mir, 108, 89, mz * 14.5); mir.userData.part = 'mirror'; bikeBody.add(mir);
+    }
+    const fendF = new THREE.Mesh(new THREE.TorusGeometry(27, 2.8, 8, 12, Math.PI * 0.8), frameM);
+    at(fendF, 116, 22, 0); fendF.rotation.z = Math.PI * 0.1; bikeBody.add(fendF);
+    const fendR = new THREE.Mesh(new THREE.TorusGeometry(26, 2.8, 8, 12, Math.PI * 0.7), frameM);
+    at(fendR, 40, 22, 0); fendR.rotation.z = Math.PI * 0.2; bikeBody.add(fendR);
+    for (const pz of [-9, 9]) bikeBody.add(tube(90, 41, pz - 2, 96, 41, pz + 2, 1.8, darkM));
+    for (const wx of [40, 116]) {
+      const w = new THREE.Group();
+      const tire = new THREE.Mesh(new THREE.TorusGeometry(14.5, 6.5, 10, 20), mat('#2b2f38'));
+      tire.castShadow = true; w.add(tire);
+      const rimR = new THREE.Mesh(new THREE.TorusGeometry(7.5, 2.6, 7, 16), mat('#c7ccd6')); w.add(rimR);
+      for (let s = 0; s < 5; s++) {
+        const sp = tube(0, 0, 0, 0, 6.5, 0, 1.5, mat('#8a92a2'));
+        sp.rotation.z = s * TAU / 5; w.add(sp);
+      }
+      const hub = new THREE.Mesh(cylGeo, mat('#39404c')); hub.scale.set(5, 9, 5); hub.rotation.x = Math.PI / 2; w.add(hub);
+      const disc = new THREE.Mesh(cylGeo, chrome); disc.scale.set(5.5, 1.4, 5.5); disc.rotation.x = Math.PI / 2; disc.position.z = 5; w.add(disc);
+      w.position.set(wx, 21, 0);
+      bikeG.add(w); wheels.push(w);
+    }
+    riderG.position.set(58, 66, 0);
+    rider = buildRider(riderG);
+  }
+  function groundToLocalY0(obj) {
+    obj.updateMatrixWorld(true);
+    obj.traverse(o => { if (o.isSkinnedMesh && o.skeleton) o.skeleton.update(); });
+    const b = new THREE.Box3().setFromObject(obj);
+    obj.position.y -= b.min.y;
+    return b;
+  }
+  function loadCustomHero() {
+    if (typeof THREE.GLTFLoader !== 'function') {
+      console.warn('R3D: GLTFLoader missing — keeping procedural hero');
+      return;
+    }
+    const loader = new THREE.GLTFLoader();
+    const load = (url) => new Promise((res, rej) => loader.load(url, res, undefined, rej));
+    Promise.all([load(HERO.bikeUrl), load(HERO.riderUrl)]).then(([bikeGltf, riderGltf]) => {
+      clearHeroMeshes();
+      const bike = bikeGltf.scene;
+      bike.rotation.y = HERO.bikeYaw;
+      bike.position.set(HERO.bikeX, 0, 0);
+      prepareBikeMaterials(bike);
+      bikeBody.add(bike);
+      /* gltfpack may bake a tiny node.scale — fit length to HERO.bikeScale */
+      bike.updateMatrixWorld(true);
+      {
+        const b0 = new THREE.Box3().setFromObject(bike);
+        const sz = b0.getSize(new THREE.Vector3());
+        const len = Math.max(sz.x, sz.z, 1e-6);
+        bike.scale.multiplyScalar(HERO.bikeScale / len);
+      }
+      const bb = groundToLocalY0(bike);
+      alignBikeRearToHitch(bike);
+      customBikeRoot = bike;
+
+      const rroot = riderGltf.scene;
+      rroot.scale.setScalar(HERO.riderScale);
+      rroot.rotation.y = HERO.riderYaw;
+      rroot.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+      riderG.add(rroot);
+
+      const drive = (riderGltf.animations || []).find(a => /drive/i.test(a.name)) || (riderGltf.animations || [])[0];
+      if (drive) {
+        riderMixer = new THREE.AnimationMixer(rroot);
+        const act = riderMixer.clipAction(drive);
+        act.reset().play();
+        riderMixer.update(0.1);
+      } else {
+        console.warn('R3D: Drive clip missing — rider bind pose only');
+      }
+      groundToLocalY0(rroot);
+      const seat = seatRiderOnBike(bike, rroot);
+      customRiderRoot = rroot;
+      customHero = true;
+      rider = { mood: 'ride', custom: true };
+      /* debug handle for live inspection */
+      window.__hero = { bike, rider: rroot, mixer: riderMixer, drive };
+      console.info('R3D: custom GLB hero mounted', {
+        bikeH: +(bb.max.y - bb.min.y).toFixed(1),
+        bikeYaw: HERO.bikeYaw,
+        riderYaw: HERO.riderYaw,
+        drive: drive ? drive.name : null,
+        driveSec: drive ? +drive.duration.toFixed(2) : 0,
+        seat: seat.map(v => +v.toFixed(1)),
+      });
+    }).catch((err) => {
+      console.warn('R3D: custom hero load failed — falling back to procedural', err);
+      buildProceduralHero();
+    });
+  }
+  /* live prototype tuner: R3D.heroTune({ seatAlong: 0.5, seatUp: 0.45, bikeYaw: Math.PI }) */
+  function heroTune(opts) {
+    if (!opts || !customHero) return HERO;
+    Object.assign(HERO, opts);
+    if (opts.riderPos) HERO.riderPos = opts.riderPos;
+    if (customBikeRoot) {
+      if (opts.bikeYaw != null) customBikeRoot.rotation.y = HERO.bikeYaw;
+      if (opts.bikeScale != null) {
+        customBikeRoot.scale.set(1, 1, 1);
+        customBikeRoot.updateMatrixWorld(true);
+        const b0 = new THREE.Box3().setFromObject(customBikeRoot);
+        const sz = b0.getSize(new THREE.Vector3());
+        const len = Math.max(sz.x, sz.z, 1e-6);
+        customBikeRoot.scale.setScalar(HERO.bikeScale / len);
+      }
+      if (opts.bikeX != null) customBikeRoot.position.x = HERO.bikeX;
+      if (opts.bikeScale != null || opts.bikeYaw != null || opts.bikeX != null || opts.seatAlong != null || opts.seatUp != null || opts.hipLift != null) {
+        customBikeRoot.position.y = 0;
+        groundToLocalY0(customBikeRoot);
+        alignBikeRearToHitch(customBikeRoot);
+        if (customRiderRoot) {
+          customRiderRoot.position.y = 0;
+          groundToLocalY0(customRiderRoot);
+          seatRiderOnBike(customBikeRoot, customRiderRoot);
+        }
+      }
+    }
+    if (customRiderRoot) {
+      if (opts.riderScale != null) customRiderRoot.scale.setScalar(HERO.riderScale);
+      if (opts.riderYaw != null) customRiderRoot.rotation.y = HERO.riderYaw;
+      if (opts.riderScale != null || opts.riderYaw != null) {
+        customRiderRoot.position.y = 0;
+        groundToLocalY0(customRiderRoot);
+        if (customBikeRoot) seatRiderOnBike(customBikeRoot, customRiderRoot);
+      }
+    }
+    if (opts.riderX != null) HERO.riderPos[0] = opts.riderX;
+    if (opts.riderY != null) HERO.riderPos[1] = opts.riderY;
+    if (opts.riderZ != null) HERO.riderPos[2] = opts.riderZ;
+    if (opts.riderX != null || opts.riderY != null || opts.riderZ != null) {
+      riderG.position.set(HERO.riderPos[0], HERO.riderPos[1], HERO.riderPos[2]);
+    }
+    return HERO;
+  }
   function buildRig() {
     rigRoot = new THREE.Group(); scene.add(rigRoot);
     /* rig built with the 2D pivot (px) shifted +76 so the cargo bed centers on
@@ -1321,79 +1581,13 @@ window.R3D = (function () {
 
     /* motorcycle body (bobs on its suspension) */
     bikeBody = new THREE.Group(); bikeG.add(bikeBody);
-    const frameM = mat('#e8544a'), chrome = mat('#aab2be'), engM = mat('#3a4048'), darkM = mat('#26201a');
-    /* thick frame: spar + downtube + seat rails */
-    bikeBody.add(tube(44, 26, 0, 96, 58, 0, 4.2, frameM));
-    bikeBody.add(tube(96, 58, 0, 110, 26, 0, 3.8, frameM));
-    bikeBody.add(tube(44, 26, 0, 64, 58, 0, 3.4, frameM));
-    /* engine block + cooling fins + cylinder head */
-    const eng = new THREE.Mesh(boxGeo, engM); eng.scale.set(26, 17, 19); at(eng, 80, 36, 0); eng.castShadow = true; bikeBody.add(eng);
-    const crank = new THREE.Mesh(boxGeo, mat('#565e6a')); crank.scale.set(30, 6, 21); at(crank, 80, 28, 0); bikeBody.add(crank);
-    for (let f = 0; f < 3; f++) {
-      const fin = new THREE.Mesh(boxGeo, mat('#565e6a')); fin.scale.set(20, 2.2, 21); at(fin, 88, 42 + f * 4, 0); bikeBody.add(fin);
-    }
-    /* fuel tank over the spar */
-    const tank = at(ball(1, mat('#e8544a')), 97, 65, 0); tank.scale.set(18, 11, 13); tank.castShadow = true; bikeBody.add(tank);
-    const tankTop = new THREE.Mesh(boxGeo, mat('#f26d5e')); tankTop.scale.set(20, 2.6, 7); at(tankTop, 97, 74, 0); bikeBody.add(tankTop);
-    /* long dual seat */
-    const seat = new THREE.Mesh(boxGeo, darkM); seat.scale.set(30, 6, 14); at(seat, 62, 63, 0); seat.castShadow = true; bikeBody.add(seat);
-    const pillion = new THREE.Mesh(boxGeo, mat('#39404c')); pillion.scale.set(12, 4.5, 13); at(pillion, 52, 66, 0); bikeBody.add(pillion);
-    /* exhaust: header pipe down from the engine, muffler under the seat */
-    bikeBody.add(tube(80, 30, 8, 58, 23, 8, 2.2, chrome));
-    const muffler = new THREE.Mesh(cylGeo, chrome); muffler.scale.set(3.6, 22, 3.6); muffler.rotation.z = Math.PI / 2; at(muffler, 46, 23, 8); bikeBody.add(muffler);
-    const muffleTip = new THREE.Mesh(cylGeo, mat('#20242c')); muffleTip.scale.set(2.2, 2.5, 2.2); muffleTip.rotation.z = Math.PI / 2; at(muffleTip, 35, 23, 8); bikeBody.add(muffleTip);
-    /* steering column + handlebars + levers */
-    bikeBody.add(tube(104, 66, 0, 112, 72, 0, 3.2, frameM));
-    bikeBody.add(tube(112, 75, -15, 112, 75, 15, 2.4, darkM));
-    bikeBody.add(at(ball(3.4, darkM), 112, 75, -15));
-    bikeBody.add(at(ball(3.4, darkM), 112, 75, 15));
-    /* fork: stanchions + lower legs down to the front axle */
-    for (const fz of [-7, 7]) {
-      bikeBody.add(tube(110, 68, fz, 115, 30, fz * 0.8, 2.2, chrome));
-      bikeBody.add(tube(115, 34, fz * 0.8, 116, 21, fz * 0.8, 2.8, mat('#565e6a')));
-    }
-    /* round chrome headlight ahead of the fork: bucket, rim ring turned a
-     * little toward the camera so the ring reads from the side, and lens */
-    const hlBucket = at(ball(1, chrome), 121, 62, 1); hlBucket.scale.set(6, 7.5, 7.5); hlBucket.castShadow = true;
-    hlBucket.userData.part = 'headlight'; bikeBody.add(hlBucket);
-    const hlRim = new THREE.Mesh(new THREE.TorusGeometry(7, 1.7, 8, 18), mat('#e4e8ef'));
-    hlRim.rotation.y = Math.PI / 2 - 0.7; at(hlRim, 125, 62, 3); hlRim.userData.part = 'headlightRim'; bikeBody.add(hlRim);
-    const hlLens = at(ball(1, mat('#fff7d0', 'e')), 125.6, 62, 3.4); hlLens.scale.set(2, 5.6, 5.6); hlLens.rotation.y = -0.7; bikeBody.add(hlLens);
-    /* round mirrors on short stalks from both bar ends, turned toward the
-     * camera so the disc reads as a round mirror and not a thin line */
-    for (const mz of [-1, 1]) {
-      bikeBody.add(tube(111, 76, mz * 12, 108, 86, mz * 14, 1.1, chrome));
-      const mir = new THREE.Mesh(cylGeo, chrome); mir.scale.set(4.4, 1.4, 4.4);
-      mir.rotation.order = 'YXZ'; mir.rotation.y = -0.9; mir.rotation.z = Math.PI / 2;
-      at(mir, 108, 89, mz * 14.5); mir.userData.part = 'mirror'; bikeBody.add(mir);
-    }
-    /* fenders over both wheels */
-    const fendF = new THREE.Mesh(new THREE.TorusGeometry(27, 2.8, 8, 12, Math.PI * 0.8), frameM);
-    at(fendF, 116, 22, 0); fendF.rotation.z = Math.PI * 0.1; bikeBody.add(fendF);
-    const fendR = new THREE.Mesh(new THREE.TorusGeometry(26, 2.8, 8, 12, Math.PI * 0.7), frameM);
-    at(fendR, 40, 22, 0); fendR.rotation.z = Math.PI * 0.2; bikeBody.add(fendR);
-    /* foot pegs */
-    for (const pz of [-9, 9]) bikeBody.add(tube(90, 41, pz - 2, 96, 41, pz + 2, 1.8, darkM));
-
-    /* wheels (grounded, outside bob): fat tyres, alloy rims, disc brake */
-    for (const wx of [40, 116]) {
-      const w = new THREE.Group();
-      const tire = new THREE.Mesh(new THREE.TorusGeometry(14.5, 6.5, 10, 20), mat('#2b2f38'));
-      tire.castShadow = true; w.add(tire);
-      const rimR = new THREE.Mesh(new THREE.TorusGeometry(7.5, 2.6, 7, 16), mat('#c7ccd6')); w.add(rimR);
-      for (let s = 0; s < 5; s++) {
-        const sp = tube(0, 0, 0, 0, 6.5, 0, 1.5, mat('#8a92a2'));
-        sp.rotation.z = s * TAU / 5; w.add(sp);
-      }
-      const hub = new THREE.Mesh(cylGeo, mat('#39404c')); hub.scale.set(5, 9, 5); hub.rotation.x = Math.PI / 2; w.add(hub);
-      const disc = new THREE.Mesh(cylGeo, chrome); disc.scale.set(5.5, 1.4, 5.5); disc.rotation.x = Math.PI / 2; disc.position.z = 5; w.add(disc);
-      w.position.set(wx, 21, 0);
-      bikeG.add(w); wheels.push(w);
-    }
-
-    /* rider (toy delivery guy from the reference): seated, hands on the bars, feet on the pegs */
     riderG = new THREE.Group(); riderG.position.set(58, 66, 0); bikeBody.add(riderG);
-    rider = buildRider(riderG);
+    /* prototype: load GLB hero only — never stack it on top of the procedural bike */
+    if (typeof THREE.GLTFLoader === 'function') {
+      loadCustomHero();
+    } else {
+      buildProceduralHero();
+    }
 
     /* cargo straps: rings that wrap the whole stack, updated per frame */
     const strapMat = new THREE.MeshLambertMaterial({ color: '#b3404a' });
@@ -1634,12 +1828,16 @@ window.R3D = (function () {
     const bob = Math.sin(t * 11) * 1.3 + Math.sin(t * 23) * 0.5;
     bikeBody.position.y = bob - (SIM.bumpKick || 0) * 3;
     bikeBody.rotation.z = -(lean * 0.15 + leanIn * 0.12);
-    /* front steer wobble */
-    wheels[1].rotation.y = Math.sin(t * 5) * 0.06;
+    /* front steer wobble (procedural wheels only — GLB bike is a single mesh) */
+    if (wheels[1]) wheels[1].rotation.y = Math.sin(t * 5) * 0.06;
     /* rider counterbalance */
+    const rx = customHero ? HERO.riderPos[0] : 58;
+    const ry = customHero ? HERO.riderPos[1] : 66;
     riderG.rotation.z = -(lean * 0.32 + leanIn * 0.38);
-    riderG.position.x = 58 - leanIn * 3;
-    if (rider) poseRider(rider, riderMood(SIM, rider.mood), dt || 0.016, t);
+    riderG.position.x = rx - leanIn * 3;
+    riderG.position.y = ry;
+    if (riderMixer) riderMixer.update(dt || 0.016);
+    if (rider && !rider.custom) poseRider(rider, riderMood(SIM, rider.mood), dt || 0.016, t);
     /* trailer tilts with the stack; suspension compresses a touch under load
      * (capped so the bed never drops below the stack base) */
     trailerG.rotation.z = -(lean * 0.42);
@@ -2479,6 +2677,7 @@ window.R3D = (function () {
       dpr: renderer.getPixelRatio(), lowMode,
       calls: renderer.info.render.calls, tris: renderer.info.render.triangles,
       fps: Math.round(SIM ? SIM.fps : 0),
+      customHero,
       dbg: {
         depth: +SIM.depth.toFixed(2), city: cityG.visible, cityY: Math.round(cityG.position.y), dist: Math.round(camera.position.z),
         /* split-scale display mapping (S = displayed top in stack space) */
@@ -2502,6 +2701,7 @@ window.R3D = (function () {
 
   return {
     init, resize, frame, project, stackTopScreen, rivalTopScreen, carryScreen, info,
+    heroTune,
     disp: DISP, dispW, mapY: stackMapY,
     get ok() { return ok; },
   };
