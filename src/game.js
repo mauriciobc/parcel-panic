@@ -60,7 +60,7 @@ const TYPES = {
 };
 const TYPE_KEYS = Object.keys(TYPES);
 /* localStorage keys (the game was called Tower Run before) */
-const STORE = { best: 'parcelpanic.best', seen: 'parcelpanic.seen' };
+const STORE = { best: 'parcelpanic.best', seen: 'parcelpanic.seen', badges: 'parcelpanic.badges' };
 /* teach each type once, ever: a short line the first time it is on the claw */
 const TEACH = {
   /* 25 characters max: the pill must clear the multiplier ring */
@@ -391,6 +391,10 @@ const AUDIO = {
     this.tone('square', f, f, 0.07, 0.16, 0, true);
   },
   crane() { this.tone('triangle', 300, 380, 0.1, 0.08); this.noise(0.08, 0.06, 1200); },
+  badge() { // a short seal stamp: low thump, then a bright two-note chime
+    this.noise(0.06, 0.18, 900);
+    [784, 1175].forEach((f, i) => this.tone('triangle', f, f, 0.16, 0.18, 0.05 + i * 0.09, true));
+  },
   milestone() {
     [523, 659, 784, 1046].forEach((f, i) => this.tone('square', f, f, 0.1, 0.16, i * 0.07, true));
   },
@@ -524,6 +528,7 @@ function deliveryWorth(it) { return crateWorth(it) * carryMult(it.carry || 0); }
 function crackCrate(it, x, y) {
   if (!it || it.cracked || it.insulated) return false;
   it.cracked = true;
+  if (G.towerBadge && G.stack.includes(it)) { G.towerBadge.cracked++; if (it.type === 'fragile') G.towerBadge.fragCracked++; }
   if (it.type === 'explosive') it.defused = false; // a dud, not a defused charge
   // the cost shows up at delivery: crateWorth() halves this crate there
   // drawn on the crate itself, below the landing and MULTIPLIER popups
@@ -679,6 +684,109 @@ const SKY_CITY = [[86, 164, 235], [141, 206, 246], [205, 238, 255]];
 const SKY_CLOUD = [[36, 110, 205], [90, 158, 226], [168, 214, 246]];
 const SKY_SPACE = [[6, 9, 34], [19, 15, 58], [43, 27, 88]];
 
+/* ============================ merit badges ========================= */
+/* Loop 7 (spec "Merit badges"): each one is earned inside one run (no grind)
+ * and teaches a rule. Three have bronze/silver/gold tiers. Earned tiers are
+ * kept in localStorage like the best score; a seal shows only when a badge
+ * (or a higher tier) is new for the player, and the end screen lists all
+ * eleven, earned and locked, with the rule as the goal. */
+const BADGES = [
+  { id: 'steady', name: 'STEADY HAND', rule: n => n + ' PERFECT DROPS IN A ROW', tiers: [5, 10, 20] },
+  { id: 'flawless', name: 'FLAWLESS', rule: () => '6+ CRATES, NONE LOST OR CRACKED' },
+  { id: 'happy', name: 'HAPPY CUSTOMER', rule: () => '3 REQUESTS MET IN A ROW' },
+  { id: 'bomb', name: 'BOMB SQUAD', rule: () => 'DELIVER AN INTACT TNT' },
+  { id: 'fuse', name: 'ICE ON THE FUSE', rule: () => 'DEFUSE A TNT WITH ICE CREAM' },
+  { id: 'glass', name: 'GLASSMAN', rule: () => '5 FRAGILE, NONE EVER CRACKED' },
+  { id: 'feather', name: 'LIGHT AS A FEATHER', rule: () => '3 BALLOONS IN ONE TOWER' },
+  { id: 'double', name: 'DOUBLE DOWN', rule: () => 'CONTINUE TWICE, THEN DELIVER' },
+  { id: 'sky', name: 'SKYSCRAPER', rule: n => 'DELIVER A ' + n + '-CRATE TOWER', tiers: [15, 25, 35] },
+  { id: 'route', name: 'LONG ROUTE', rule: n => 'REACH STOP ' + n, tiers: [5, 10, 15] },
+  { id: 'nohands', name: 'NO HANDS', rule: () => '10+ CRATES, NO LEAN ON THE LAST LEG' },
+];
+const BADGE = { flawlessMin: 6, noHandsMin: 10, happyStreak: 3, glass: 5, feather: 3, bomb: 1, fuse: 1, carries: 2, leanDead: 0.05, toastT: 2.2 };
+const TIER_NAMES = ['BRONZE', 'SILVER', 'GOLD'];
+/* earned: id -> tier reached (1..3; 1 for badges without tiers) */
+let EARNED = {};
+function loadBadges() {
+  let o = null;
+  try { o = JSON.parse(localStorage.getItem(STORE.badges) || '{}'); } catch (e) { o = null; }
+  EARNED = {};
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return;
+  // keep only known badges at a whole tier the badge has (junk is dropped)
+  for (const b of BADGES) {
+    const v = Math.floor(Number(o[b.id]));
+    if (v >= 1) EARNED[b.id] = Math.min(v, b.tiers ? b.tiers.length : 1);
+  }
+}
+function saveBadges() {
+  try { localStorage.setItem(STORE.badges, JSON.stringify(EARNED)); } catch (e) { /* private mode */ }
+}
+function badgeDef(id) { return BADGES.find(b => b.id === id); }
+/* the tier a value reaches for a tiered badge (0 = none yet) */
+function tierFor(b, v) { let t = 0; for (let i = 0; i < b.tiers.length; i++) if (v >= b.tiers[i]) t = i + 1; return t; }
+/* award badge `id` at `tier` (1 for untiered) in this run; a seal only if new for the player */
+function award(id, tier) {
+  tier = tier || 1;
+  const run = G.badgeRun;
+  if (!run || (run.got[id] || 0) >= tier) return false;
+  run.got[id] = tier;
+  const b = badgeDef(id);
+  if ((EARNED[id] || 0) >= tier) return false; // already had it: no toast, still counts this run
+  EARNED[id] = tier; saveBadges();
+  const label = b.tiers ? b.name + ' · ' + TIER_NAMES[tier - 1] : b.name;
+  run.toasts.push({ txt: label, name: b.name, tierTxt: b.tiers ? TIER_NAMES[tier - 1] : '', tier: b.tiers ? tier : 0 });
+  if (!G.badgeToast) nextBadgeToast();
+  return true;
+}
+function nextBadgeToast() {
+  const run = G.badgeRun;
+  const n = run && run.toasts.shift();
+  G.badgeToast = n ? { txt: n.txt, name: n.name, tierTxt: n.tierTxt, tier: n.tier, t: BADGE.toastT, max: BADGE.toastT } : null;
+  if (n) { AUDIO.badge(); buzz([10, 30, 10]); }
+}
+/* per-tower facts the badges read; a new tower starts them over */
+function resetTowerBadges() { G.towerBadge = { lost: 0, cracked: 0, fragCracked: 0, defused: 0 }; }
+/* at delivery: everything judged on the tower as it is handed over */
+function badgesOnDelivery(met) {
+  const st = G.stack, r = G.route, tb = G.towerBadge || { lost: 0, cracked: 0, fragCracked: 0 };
+  const cnt = f => st.reduce((a, it) => a + (f(it) ? 1 : 0), 0);
+  if (st.length >= BADGE.flawlessMin && tb.lost === 0 && tb.cracked === 0 && cnt(it => it.cracked) === 0) award('flawless');
+  if (met && r.metStreak >= BADGE.happyStreak) award('happy');
+  if (cnt(it => it.type === 'explosive' && !it.cracked) >= BADGE.bomb) award('bomb');
+  if (cnt(it => it.type === 'fragile') >= BADGE.glass && cnt(it => it.type === 'fragile' && it.cracked) === 0 && !tb.fragCracked) award('glass');
+  if (cnt(it => it.type === 'balloon') >= BADGE.feather) award('feather');
+  if (r.carry >= BADGE.carries) award('double');
+  const sky = badgeDef('sky'), t = tierFor(sky, st.length);
+  if (t) award('sky', t);
+  if (!G.legLeaned && st.length >= BADGE.noHandsMin) award('nohands');
+}
+function badgesOnStop(stop) {
+  const b = badgeDef('route'), t = tierFor(b, stop);
+  if (t) award('route', t);
+}
+function badgesOnPerfect(run) {
+  const b = badgeDef('steady'), t = tierFor(b, run);
+  if (t) award('steady', t);
+}
+/* the end-screen list: earned this run, earned before, then locked goals */
+function badgeListHTML() {
+  const got = (G.badgeRun && G.badgeRun.got) || {};
+  const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+  const rows = BADGES.map(b => {
+    const have = EARNED[b.id] || 0, now = got[b.id] || 0;
+    const nextN = b.tiers ? b.tiers[Math.min(have, b.tiers.length - 1)] : 0;
+    const shown = now || have; // this run's tier on a run row, the best one otherwise
+    const tierTxt = b.tiers && shown ? ' · ' + TIER_NAMES[shown - 1] : '';
+    const rule = b.tiers ? (have >= b.tiers.length ? b.rule(b.tiers[b.tiers.length - 1]) : 'NEXT: ' + b.rule(nextN)) : b.rule();
+    const cls = now ? 'badge run' : have ? 'badge got' : 'badge locked';
+    const mark = now ? '★' : have ? '✓' : '○';
+    return '<div class="' + cls + '"><span class="seal">' + mark + '</span><span class="bname">' + esc(b.name + tierTxt) +
+      '</span><span class="brule">' + esc(rule) + '</span></div>';
+  });
+  const n = BADGES.filter(b => EARNED[b.id]).length;
+  return '<div class="bhead">BADGES ' + n + '/' + BADGES.length + '</div>' + rows.join('');
+}
+
 /* ============================ run control ========================== */
 const RIVAL_NAMES = ['KOSTEY', 'MAYA', 'BRUNO', 'ZAZA', 'OTTO', 'LU'];
 function resetRun() {
@@ -695,6 +803,8 @@ function resetRun() {
   G.route = { stop: 0, rep: ROUTE.rep, legLen: 0, legLeft: 0, customer: '', phase: 'ride', t: 0,
     countI: 0, sum: 0, total: 0, failed: false, delivered: 0, carry: 0, carried: 0,
     request: null, requestsMet: 0, metStreak: 0, lastMet: false, reqPulse: 0, lastTower: 0 };
+  G.badgeRun = { got: {}, toasts: [] }; G.badgeToast = null; G.perfRun = 0;
+  resetTowerBadges();
   newLeg();
   G.leanHold = null; G.hintDefuse = false; G.hintFreeze = false; G.lastPop = '';
   G.feed = null; G.hint = null;
@@ -729,6 +839,8 @@ function gameOver(reason) {
   overReason.textContent = reason;
   overScore.textContent = String(Math.floor(G.scoreF + G.bonus));
   overBest.textContent = 'BEST ' + G.best;
+  const ob = document.getElementById('overBadges');
+  if (ob) ob.innerHTML = badgeListHTML();
   overOverlay.classList.remove('hidden');
 }
 function show(el) { el.classList.remove('hidden'); }
@@ -910,6 +1022,8 @@ function newLeg() {
   let c; do { c = CUSTOMERS[(Math.random() * CUSTOMERS.length) | 0]; } while (c === r.customer && CUSTOMERS.length > 1);
   r.customer = c;
   r.request = makeRequest(r.stop, r.request && r.request.kind);
+  G.legLeaned = false; // NO HANDS judges each leg on its own
+  if (G.badgeRun) badgesOnStop(r.stop);
   r.reqPulse = 1; // the chip pops so the new ask is noticed
   r.phase = 'ride'; r.t = 0; r.countI = 0; r.sum = 0; r.total = 0;
   G.refuseLeft = REFUSE_MAX; // tosses are per leg
@@ -919,6 +1033,7 @@ function newTower() {
   G.stack = [{ type: 'standard', value: 10, offset: 0, frozen: false, squash: 0, bob: 0 }];
   G.angle = 0; G.omega = 0; G.detachCd = 0.6; G.freezeClumps = 0; G.combo = 0;
   if (G.route) G.route.carry = 0; // the carry multiplier belongs to the tower
+  resetTowerBadges();
   // crates still in the air belonged to the old tower: they fall past it
   // inert, so a dropped or missed explosive cannot blast the fresh tower
   for (const d of G.debris) {
@@ -1032,6 +1147,7 @@ function updateRoute(dt) {
       r.lastMet = met;
       if (!r.carry) r.lastTower = G.stack.length; // a carried tower spans legs: asks follow one leg's tower
       if (met) { r.requestsMet++; r.metStreak++; } else r.metStreak = 0;
+      badgesOnDelivery(met);
       G.bonus += r.total; G.scorePulse = 1;
       r.delivered++;
       const top = RACK_Y + G.camOff - G.stack.length * PARCEL_H - 50;
@@ -1109,6 +1225,7 @@ function attach(d) {
   let pts, quality;
   if (acc < PERF_ACC) {
     quality = 1; G.combo++;
+    G.perfRun = (G.perfRun || 0) + 1; badgesOnPerfect(G.perfRun);
     item.offset *= 0.5; // auto-center assist
     pts = Math.round(item.value * COMBO.perfMul * prevMult);
     popup(ax, ay - 34, 'PERFECT +' + pts, '#ffd447', 26);
@@ -1121,13 +1238,13 @@ function attach(d) {
     // spec: points come from delivery; only perfect drops score on landing.
     // The cue shows what the crate will be worth at the stop.
     quality = 0.7;
-    G.combo++;
+    G.combo++; G.perfRun = 0;
     pts = 0;
     popup(ax, ay - 30, 'GOOD · ' + item.value, '#ffffff', 18);
     AUDIO.land(0.7); buzz(15);
   } else {
     quality = 0.3;
-    G.combo = 0;
+    G.combo = 0; G.perfRun = 0;
     pts = 0;
     popup(ax, ay - 30, 'OK · ' + item.value, '#d8e6ff', 16);
     AUDIO.land(0.2); buzz(30);
@@ -1183,6 +1300,7 @@ function syncSynergy() {
       if (near && !it.defused) {
         it.defused = true;
         popup(px, py - 34, 'DEFUSED', '#9fe8ff', 22);
+        if (G.towerBadge && ++G.towerBadge.defused >= BADGE.fuse) award('fuse');
         burst(px, py, 10, () => spawnP(px + rnd(-18, 18), py + rnd(-14, 14), rnd(-50, 50), rnd(-120, -20), 0.6, rnd(2, 4), '#d5f4ff', 50, 0, rnd(-3, 3)));
         AUDIO.defuse(); buzz(20);
       } else if (!near && it.defused) {
@@ -1209,6 +1327,8 @@ function detachTop(reason) {
   if (n === 0) return;
   const x = crateX(n - 1);
   const top = G.stack.pop();
+  if (G.towerBadge) G.towerBadge.lost++;
+  G.perfRun = 0;
   const y = RACK_Y + G.camOff - (n - 0.5) * PARCEL_H;
   const sway = Math.sign(G.omega || G.angle || 1);
   const d = {
@@ -1402,6 +1522,11 @@ function update(dt) {
   else if (pointer.down && pointer.dragged) G.leanIn = dragLean;
   else if (G.leanHold !== null) G.leanIn = G.leanHold;
   else G.leanIn *= Math.exp(-7 * dt);
+  const leaning = keyLean !== 0 || (pointer.down && pointer.dragged) || G.leanHold !== null;
+  // NO HANDS: any drag or key lean counts, however small (a gentle lean
+  // still steadies the tower); only a near-zero held lean is ignored
+  if (G.route && (keyLean !== 0 || (pointer.down && pointer.dragged) ||
+      (G.leanHold !== null && Math.abs(G.leanIn) > BADGE.leanDead))) G.legLeaned = true;
   // speed
   if (G.running) {
     const ph = G.route.phase;
@@ -1569,7 +1694,8 @@ function update(dt) {
         const ax = aimX();
         if (G.stack.length > 0 && Math.abs(d.x - ax) > PARCEL_W * 0.55) {
           const dir = Math.sign(d.x - ax) || 1;
-          G.combo = 0;
+          G.combo = 0; G.perfRun = 0;
+          if (G.towerBadge) G.towerBadge.lost++;
           G.omega += dir * 0.16;
           G.shakeT = 0.22; G.shakeMag = 3;
           AUDIO.fall(); buzz(40);
@@ -1619,6 +1745,7 @@ function update(dt) {
   G.ringPulse = Math.max(0, G.ringPulse - dt * 3);
   G.scorePulse = Math.max(0, G.scorePulse - dt * 4);
   if (G.feed) { G.feed.t -= dt; if (G.feed.t <= 0) G.feed = null; }
+  if (G.badgeToast && !badgeToastHidden()) { G.badgeToast.t -= dt; if (G.badgeToast.t <= 0) nextBadgeToast(); }
   if (G.hint) {
     G.hint.t -= dt;
     if (G.hint.teach && G.running && !G.over && !SEEN.has(G.hint.teach) && G.hint.max - G.hint.t >= TEACH_READ) markSeen(G.hint.teach);
@@ -1902,6 +2029,7 @@ function drawHUD() {
   }
   drawChoice();
   drawBanners();
+  drawBadgeToast();
 }
 
 /* the buttons' second lines: what each number includes */
@@ -2023,6 +2151,44 @@ function drawRoute() {
 /* below the customer sign and request rows (REQ_Y + REQ_H = 154); the hint
  * pill (left) ends above the route gauge's PASS! chip */
 function bannerYs(feed) { return { feed: 175, hint: feed ? 211 : 175 }; }
+/* a new badge: a small seal slides in at the bottom right, on the road under
+ * the bike, clear of the claw's swing, the route gauge, the banners and the
+ * STACK chip (bottom left); it waits while the deliver/continue buttons are up */
+const SEAL_COL = ['#ffd447', '#d98a4a', '#cfd8e6', '#ffd447'];
+const BADGE_FONT = '900 12px system-ui, sans-serif';
+function badgeToastRect(vw, textW) {
+  const h = 40, y = VH - 56, minX = 12 + 114 + 10; // right of the STACK chip
+  const w = Math.min(textW + 46, vw - 12 - minX);
+  return { x: vw - 12 - w, y, w, h, textMax: w - 46 };
+}
+function badgeToastHidden() { return !!(G.route && G.route.phase === 'choose' && !G.over); }
+function drawBadgeToast() {
+  const b = G.badgeToast;
+  if (!b || badgeToastHidden()) return;
+  const age = b.max - b.t;
+  const slide = age < 0.2 ? 1 - age / 0.2 : 0;
+  const a = clamp(b.t / 0.3, 0, 1);
+  const top = b.tierTxt ? 'NEW BADGE · ' + b.tierTxt : 'NEW BADGE';
+  cx2.font = BADGE_FONT;
+  const L = badgeToastRect(VW, cx2.measureText(b.name || b.txt).width);
+  let txt = b.name || b.txt;
+  while (cx2.measureText(txt).width > L.textMax && txt.length > 4) txt = txt.slice(0, -2) + '…';
+  cx2.save();
+  cx2.globalAlpha = a;
+  cx2.translate(L.x + slide * (L.w + 16), L.y);
+  roundChip(0, 0, L.w, L.h, 12, 'rgba(14,24,42,0.95)', SEAL_COL[b.tier]);
+  cx2.fillStyle = SEAL_COL[b.tier];
+  cx2.beginPath(); cx2.arc(20, L.h / 2, 13, 0, TAU); cx2.fill();
+  cx2.fillStyle = '#1a2233'; cx2.textAlign = 'center'; cx2.textBaseline = 'middle';
+  cx2.font = '900 14px system-ui, sans-serif';
+  cx2.fillText('★', 20, L.h / 2 + 1);
+  cx2.textAlign = 'left';
+  cx2.font = '800 9px system-ui, sans-serif'; cx2.fillStyle = '#9fd4ff';
+  cx2.fillText(top, 40, 12);
+  cx2.font = BADGE_FONT; cx2.fillStyle = '#ffffff';
+  cx2.fillText(txt, 40, 27);
+  cx2.restore();
+}
 function drawBanners() {
   cx2.textAlign = 'center'; cx2.textBaseline = 'middle';
   const banner = (b, y, size, left) => {
@@ -2167,7 +2333,10 @@ function tryStartFromTap() {
 }
 titleOverlay.addEventListener('pointerdown', e => { e.preventDefault(); firstGesture(); startRun(); });
 overOverlay.addEventListener('pointerdown', e => { e.preventDefault(); firstGesture(); if (!restartLocked()) startRun(); });
-document.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+document.addEventListener('touchmove', e => { if (!inBadgeList(e.target)) e.preventDefault(); }, { passive: false });
+function inBadgeList(t) { return !!(t && t.closest && t.closest('.badges')); }
+/* the end-screen badge list scrolls; touching it must not start a new run */
+document.getElementById('overBadges').addEventListener('pointerdown', e => e.stopPropagation());
 document.addEventListener('visibilitychange', () => {
   if (!AUDIO.ctx) return;
   if (document.hidden) AUDIO.ctx.suspend().catch(() => {});
@@ -2227,6 +2396,7 @@ const api = {
       distance: Math.floor(G.dist),
       next: G.preview ? G.preview.type : null,
       mult: comboMult(G.combo),
+      badges: { earned: Object.assign({}, EARNED), run: G.badgeRun ? Object.assign({}, G.badgeRun.got) : {}, toast: G.badgeToast ? G.badgeToast.txt : null },
       rival: G.rival ? { name: G.rival.name, floors: rivalEff(), passed: !!G.rival.passed } : null,
       depth: +G.depth.toFixed(3),
       muted: AUDIO.muted,
@@ -2249,6 +2419,7 @@ try {
   G.best = parseInt(localStorage.getItem(STORE.best) || localStorage.getItem('towerrun.best') || '0', 10) || 0;
 } catch (e) { /* ignore */ }
 loadSeen();
+loadBadges();
 
 function frame(now) {
   let dt = (now - last) / 1000;
