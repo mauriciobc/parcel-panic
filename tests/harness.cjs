@@ -14,7 +14,7 @@ const vm = require('vm');
 
 const SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'game.js'), 'utf8');
 const EXPORTS = [
-  'G', 'TYPES', 'update', 'drop', 'attach', 'detachTop', 'clawX', 'stackTopX', 'aimX', 'levelX', 'crateX', 'refuse', 'groundBlast', 'SEEN', 'STORE', 'crateWorth', 'CRACK', 'fallAngle', 'syncSynergy', 'ROUTE', 'newLeg', 'newTower', 'failDelivery', 'heightMult', 'legSpeed', 'typeWeight', 'explode', 'hudLayout', 'countStep', 'resetRival', 'SIGN_Y', 'REQ_Y', 'drawHUD', 'makeRequest', 'requestStatus', 'requestLabel', 'requestText', 'reqMult', 'REQUEST', 'carryLabel', 'chooseDelivery', 'carryMult', 'chooseLayout', 'hud', 'canCarry', 'deliverPreview', 'continuePreview', 'showStackChip', 'deliveryWorth', 'VW', 'VH', 'S', 'GAUGE', 'bannerYs', 'deliverSub', 'continueSub', 'drawBanners', 'showFeed', 'showHint', 'drawRoute',
+  'G', 'TYPES', 'update', 'drop', 'attach', 'detachTop', 'clawX', 'stackTopX', 'aimX', 'levelX', 'crateX', 'refuse', 'groundBlast', 'SEEN', 'STORE', 'crateWorth', 'CRACK', 'fallAngle', 'syncSynergy', 'ROUTE', 'newLeg', 'newTower', 'failDelivery', 'heightMult', 'legSpeed', 'typeWeight', 'explode', 'hudLayout', 'countStep', 'resetRival', 'SIGN_Y', 'REQ_Y', 'drawHUD', 'makeRequest', 'requestStatus', 'requestLabel', 'requestText', 'reqMult', 'REQUEST', 'carryLabel', 'chooseDelivery', 'carryMult', 'chooseLayout', 'hud', 'canCarry', 'deliverPreview', 'continuePreview', 'showStackChip', 'deliveryWorth', 'VW', 'VH', 'S', 'GAUGE', 'bannerYs', 'deliverSub', 'continueSub', 'INSTAB', 'instability', 'freeToss', 'drawBanners', 'showFeed', 'showHint', 'drawRoute', 'teachTypes', 'reqBonus', 'TEACH', 'TALL_HINT_U', 'springK', 'placementTilt',
   'resetRun', 'startRun', 'gameOver', 'api', 'THFALL', 'THHARD', 'PARCEL_W',
   'PARCEL_H', 'RACK_Y', 'POPS', 'pointer', 'nextParcel',
 ];
@@ -175,11 +175,17 @@ function bot(g, skill, opts) {
     const want = Math.max(-1, Math.min(1, G.angle * 4 * s + G.omega * 0.8 * s));
     lean += (want - lean) * (o.lag ? Math.min(1, (1 / 60) / o.lag) : 1);
     g.api.lean(Math.abs(lean) < 0.02 ? 0 : lean);
+    // opts.aware: reads the request and tosses what the customer forbids (free tosses),
+    // as a player would: only while the ask can still be met (once broken, keep the crate)
+    if (o.aware && G.parcel && G.incoming <= 0 && T.freeToss && T.freeToss(G.parcel.type) &&
+        T.requestStatus(G.route.request).met) { T.refuse(); return; }
     if (G.parcel && G.incoming <= 0) {
       if (G.parcel !== lastParcel) { lastParcel = G.parcel; aimErr = (rnd() * 2 - 1) * (o.noise || 0); }
       const target = (T.aimX ? T.aimX() : T.stackTopX(G.stack.length - 1)) + aimErr;
       const err = Math.abs(T.clawX() - target);
-      if (err < 4 + (1 - s) * 28) T.drop();
+      // opts.calm: a careful player waits for the tower to settle before dropping
+      const settled = o.calm === undefined || (Math.abs(G.angle) < o.calm && Math.abs(G.omega) < o.calm * 3);
+      if (err < 4 + (1 - s) * 28 && settled) T.drop();
     }
   };
 }

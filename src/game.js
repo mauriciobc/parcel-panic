@@ -68,7 +68,9 @@ const TEACH = {
   icecream:  { txt: 'ICE CREAM: DROP ON A PAIR', col: '#b5f2ff' },
   balloon:   { txt: 'BALLOON: LIGHTENS TOWER', col: '#a8f0a0' },
   explosive: { txt: 'TNT: TIPS OFF = ALL GO', col: '#ff9a7a' },
+  tall:      { txt: 'TALLER = WOBBLIER: WAIT', col: '#ffd447' }, // loop 6b: shown once, near 12 crates
 };
+const TALL_HINT_U = 0.3;  // instability at which the tall-tower lesson shows (12 crates)
 const TEACH_READ = 1.8;   // s on screen before a lesson counts as seen
 const HINT_GUARD = 2.0;   // s a lesson is protected from other hints
 const SEEN = new Set();
@@ -84,7 +86,12 @@ function markSeen(t) {
  * another hint comes back the next time that type is on the claw) */
 function teachTypes() {
   const p = G.parcel;
-  if (!p || G.incoming > 0 || G.hint || SEEN.has(p.type) || !TEACH[p.type]) return;
+  if (!p || G.incoming > 0 || G.hint) return;
+  // the tower gets wobblier as it grows (loop 6b): teach waiting for it to settle, once
+  if (!SEEN.has('tall') && instability(G.stack.length) >= TALL_HINT_U) {
+    showHint(TEACH.tall.txt, TEACH.tall.col, 3.2); G.hint.teach = 'tall'; AUDIO.pop(); return;
+  }
+  if (SEEN.has(p.type) || !TEACH[p.type]) return;
   showHint(TEACH[p.type].txt, TEACH[p.type].col, 3.2);
   G.hint.teach = p.type;
   if (p.type === 'icecream') G.hintFreeze = true; // the lesson already says it
@@ -519,6 +526,24 @@ function crackCrate(it, x, y) {
   return true;
 }
 /* the angle at which crate `it` on top falls off the tower */
+/* a taller tower is less stable (owner, Dec 17): past INSTAB.from crates the
+ * pull toward the lean grows, the self-righting spring weakens, sloppy
+ * placement tips it more and road bumps hit harder, reaching full effect
+ * at INSTAB.full crates. u = 0 below, 1 at the top. */
+const INSTAB = { from: 6, full: 25, torque: 3.2, spring: 0.85, bias: 2.5, kick: 2.2 };
+function instability(n) { return clamp((n - INSTAB.from) / (INSTAB.full - INSTAB.from), 0, 1); }
+/* where sloppy stacking moves the tower's resting lean (rad), from the mean
+ * offset of the top 4 crates; capped at a quarter turn so sin() keeps rising */
+function placementTilt(mean, n) {
+  const t = clamp(mean / 30, -1, 1) * 0.60 * (0.5 + 0.5 * Math.min(n, 8) / 8) * (1 + INSTAB.bias * instability(n));
+  return clamp(t, -Math.PI / 2, Math.PI / 2);
+}
+/* self-righting spring: strong centre, weak brink plateau (never stiffer
+ * than the centre), none past the threshold */
+function springK(a, n, lean) {
+  const kc = 2.3 * (1 - 0.3 * Math.min(n, 12) / 12) * (1 - INSTAB.spring * instability(n)) * (1 - 0.7 * Math.abs(lean));
+  return a < 0.27 ? kc : a < 0.30 ? Math.min(0.45, kc) : 0;
+}
 function fallAngle(it) {
   return it.type === 'balloon' ? THFALL * 0.85 : THFALL;
 }
@@ -662,7 +687,7 @@ function resetRun() {
   G.milestone = 500; G.nextForced = null; G.refuseLeft = REFUSE_MAX;
   G.route = { stop: 0, rep: ROUTE.rep, legLen: 0, legLeft: 0, customer: '', phase: 'ride', t: 0,
     countI: 0, sum: 0, total: 0, failed: false, delivered: 0, carry: 0, carried: 0,
-    request: null, requestsMet: 0, metStreak: 0, lastMet: false, reqPulse: 0 };
+    request: null, requestsMet: 0, metStreak: 0, lastMet: false, reqPulse: 0, lastTower: 0 };
   newLeg();
   G.leanHold = null; G.hintDefuse = false; G.hintFreeze = false; G.lastPop = '';
   G.feed = null; G.hint = null;
@@ -743,18 +768,19 @@ function refuse() {
   if (G.route && G.route.phase !== 'ride') return false; // tosses are for the ride
   if (!G.running || G.over) return false;
   if (!G.parcel || G.incoming > 0) return false;
-  if (G.refuseLeft <= 0) {
+  const free = freeToss(G.parcel.type);
+  if (G.refuseLeft <= 0 && !free) {
     popup(clawX(), droneBaseY() + 40, 'NO TOSSES LEFT', '#ffb3ac', 17);
     AUDIO.click(); buzz(30);
     return false;
   }
-  G.refuseLeft--;
+  if (!free) G.refuseLeft--;
   const x = clawX(), side = x < VW / 2 ? -1 : 1;
   G.debris.push({
     x, y: droneBaseY() + 96, vx: side * 620, vy: -260, rot: 0, vr: side * 7,
     type: G.parcel.type, value: G.parcel.value, kind: 'lost', tossed: true, frozen: false,
   });
-  popup(x, droneBaseY() + 40, G.refuseLeft > 0 ? 'TOSSED! ' + G.refuseLeft + ' LEFT' : 'TOSSED! LAST ONE', '#cfe3ff', 18);
+  popup(x, droneBaseY() + 40, free ? 'TOSSED! FREE' : G.refuseLeft > 0 ? 'TOSSED! ' + G.refuseLeft + ' LEFT' : 'TOSSED! LAST ONE', '#cfe3ff', 18);
   G.parcel = null;
   G.reload = 0.45;
   AUDIO.whoosh();
@@ -787,19 +813,30 @@ const ROUTE = {
 };
 /* customer requests (spec): each stop asks one simple thing; meeting it is
  * ×1.5 on that delivery. Kinds unlock and numbers grow with the stop. */
-const REQUEST = { bonus: 1.5 };
+const REQUEST = { bonus: 1.5, bonusNo: 2.5, iceShare: 0.2, fragileShare: 0.13, iceMin: 3, firstTower: 10, beatBy: 2, cratesMin: 10, cratesMax: 40, intactFirst: 2, intactMax: 6, iceMax: 8, maxCracked: 2 };
+/* a "no X" customer pays ×2.5 (giving up balloons or TNT costs points and
+ * balance, so ×1.5 did not pay) and lets you toss every X for free */
+function reqBonus(req) { return req && (req.kind === 'noBalloon' || req.kind === 'noTNT') ? REQUEST.bonusNo : REQUEST.bonus; }
+function freeToss(type) {
+  const q = G.route && G.route.request;
+  return !!q && ((q.kind === 'noBalloon' && type === 'balloon') || (q.kind === 'noTNT' && type === 'explosive'));
+}
 const REQUEST_KINDS = [
   { kind: 'crates', from: 1 }, { kind: 'fragile', from: 1 }, { kind: 'noBalloon', from: 2 },
-  { kind: 'icecream', from: 2 }, { kind: 'noTNT', from: 3 }, { kind: 'noCracks', from: 4 },
+  { kind: 'icecream', from: 2 }, { kind: 'noTNT', from: 3 }, { kind: 'fewCracks', from: 4 },
 ];
 function makeRequest(stop, last) {
   // a carried tower may already break a "no X" ask: never draw one that is lost before it starts
-  const broken = k => (k === 'noBalloon' || k === 'noTNT' || k === 'noCracks') && !requestStatus({ kind: k, n: 0 }).met;
+  const broken = k => (k === 'noBalloon' || k === 'noTNT' || k === 'fewCracks') && !requestStatus({ kind: k, n: k === 'fewCracks' ? REQUEST.maxCracked : 0 }).met;
   const pool = REQUEST_KINDS.filter(k => k.from <= stop && k.kind !== last && !broken(k.kind));
   const kind = pool[(Math.random() * pool.length) | 0].kind;
-  const tier = Math.floor((stop - 1) / 3); // +1 every 3 stops
-  const n = kind === 'crates' ? Math.min(15, 6 + (stop - 1))
-    : kind === 'fragile' || kind === 'icecream' ? Math.min(3, 1 + tier) : 0;
+  // the asks follow the player (towers depend on skill): base = your last delivered
+  // uncarried tower, or the tower you are carrying now if that is taller
+  const base = Math.max(G.route && G.route.lastTower ? G.route.lastTower : REQUEST.firstTower, G.stack.length);
+  const n = kind === 'crates' ? clamp(base + REQUEST.beatBy, REQUEST.cratesMin, REQUEST.cratesMax)
+    : kind === 'fragile' ? clamp(Math.round(base * REQUEST.fragileShare), REQUEST.intactFirst, REQUEST.intactMax)
+    : kind === 'icecream' ? clamp(Math.round(base * REQUEST.iceShare), REQUEST.iceMin, REQUEST.iceMax) // ice cream rarely cracks
+    : kind === 'fewCracks' ? REQUEST.maxCracked : 0;
   return { kind, n };
 }
 function requestStatus(req) {
@@ -812,11 +849,12 @@ function requestStatus(req) {
     case 'icecream': have = cnt(it => it.type === 'icecream' && !it.cracked); break;
     case 'noBalloon': have = cnt(it => it.type === 'balloon'); break;
     case 'noTNT': have = cnt(it => it.type === 'explosive'); break;
-    case 'noCracks': have = cnt(it => it.cracked); break;
+    case 'fewCracks': have = cnt(it => it.cracked); break;
     default: have = 0;
   }
-  const none = req.kind === 'noBalloon' || req.kind === 'noTNT' || req.kind === 'noCracks';
-  return { have, need: req.n, met: none ? have === 0 : have >= req.n, none };
+  // "none" kinds are limits: at most n (0 for NO BALLOONS / NO TNT)
+  const none = req.kind === 'noBalloon' || req.kind === 'noTNT' || req.kind === 'fewCracks';
+  return { have, need: req.n, met: none ? have <= req.n : have >= req.n, none };
 }
 function requestLabel(req) {
   switch (req.kind) {
@@ -825,7 +863,7 @@ function requestLabel(req) {
     case 'icecream': return req.n + ' ICE CREAM INTACT';
     case 'noBalloon': return 'NO BALLOONS';
     case 'noTNT': return 'NO TNT';
-    case 'noCracks': return 'NO CRACKED CRATES';
+    case 'fewCracks': return 'MAX ' + req.n + ' CRACKED';
   }
   return '';
 }
@@ -834,10 +872,12 @@ function requestText() {
   const r = G.route;
   if (!r || !r.request) return '';
   const q = requestStatus(r.request);
-  const prog = q.none ? (q.met ? '✓' : '✗ ' + q.have) : (q.met ? '✓' : q.have + '/' + q.need);
+  // limits: a broken one shows the count; NO BALLOONS / NO TNT remind you the toss is free;
+  // MAX n CRACKED shows the cracks so far after a check (x/y would read as unfinished)
+  const prog = q.none ? (!q.met ? '✗ ' + q.have : q.need > 0 ? '✓ ' + q.have : 'FREE TOSS') : (q.met ? '✓' : q.have + '/' + q.need);
   return requestLabel(r.request) + ' · ' + prog;
 }
-function reqMult() { return G.route && G.route.request && requestStatus(G.route.request).met ? REQUEST.bonus : 1; }
+function reqMult() { return G.route && G.route.request && requestStatus(G.route.request).met ? reqBonus(G.route.request) : 1; }
 const CUSTOMERS = ['ANA', 'RUI', 'DONA LIA', 'SR. JOÃO', 'BIA', 'THEO', 'NINA', 'CAIO', 'LOLA', 'DUDA', 'TIO BETO', 'MEL'];
 function countStep(n) { return Math.min(ROUTE.countStep, ROUTE.countMax / Math.max(1, n)); }
 function legSpeed() {
@@ -974,9 +1014,10 @@ function updateRoute(dt) {
       AUDIO.tally(i, G.stack.length);
     }
     if (r.countI >= G.stack.length && r.t >= step) {
-      const hm = heightMult(G.stack.length), met = requestStatus(r.request).met, rm = met ? REQUEST.bonus : 1;
+      const hm = heightMult(G.stack.length), met = requestStatus(r.request).met, rm = met ? reqBonus(r.request) : 1;
       r.total = Math.round(r.sum * hm * rm);
       r.lastMet = met;
+      if (!r.carry) r.lastTower = G.stack.length; // a carried tower spans legs: asks follow one leg's tower
       if (met) { r.requestsMet++; r.metStreak++; } else r.metStreak = 0;
       G.bonus += r.total; G.scorePulse = 1;
       r.delivered++;
@@ -987,7 +1028,7 @@ function updateRoute(dt) {
       // what carrying really added, after the height and request multipliers
       const extra = r.total - Math.round(r.plainSum * hm * rm);
       if (extra > 0) { popup(VW / 2, line, 'CARRY BONUS +' + extra, '#ffc07a', 16); line += 26; }
-      popup(VW / 2, line, met ? 'REQUEST MET × ' + REQUEST.bonus : 'REQUEST MISSED', met ? '#7dffb6' : '#c4cbd8', 16);
+      popup(VW / 2, line, met ? 'REQUEST MET × ' + rm : 'REQUEST MISSED', met ? '#7dffb6' : '#c4cbd8', 16);
       checkMilestone(top - 34);
       AUDIO.fanfare(); buzz([20, 40, 20]);
       r.phase = 'done'; r.t = 0;
@@ -1376,23 +1417,20 @@ function update(dt) {
 
   // pendulum physics
   if (G.running && !G.over) {
-    const n = G.stack.length;
+    const n = G.stack.length, u = instability(n);
     // gravity torque, shifted by placement imbalance (bias): sloppy stacking tips the equilibrium
-    let gTorq = 1.5 + Math.min(n, 10) * 0.07;
+    let gTorq = 1.5 + Math.min(n, 10) * 0.07 + INSTAB.torque * u;
     const balloons = G.stack.reduce((a, s) => a + (s.type === 'balloon' ? 1 : 0), 0);
     gTorq *= Math.max(0.5, 1 - 0.1 * balloons);
     let mean = 0;
     const L = Math.min(4, n);
     for (let i = n - L; i < n; i++) mean += G.stack[i].offset;
     mean /= L;
-    const bias = clamp(mean / 30, -1, 1) * 0.60 * (0.5 + 0.5 * Math.min(n, 8) / 8);
+    const bias = placementTilt(mean, n);
     const leanT = G.leanIn * (0.9 + 1.4 * Math.abs(G.leanIn));
-    // self-righting spring: strong center, weak brink plateau, none past the threshold
+    // self-righting spring (springK): strong centre, weak brink plateau, none past the threshold
     const a = Math.abs(G.angle);
-    let k;
-    if (a < 0.27) k = 2.3 * (1 - 0.3 * Math.min(n, 12) / 12) * (1 - 0.7 * Math.abs(G.leanIn));
-    else if (a < 0.30) k = 0.45;
-    else k = 0;
+    let k = springK(a, n, G.leanIn);
     let damp = 2.0 + Math.min(1, G.freezeClumps * 0.25); // ice cream fusion stiffens the stack
     if (a > 0.19 && a < 0.30) damp = 2.6;               // brink brake: teeter at the edge
     // automation only: while the lean(v) hook holds, firm the pendulum so the
@@ -1420,7 +1458,7 @@ function update(dt) {
       G.bumpWarn -= dt;
       if (G.bumpWarn <= 0) {
         G.bumpWarn = 0;
-        const kick = (0.10 + G.speed * 0.008) * (1 + Math.min(n, 20) * 0.02) * G.bumpDir;
+        const kick = (0.10 + G.speed * 0.008) * (1 + Math.min(n, 20) * 0.02) * (1 + INSTAB.kick * u) * G.bumpDir;
         const room = clamp((0.24 - Math.abs(G.angle)) / 0.12, 0.25, 1);
         G.omega += kick * room;
         G.bumpKick = 1;

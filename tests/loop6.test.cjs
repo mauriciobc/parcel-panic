@@ -54,7 +54,7 @@ test('kinds unlock with the stops; the same kind never comes twice in a row', ()
   }
   assert.deepStrictEqual([...seen[1]].sort(), ['crates', 'fragile']);
   assert.deepStrictEqual([...seen[2]].sort(), ['crates', 'fragile', 'icecream', 'noBalloon']);
-  assert.ok(seen[3].has('noTNT') && !seen[3].has('noCracks'));
+  assert.ok(seen[3].has('noTNT') && !seen[3].has('fewCracks'));
   assert.strictEqual(seen[4].size, 6, 'all six kinds from stop 4');
   // and on the real route: each new leg asks something other than the last one
   let prev = g.G.route.request.kind;
@@ -66,18 +66,23 @@ test('kinds unlock with the stops; the same kind never comes twice in a row', ()
   }
 });
 
-test('numbers grow with the stop: crates 6, 7… up to 15; fragile and ice cream +1 every 3 stops, up to 3', () => {
+test('numbers follow your last tower: crates +2 (10 to 40), fragile 13% (2 to 6), ice cream 20% (3 to 8); MAX 2 CRACKED', () => {
   const g = setup();
   const n = (kind, stop) => {
     for (let i = 0; i < 400; i++) { const r = g.T.makeRequest(stop, null); if (r.kind === kind) return r.n; }
     throw new Error(kind + ' never picked at stop ' + stop);
   };
-  assert.strictEqual(n('crates', 1), 6);
-  assert.strictEqual(n('crates', 5), 10);
-  assert.strictEqual(n('crates', 10), 15);
-  assert.strictEqual(n('crates', 30), 15, 'capped');
-  assert.deepStrictEqual([1, 3, 4, 6, 7, 30].map(s => n('fragile', s)), [1, 1, 2, 2, 3, 3]);
-  assert.deepStrictEqual([2, 4, 7, 30].map(s => n('icecream', s)), [1, 2, 3, 3]);
+  assert.strictEqual(n('crates', 1), 12, 'no tower delivered yet: 10 + 2');
+  g.G.route.lastTower = 23; assert.strictEqual(n('crates', 3), 25, 'last tower 23 → 25+');
+  g.G.route.lastTower = 4; assert.strictEqual(n('crates', 3), 10, 'never under 10');
+  g.G.route.lastTower = 60; assert.strictEqual(n('crates', 3), 40, 'never over 40');
+  const at = (kind, towers) => towers.map(t => { g.G.route.lastTower = t; return n(kind, 4); });
+  assert.deepStrictEqual(at('fragile', [0, 15, 23, 31, 38, 60]), [2, 2, 3, 4, 5, 6]);
+  assert.deepStrictEqual(at('icecream', [0, 15, 23, 31, 38, 60]), [3, 3, 5, 6, 8, 8]);
+  // a carried tower taller than the last delivery sets the bar, so the ask is never met for free
+  g.G.route.lastTower = 10; g.G.stack = Array(30).fill(0).map(() => crate('standard'));
+  assert.strictEqual(n('crates', 3), 32, 'carrying 30 crates → 32+');
+  assert.strictEqual(n('fewCracks', 6), 2);
   assert.strictEqual(n('noTNT', 9), 0);
 });
 
@@ -91,11 +96,14 @@ test('requestStatus counts what each kind asks for; cracked crates do not count 
   assert.strictEqual(s({ kind: 'icecream', n: 1 }).met, true);
   assert.strictEqual(s({ kind: 'noBalloon', n: 0 }).met, false);
   assert.strictEqual(s({ kind: 'noTNT', n: 0 }).have, 1);
-  assert.strictEqual(s({ kind: 'noCracks', n: 0 }).met, false);
+  assert.strictEqual(s({ kind: 'fewCracks', n: 0 }).met, false);
+  assert.strictEqual(s({ kind: 'fewCracks', n: 1 }).met, true, 'one crack is within MAX 1');
   g.G.stack = ['standard', 'standard'].map(t => crate(t));
-  for (const k of ['noBalloon', 'noTNT', 'noCracks']) assert.ok(s({ kind: k, n: 0 }).met && s({ kind: k, n: 0 }).none, k);
+  for (const k of ['noBalloon', 'noTNT', 'fewCracks']) assert.ok(s({ kind: k, n: 0 }).met && s({ kind: k, n: 0 }).none, k);
   g.G.stack[0].cracked = true;
-  assert.strictEqual(s({ kind: 'noCracks', n: 0 }).met, false, 'a crack spoils NO CRACKED CRATES');
+  g.G.stack[1].cracked = true;
+  assert.strictEqual(s({ kind: 'fewCracks', n: 1 }).met, false, 'two cracks break MAX 1 CRACKED');
+  assert.strictEqual(s({ kind: 'fewCracks', n: 2 }).met, true);
   g.G.stack = [crate('icecream', { cracked: true })];
   assert.strictEqual(s({ kind: 'icecream', n: 1 }).met, false, 'cracked ice cream is not intact');
 });
@@ -120,7 +128,8 @@ test('a missed request pays the plain count and says it was missed', () => {
 
 test('the request is judged on what is delivered: no TNT met, then missed when a TNT is on the tower', () => {
   let g = setup(FIVE, { kind: 'noTNT', n: 0 });
-  assert.strictEqual(deliver(g), 90);
+  assert.strictEqual(deliver(g), 150, '60 × 2.5: a "no X" customer pays ×2.5');
+  assert.ok(g.popups().includes('REQUEST MET × 2.5'), g.popups().join('|'));
   g = setup(FIVE.concat(['explosive']), { kind: 'noTNT', n: 0 });
   assert.strictEqual(deliver(g), Math.round(110 * 1.1), '(60 + 50) × 1.1 height for 6 crates, no request bonus');
 });
@@ -181,7 +190,7 @@ function overlap(a, b) { return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y 
 test('the request chip fits the screen and clears the sign, NEXT and the ring, from 320 to 520 px', () => {
   const g = setup();
   // the longest labels the game makes (at the 8 px per char the harness measures)
-  const longest = ['3 ICE CREAM INTACT · 2/3', 'NO CRACKED CRATES · ✗ 12', '15+ CRATES · 14/15'];
+  const longest = ['8 ICE CREAM INTACT · 7/8', 'MAX 2 CRACKED · ✗ 12', '40+ CRATES · 39/40'];
   for (const vw of [320, 360, 390, 430, 520]) {
     for (const s of longest) {
       const tw = s.length * 8;
@@ -245,10 +254,11 @@ test('a new request pops the chip, at every new leg, and the pop fades', () => {
 });
 
 test('a carried tower never gets a "no X" ask it already breaks', () => {
-  const g = setup([crate('standard', { cracked: true }), 'balloon', 'explosive', 'standard']);
+  const cr = () => crate('standard', { cracked: true });
+  const g = setup([cr(), cr(), cr(), 'balloon', 'explosive', 'standard']); // 3 cracks: past MAX 2
   for (let i = 0; i < 300; i++) {
     const k = g.T.makeRequest(6, null).kind;
-    assert.ok(!['noBalloon', 'noTNT', 'noCracks'].includes(k), k);
+    assert.ok(!['noBalloon', 'noTNT', 'fewCracks'].includes(k), k);
   }
   g.G.stack = ['standard', 'standard'].map(t => crate(t));
   const kinds = new Set(); for (let i = 0; i < 300; i++) kinds.add(g.T.makeRequest(6, null).kind);
