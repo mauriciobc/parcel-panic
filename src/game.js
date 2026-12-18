@@ -495,6 +495,13 @@ const RACK_Y = 690;            // design-space rack top (world y=0 here)
 const PXM = 14;                // world pixels per meter
 const THFALL = 0.30;           // tilt (rad) where the top parcel detaches
 const THHARD = 0.55;           // instant collapse
+/* landing combo (loop 7a, owner Dec 18: "Sim, diminuir o combo"): the
+ * delivery is the main score, so a perfect landing pays value × perfMul ×
+ * the combo multiplier, which climbs 1 step every COMBO.every good landings up to max */
+const COMBO = { perfMul: 1, every: 3, max: 3 };
+function comboMult(c) { return Math.min(COMBO.max, 1 + Math.floor(c / COMBO.every)); }
+/* how full the HUD ring is: 0 to 1 toward the next step, full once at max */
+function comboProg(c) { return comboMult(c) >= COMBO.max ? 1 : (c % COMBO.every) / COMBO.every; }
 const PERF_ACC = 0.38;         // perfect window: |off| < 0.38 * half parcel width (~12px)
 const GOOD_ACC = 0.80;         // good window keeps the combo alive
 /* cracking (spec: all crates can crack, fragile more easily). A cracked
@@ -813,9 +820,10 @@ const ROUTE = {
 };
 /* customer requests (spec): each stop asks one simple thing; meeting it is
  * ×1.5 on that delivery. Kinds unlock and numbers grow with the stop. */
-const REQUEST = { bonus: 1.5, bonusNo: 2.5, iceShare: 0.2, fragileShare: 0.13, iceMin: 3, firstTower: 10, beatBy: 2, cratesMin: 10, cratesMax: 40, intactFirst: 2, intactMax: 6, iceMax: 8, maxCracked: 2 };
-/* a "no X" customer pays ×2.5 (giving up balloons or TNT costs points and
- * balance, so ×1.5 did not pay) and lets you toss every X for free */
+const REQUEST = { bonus: 1.5, bonusNo: 2, carryGrow: 0.6, carryMin: 10, iceShare: 0.2, fragileShare: 0.13, iceMin: 3, firstTower: 10, beatBy: 2, cratesGrow: 0.15, cratesMin: 10, cratesMax: 40, intactFirst: 2, intactMax: 6, iceMax: 8, maxCracked: 2 };
+/* a "no X" customer pays ×2 (giving up balloons or TNT costs points and
+ * balance, so ×1.5 did not pay; ×2.5 until loop 7a shrank the landing combo)
+ * and lets you toss every X for free */
 function reqBonus(req) { return req && (req.kind === 'noBalloon' || req.kind === 'noTNT') ? REQUEST.bonusNo : REQUEST.bonus; }
 function freeToss(type) {
   const q = G.route && G.route.request;
@@ -832,8 +840,13 @@ function makeRequest(stop, last) {
   const kind = pool[(Math.random() * pool.length) | 0].kind;
   // the asks follow the player (towers depend on skill): base = your last delivered
   // uncarried tower, or the tower you are carrying now if that is taller
-  const base = Math.max(G.route && G.route.lastTower ? G.route.lastTower : REQUEST.firstTower, G.stack.length);
-  const n = kind === 'crates' ? clamp(base + REQUEST.beatBy, REQUEST.cratesMin, REQUEST.cratesMax)
+  // a carried tower is a head start, not the target: on a carried leg the ask is the
+  // carried crates plus part of a normal tower, so carrying still has to build (loop 7a)
+  const prevTower = G.route && G.route.lastTower ? G.route.lastTower : REQUEST.firstTower;
+  const base = G.route && G.route.carry > 0 ? G.stack.length + Math.round(REQUEST.carryGrow * prevTower) : prevTower;
+  // a carried tower may already be near the cap: then the ask may pass it, so carrying still asks for growth
+  const crMax = G.route && G.route.carry > 0 ? Math.max(REQUEST.cratesMax, G.stack.length + REQUEST.carryMin) : REQUEST.cratesMax;
+  const n = kind === 'crates' ? clamp(Math.round(base * (1 + REQUEST.cratesGrow)) + REQUEST.beatBy, REQUEST.cratesMin, crMax)
     : kind === 'fragile' ? clamp(Math.round(base * REQUEST.fragileShare), REQUEST.intactFirst, REQUEST.intactMax)
     : kind === 'icecream' ? clamp(Math.round(base * REQUEST.iceShare), REQUEST.iceMin, REQUEST.iceMax) // ice cream rarely cracks
     : kind === 'fewCracks' ? REQUEST.maxCracked : 0;
@@ -1092,12 +1105,12 @@ function attach(d) {
   }
   // scoring: chained multiplier, combo kept alive by decent landings
   const acc = Math.abs(off) / (PARCEL_W * 0.5);
-  const prevMult = Math.min(6, 1 + Math.floor(G.combo / 2));
+  const prevMult = comboMult(G.combo);
   let pts, quality;
   if (acc < PERF_ACC) {
     quality = 1; G.combo++;
     item.offset *= 0.5; // auto-center assist
-    pts = Math.round(item.value * 2 * prevMult);
+    pts = Math.round(item.value * COMBO.perfMul * prevMult);
     popup(ax, ay - 34, 'PERFECT +' + pts, '#ffd447', 26);
     burst(ax, ay - 6, 12, () => spawnP(ax + rnd(-20, 20), ay + rnd(-14, 6), rnd(-130, 130), rnd(-190, -60), 0.6, rnd(2, 4), '#ffe98a', 120, 1, rnd(-8, 8)));
     spawnP(ax, ay, 0, 0, 0.45, 22, '#ffe98a', 0, 3, 0); // shock ring
@@ -1123,7 +1136,7 @@ function attach(d) {
   if (pts > 0) G.scorePulse = 1;
   G.shakeT = 0.16; G.shakeMag = 2 + acc * 6;
   item.squash = 1; // squash anim from 1 down
-  const newMult = Math.min(6, 1 + Math.floor(G.combo / 2));
+  const newMult = comboMult(G.combo);
   if (newMult > prevMult) {
     G.ringPulse = 1;
     popup(ax, ay - 58, 'MULTIPLIER ×' + newMult, '#4ee3a5', 21);
@@ -1913,8 +1926,8 @@ function drawChoice() {
 }
 
 function drawMultRing(x, y, R) {
-  const mult = Math.min(6, 1 + Math.floor(G.combo / 2));
-  const prog = mult >= 6 ? 1 : (G.combo % 2) / 2;
+  const mult = comboMult(G.combo);
+  const prog = comboProg(G.combo);
   cx2.save();
   cx2.translate(x, y);
   const ps = 1 + 0.24 * G.ringPulse;
@@ -2213,7 +2226,7 @@ const api = {
       best: G.best,
       distance: Math.floor(G.dist),
       next: G.preview ? G.preview.type : null,
-      mult: Math.min(6, 1 + Math.floor(G.combo / 2)),
+      mult: comboMult(G.combo),
       rival: G.rival ? { name: G.rival.name, floors: rivalEff(), passed: !!G.rival.passed } : null,
       depth: +G.depth.toFixed(3),
       muted: AUDIO.muted,

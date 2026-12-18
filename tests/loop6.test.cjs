@@ -66,22 +66,26 @@ test('kinds unlock with the stops; the same kind never comes twice in a row', ()
   }
 });
 
-test('numbers follow your last tower: crates +2 (10 to 40), fragile 13% (2 to 6), ice cream 20% (3 to 8); MAX 2 CRACKED', () => {
+test('numbers follow your last tower: crates +15% +2 (10 to 40), fragile 13% (2 to 6), ice cream 20% (3 to 8); MAX 2 CRACKED', () => {
   const g = setup();
   const n = (kind, stop) => {
     for (let i = 0; i < 400; i++) { const r = g.T.makeRequest(stop, null); if (r.kind === kind) return r.n; }
     throw new Error(kind + ' never picked at stop ' + stop);
   };
-  assert.strictEqual(n('crates', 1), 12, 'no tower delivered yet: 10 + 2');
-  g.G.route.lastTower = 23; assert.strictEqual(n('crates', 3), 25, 'last tower 23 → 25+');
+  assert.strictEqual(n('crates', 1), 14, 'no tower delivered yet: 10 × 1.15 + 2');
+  g.G.route.lastTower = 23; assert.strictEqual(n('crates', 3), 28, 'last tower 23 → 26 + 2');
   g.G.route.lastTower = 4; assert.strictEqual(n('crates', 3), 10, 'never under 10');
   g.G.route.lastTower = 60; assert.strictEqual(n('crates', 3), 40, 'never over 40');
   const at = (kind, towers) => towers.map(t => { g.G.route.lastTower = t; return n(kind, 4); });
   assert.deepStrictEqual(at('fragile', [0, 15, 23, 31, 38, 60]), [2, 2, 3, 4, 5, 6]);
   assert.deepStrictEqual(at('icecream', [0, 15, 23, 31, 38, 60]), [3, 3, 5, 6, 8, 8]);
-  // a carried tower taller than the last delivery sets the bar, so the ask is never met for free
-  g.G.route.lastTower = 10; g.G.stack = Array(30).fill(0).map(() => crate('standard'));
-  assert.strictEqual(n('crates', 3), 32, 'carrying 30 crates → 32+');
+  // a carried tower is a head start: the ask is the carried crates plus 60% of a normal tower (loop 7a)
+  g.G.route.lastTower = 10; g.G.stack = Array(20).fill(0).map(() => crate('standard'));
+  assert.strictEqual(n('crates', 3), 14, 'not carrying: the leftover crates do not set the bar');
+  g.G.route.carry = 1;
+  assert.strictEqual(n('crates', 3), 32, 'carrying 20, last tower 10 → base 26 → 30 + 2');
+  assert.strictEqual(n('fragile', 4), 3, 'base 26 × 13%');
+  g.G.route.carry = 0;
   assert.strictEqual(n('fewCracks', 6), 2);
   assert.strictEqual(n('noTNT', 9), 0);
 });
@@ -128,8 +132,8 @@ test('a missed request pays the plain count and says it was missed', () => {
 
 test('the request is judged on what is delivered: no TNT met, then missed when a TNT is on the tower', () => {
   let g = setup(FIVE, { kind: 'noTNT', n: 0 });
-  assert.strictEqual(deliver(g), 150, '60 × 2.5: a "no X" customer pays ×2.5');
-  assert.ok(g.popups().includes('REQUEST MET × 2.5'), g.popups().join('|'));
+  assert.strictEqual(deliver(g), 120, '60 × 2: a "no X" customer pays ×2');
+  assert.ok(g.popups().includes('REQUEST MET × 2'), g.popups().join('|'));
   g = setup(FIVE.concat(['explosive']), { kind: 'noTNT', n: 0 });
   assert.strictEqual(deliver(g), Math.round(110 * 1.1), '(60 + 50) × 1.1 height for 6 crates, no request bonus');
 });

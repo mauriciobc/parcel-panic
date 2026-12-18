@@ -79,7 +79,7 @@ test('the brink never rights the tower harder than the centre, and placement til
   assert.ok(T.placementTilt(3, 25) > T.placementTilt(3, 8) * 2, 'the same slip tilts a tall tower much more');
 });
 
-test('under a met NO TNT ask the DELIVER button shows the ×2.5 total it banks', () => {
+test('under a met NO TNT ask the DELIVER button shows the ×2 total it banks', () => {
   const g = setup(5, { kind: 'noTNT', n: 0 });
   g.G.route.legLeft = 0.01;
   let t = 0; while (g.G.route.phase !== 'choose' && t < 10) { g.step(1 / 30, still(g)); t += 1 / 30; }
@@ -88,7 +88,7 @@ test('under a met NO TNT ask the DELIVER button shows the ×2.5 total it banks',
   g.step(0.3, still(g)); g.T.chooseDelivery('deliver');
   t = 0; while (g.G.route.phase !== 'done' && t < 10) { g.step(1 / 30, still(g)); t += 1 / 30; }
   assert.strictEqual(g.G.route.total, shown, 'button ' + shown + ' vs banked ' + g.G.route.total);
-  assert.strictEqual(shown, 125, '5 × 10 × 2.5');
+  assert.strictEqual(shown, 100, '5 × 10 × 2');
 });
 
 test('the first 6 crates feel exactly as before (no change to the start of a tower)', () => {
@@ -168,7 +168,7 @@ test('the crate ask follows your last delivered tower', () => {
   g.G.route.legLeft = 0.01;
   let t = 0; while (g.G.route.phase !== 'done' && t < 20) { g.step(1 / 30, still(g)); if (g.G.route.phase === 'choose' && g.G.route.t > 0.3) g.T.chooseDelivery('deliver'); t += 1 / 30; }
   assert.strictEqual(g.G.route.lastTower, 14);
-  for (let i = 0; i < 200; i++) { const r = g.T.makeRequest(3, null); if (r.kind === 'crates') { assert.strictEqual(r.n, 16); return; } }
+  for (let i = 0; i < 200; i++) { const r = g.T.makeRequest(3, null); if (r.kind === 'crates') { assert.strictEqual(r.n, 18, '14 × 1.15 + 2'); return; } }
   throw new Error('crates never drawn');
 });
 
@@ -187,9 +187,9 @@ test('MAX 2 CRACKED reads as a limit on the chip', () => {
   assert.ok(g.drawn().includes('NO BALLOONS · ✗ 1'));
 });
 
-test('a "no X" customer pays ×2.5, every other request ×1.5', () => {
+test('a "no X" customer pays ×2, every other request ×1.5', () => {
   const g = setup();
-  for (const k of ['noBalloon', 'noTNT']) assert.strictEqual(g.T.reqBonus({ kind: k, n: 0 }), 2.5, k);
+  for (const k of ['noBalloon', 'noTNT']) assert.strictEqual(g.T.reqBonus({ kind: k, n: 0 }), 2, k);
   for (const k of ['crates', 'fragile', 'icecream', 'fewCracks']) assert.strictEqual(g.T.reqBonus({ kind: k, n: 1 }), 1.5, k);
 });
 
