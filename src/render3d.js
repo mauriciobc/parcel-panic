@@ -1,4 +1,4 @@
-/* Tower Run R4 — WebGL 3D presentation layer (Three.js r152, vendored, local only).
+/* Parcel Panic R4 — WebGL 3D presentation layer (Three.js r152, vendored, local only).
  * Renders the v3 simulation (game.js G state) as a low-poly cartoon 3D scene:
  * bike + visible rider + two-wheel cargo trailer with strapped parcels, 3D city,
  * biome escalation (city -> cloud sea -> aurora/space), rival tower with crane,
@@ -80,6 +80,7 @@ window.R3D = (function () {
 
   /* ---------------------------- scene root ----------------------------- */
   let worldG, cityG, roadG, skyG, cloudG, seaG, spaceG, rivalG, rigRoot;
+  let rider = null;
   let bikeG, bikeBody, riderG, wheels = [], trailerG, trailerDeck, trailerWheels = [];
   let stackRoot, teleGood, telePerf, tickA, tickB, strapA, strapB, strapF;
   let spineG = null, spineBody = null, spineTex = null;
@@ -179,11 +180,12 @@ window.R3D = (function () {
     roadMat = new THREE.MeshLambertMaterial({ map: t });
     return roadMat;
   }
+  const EDGE_LINE = '#f2c230', WALK_BASE = '#d2cbbd';
   function walkMaterial() {
     if (walkMat) return walkMat;
     const cv = document.createElement('canvas'); cv.width = cv.height = 64;
     const g = cv.getContext('2d');
-    g.fillStyle = '#b6afa2'; g.fillRect(0, 0, 64, 64);
+    g.fillStyle = WALK_BASE; g.fillRect(0, 0, 64, 64);
     g.strokeStyle = 'rgba(90,84,72,0.55)'; g.lineWidth = 2;
     for (let k = 0; k <= 64; k += 32) { g.beginPath(); g.moveTo(k, 0); g.lineTo(k, 64); g.moveTo(0, k); g.lineTo(64, k); g.stroke(); }
     for (let i = 0; i < 60; i++) {
@@ -205,17 +207,157 @@ window.R3D = (function () {
   }
 
   /* ------------------------ parcel construction ------------------------ */
+  /* one toy-crate model for every type (art direction, loop 8): body + a lid
+   * that sticks out, thick dark outline, beige tape over the lid and down the
+   * front, "+N" label bottom-left of the front. Only width, depth and colour
+   * change by type; ice cream wears a cone sticker, the explosive "TNT". */
   const PDIM = {
-    standard: { value: 10, w: 64, d: 34, front: '#f0a63c', top: '#ffc568', side: '#c9801f', line: '#5b3413' },
-    fragile:  { value: 20, w: 58, d: 34, front: '#c9a0f5', top: '#e2caff', side: '#9a6fd4', line: '#5b3a8f' },
-    explosive:{ value: 50, w: 56, d: 34, front: '#f04a3e', top: '#ff8574', side: '#b92c22', line: '#5e0f0a' },
-    balloon:  { value: 12, w: 50, d: 30, front: '#8fd07c', top: '#bdf3a4', side: '#5f9e4a', line: '#2f6e22' },
-    icecream: { value: 15, w: 44, d: 30, front: '#e89a4e', top: '#ff9ecb', side: '#7c4a16', line: '#7c4a16' },
+    standard: { value: 10, w: 64, d: 34, front: '#f29a2e', top: '#ffb54a', side: '#c9761c' },
+    fragile:  { value: 20, w: 58, d: 34, front: '#a874ea', top: '#c39bff', side: '#8152c4' },
+    icecream: { value: 15, w: 50, d: 32, front: '#6cc2f0', top: '#9ad9ff', side: '#4596c9' },
+    balloon:  { value: 30, w: 70, d: 38, front: '#7ccd48', top: '#a3e66e', side: '#58a32e' },
+    explosive:{ value: 50, w: 52, d: 34, front: '#ec3d32', top: '#ff6a5a', side: '#b8261d' },
   };
   /* every boxed type is a flush-height crate (PH=50 level pitch, 0.2 working
    * seam) so a stacked tower reads as one bonded object from any angle */
   const BOX_H = 49.8;
+  const CRATE = {
+    lidH: 12, lidOver: 2.4, line: 2.1, ink: '#24160c', tape: '#ecdcb8', tapeW: 11,
+    tapeDown: 13,                         // tape runs this far down the body front
+    label: { w: 23, h: 13, inset: 3.5 },  // bottom-left of the front
+    band: { h: 8, gap: 1.2 },             // insulated / defused band under the lid
+    sticker: 8.5,                         // ice-cream sticker radius
+    tnt: { w: 22, h: 12 },
+    balloonR: [10, 9.5, 9, 9, 8.5, 8.5, 8],
+    selfLight: 0.28,                      // emissive share so faces stay bright in shade
+  };
+  const BALLOON_COLS = ['#45a8f0', '#a65ee8', '#ff8a2a', '#f0384a', '#ffd23a', '#ff6fae', '#5fd0ff'];
+  /* balloon bunch, top pose (crate is the tower top) and spread pose (a crate
+   * sits on it: balloons swing out beside the tower) — offsets from the knot */
+  const BUNCH_TOP = [[-2, 46, -3], [13, 39, 2], [-14, 37, 3], [3, 33, 6], [-11, 25, -4], [14, 25, -3], [0, 21, 2]];
+  const BUNCH_SPREAD = [[-52, 34, -6], [50, 30, 4], [-62, 18, 4], [58, 16, -4], [-50, 6, 6], [50, 6, -6], [-58, -2, 0]];   // x from the crate centre
 
+  function texSRGB(t) {
+    if ('colorSpace' in t) t.colorSpace = THREE.SRGBColorSpace; else t.encoding = THREE.sRGBEncoding;
+    return t;
+  }
+  const crateTexCache = new Map();
+  function cachedTex(key, w, h, draw) {
+    let t = crateTexCache.get(key);
+    if (t) return t;
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    draw(cv.getContext('2d'), w, h);
+    t = texSRGB(new THREE.CanvasTexture(cv));
+    t.anisotropy = 2;
+    crateTexCache.set(key, t);
+    return t;
+  }
+  /* "+N" label: white card, dark outline, dark digits (all types alike) */
+  function labelTexture(val) {
+    return cachedTex('label' + val, 128, 64, (g) => {
+      g.fillStyle = '#fbf7ee'; rr(g, 5, 5, 118, 54, 12); g.fill();
+      g.strokeStyle = CRATE.ink; g.lineWidth = 7; rr(g, 5, 5, 118, 54, 12); g.stroke();
+      g.fillStyle = 'rgba(36,22,12,0.12)'; g.fillRect(9, 44, 110, 10);
+      g.fillStyle = '#1d222b'; g.font = '900 40px system-ui, sans-serif';
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText('+' + val, 64, 34);
+    });
+  }
+  /* ice-cream sticker: round white sticker with a pink scoop on a cone */
+  function stickerTexture() {
+    return cachedTex('sticker', 64, 64, (g) => {
+      g.fillStyle = '#fbf7ee'; g.beginPath(); g.arc(32, 32, 29, 0, TAU); g.fill();
+      g.strokeStyle = CRATE.ink; g.lineWidth = 4; g.stroke();
+      g.fillStyle = '#e39a4c'; g.beginPath(); g.moveTo(22, 30); g.lineTo(42, 30); g.lineTo(32, 55); g.closePath(); g.fill();
+      g.strokeStyle = '#7c4a16'; g.lineWidth = 2.5; g.lineJoin = 'round'; g.stroke();
+      g.lineWidth = 1.4; g.beginPath(); g.moveTo(26, 35); g.lineTo(36, 46); g.moveTo(38, 35); g.lineTo(28, 46); g.stroke();
+      g.fillStyle = '#ff8fc0'; g.beginPath(); g.arc(32, 24, 12, 0, TAU); g.fill();
+      g.strokeStyle = '#c2508a'; g.lineWidth = 2.5; g.stroke();
+      g.fillStyle = 'rgba(255,255,255,0.7)'; g.beginPath(); g.arc(27, 20, 3.5, 0, TAU); g.fill();
+      g.fillStyle = '#e0244a'; g.beginPath(); g.arc(36, 13, 3.5, 0, TAU); g.fill();
+    });
+  }
+  /* "TNT": white glyphs, tinted by material colour (black, gently pulsing while live) */
+  function tntTexture() {
+    return cachedTex('tnt', 128, 64, (g) => {
+      g.fillStyle = '#ffffff'; g.font = '900 58px system-ui, sans-serif';
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText('TNT', 64, 34);
+    });
+  }
+  function zebraTexture() {
+    const t = cachedTex('zebra', 64, 16, (g) => {
+      g.fillStyle = '#ffd23a'; g.fillRect(0, 0, 64, 16);
+      g.fillStyle = '#1d1a16';
+      for (let x = -16; x < 64; x += 16) { g.beginPath(); g.moveTo(x, 16); g.lineTo(x + 8, 0); g.lineTo(x + 16, 0); g.lineTo(x + 8, 16); g.closePath(); g.fill(); }
+    });
+    t.wrapS = THREE.RepeatWrapping;
+    return t;
+  }
+  const decalMats = new Map();
+  function decalMat(key, tex) {
+    let m = decalMats.get(key);
+    if (!m) { m = new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.08 }); decalMats.set(key, m); }
+    return m;
+  }
+  /* live TNT shares one material so every live crate blinks in step */
+  let tntLiveMat = null, tntDeadMat = null;
+  function tntMats() {
+    if (!tntLiveMat) {
+      tntLiveMat = new THREE.MeshBasicMaterial({ map: tntTexture(), transparent: true, alphaTest: 0.08, color: '#140c0a' });
+      tntDeadMat = new THREE.MeshBasicMaterial({ map: tntTexture(), transparent: true, alphaTest: 0.08, color: '#140c0a' });
+    }
+    return tntLiveMat;
+  }
+  const TNT_BLINK = { hz: 0.8, glow: '#ffb02e', k: 0.6, sharp: 4 };
+  function blinkTNT(t) {
+    if (!tntLiveMat) return;
+    const k = TNT_BLINK.k * Math.pow(0.5 + 0.5 * Math.sin(t * TAU * TNT_BLINK.hz), TNT_BLINK.sharp);
+    tntLiveMat.color.set('#140c0a').lerp(COL2.set(TNT_BLINK.glow), k);
+  }
+  const crateMats = new Map();
+  function crateMat(hex) {
+    let m = crateMats.get(hex);
+    if (!m) {
+      m = new THREE.MeshLambertMaterial({ color: hex });
+      m.emissive = new THREE.Color(hex).multiplyScalar(CRATE.selfLight);
+      crateMats.set(hex, m);
+    }
+    return m;
+  }
+  let outlineMat = null, seamMat = null;
+  function seamMatOf() {
+    if (!seamMat) seamMat = new THREE.MeshBasicMaterial({ color: CRATE.ink });
+    return seamMat;
+  }
+  function inkHull(w, h, d, x, y, z) {
+    if (!outlineMat) outlineMat = new THREE.MeshBasicMaterial({ color: CRATE.ink, side: THREE.BackSide });
+    const L = CRATE.line;
+    const m = new THREE.Mesh(boxGeo, outlineMat);
+    m.scale.set(w + 2 * L, h + 2 * L, d + 2 * L);
+    m.position.set(x, y, z);
+    return m;
+  }
+  function plane(w, h, material) {
+    if (!planeGeo) planeGeo = new THREE.PlaneGeometry(1, 1);
+    const m = new THREE.Mesh(planeGeo, material);
+    m.scale.set(w, h, 1);
+    return m;
+  }
+  let planeGeo = null;
+  /* crate geometry in parcel-local space (origin = crate centre) */
+  function crateGeom(type) {
+    const d = PDIM[type], C = CRATE;
+    const bodyH = BOX_H - C.lidH;
+    return {
+      w: d.w, d: d.d, bodyH, bodyY: -BOX_H / 2 + bodyH / 2,
+      lidW: d.w + 2 * C.lidOver, lidD: d.d + 2 * C.lidOver, lidY: BOX_H / 2 - C.lidH / 2,
+      top: BOX_H / 2, front: d.d / 2, lidFront: d.d / 2 + C.lidOver,
+      labelX: -d.w / 2 + C.label.inset + C.label.w / 2,
+      labelY: -BOX_H / 2 + C.label.inset + C.label.h / 2,
+      bandY: BOX_H / 2 - C.lidH - C.band.gap - C.band.h / 2,
+    };
+  }
   /* frost treatment: desaturate + push a color toward ice white instead of a
    * flat material swap, so the original parcel art stays readable inside a
    * frozen clump */
@@ -291,26 +433,6 @@ window.R3D = (function () {
     nextTagTex = t;
     return t;
   }
-  /* small parcel value tag (the ice-cream cone has no crate face to print on) */
-  const tagTexCache = new Map();
-  function valueTagTexture(val) {
-    let t = tagTexCache.get(val);
-    if (t) return t;
-    const cv = document.createElement('canvas'); cv.width = 64; cv.height = 48;
-    const g = cv.getContext('2d');
-    g.fillStyle = '#fff6e6'; rr(g, 3, 3, 58, 42, 10); g.fill();
-    g.strokeStyle = '#8a5a2e'; g.lineWidth = 5; rr(g, 3, 3, 58, 42, 10); g.stroke();
-    g.fillStyle = '#26201a'; g.font = '900 30px system-ui, sans-serif';
-    g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillText(String(val), 37, 25);
-    g.fillStyle = '#b6afa2'; g.beginPath(); g.arc(13, 24, 4.5, 0, TAU); g.fill();
-    g.strokeStyle = '#8a5a2e'; g.lineWidth = 2.5; g.beginPath(); g.arc(13, 24, 4.5, 0, TAU); g.stroke();
-    t = new THREE.CanvasTexture(cv);
-    if ('colorSpace' in t) t.colorSpace = THREE.SRGBColorSpace; else t.encoding = THREE.sRGBEncoding;
-    tagTexCache.set(val, t);
-    return t;
-  }
-
   /* near-side storefront row (street life on the camera side of the road) */
   const STORES = [];
   for (let i = 0; i < 7; i++) STORES.push({
@@ -320,101 +442,156 @@ window.R3D = (function () {
   const STORE_TONES = ['#e8836c', '#e8b04f', '#7fc4c9', '#c9b8e8', '#8fd07c'];
   const STORE_TONES_D = ['#c96450', '#c98a3a', '#63a7ac', '#a896cf', '#6fae5a'];
   const STORE_AWN = ['#e05548', '#4ea3e0', '#f0b23e', '#54b86a', '#c9a0f5'];
-  const faceTexCache = new Map();
-  function faceTexture(type, frozen, flags) {
-    const key = type + '|' + (frozen ? 1 : 0) + '|' + (flags && flags.defused ? 'd' : '') + (flags && flags.insulated ? 'i' : '');
-    let t = faceTexCache.get(key);
-    if (t) return t;
-    const cv = document.createElement('canvas');
-    cv.width = 128; cv.height = 100;
-    const g = cv.getContext('2d');
-    // base fill: some parcel art (balloon crate) leaves canvas margins that
-    // would otherwise read as black on the box's front face
-    g.fillStyle = PDIM[type].front;
-    g.fillRect(0, 0, 128, 100);
-    g.scale(2, 2);
-    g.translate(32, 25); // parcel art is drawn centered on the origin
-    window.drawParcelBody(g, type, frozen, flags || null, true);
-    t = new THREE.CanvasTexture(cv);
-    t.anisotropy = 2;
-    if ('colorSpace' in t) t.colorSpace = THREE.SRGBColorSpace; else t.encoding = THREE.sRGBEncoding;
-    faceTexCache.set(key, t);
-    return t;
-  }
-  function typeMats(type, frozen, flags) {
-    const d = PDIM[type];
-    const front = new THREE.MeshLambertMaterial({ map: faceTexture(type, frozen, flags) });
-    const side = mat(d.side), topm = mat(d.top), bot = mat(d.side), back = mat(d.side);
-    return [side, side, topm, bot, front, back];
-  }
-
-  /* Build one parcel mesh group (box body + type-specific 3D dress). */
+  /* Build one parcel mesh group: the shared toy crate + type dress + state layers. */
   function buildParcel(type) {
     const g = new THREE.Group();
+    const d = PDIM[type], C = CRATE, k = crateGeom(type);
+    /* body + protruding lid, each wrapped in an inverted-hull ink outline */
+    const sideM = crateMat(d.side), frontM = crateMat(d.front), topM = crateMat(d.top);
+    const body = new THREE.Mesh(boxGeo, [sideM, sideM, topM, sideM, frontM, sideM]);
+    body.scale.set(k.w, k.bodyH, k.d); body.position.y = k.bodyY;
+    body.castShadow = true; body.receiveShadow = true;
+    const lid = new THREE.Mesh(boxGeo, [sideM, sideM, topM, sideM, frontM, sideM]);
+    lid.scale.set(k.lidW, C.lidH, k.lidD); lid.position.y = k.lidY;
+    lid.castShadow = true; lid.receiveShadow = true;
+    g.add(body, lid,
+      inkHull(k.w, k.bodyH, k.d, 0, k.bodyY, 0),
+      inkHull(k.lidW, C.lidH, k.lidD, 0, k.lidY, 0));
+    g.userData.body = body; g.userData.lid = lid;
+    /* solid ink seam under the lid front, so the lid reads at a near-level camera */
+    const seam = at(box(k.lidW + 2 * C.line, C.line * 1.2, 0.6, seamMatOf()), 0, k.lidY - C.lidH / 2 + C.line * 0.4, k.lidFront + 0.3);
+    g.add(seam); g.userData.seam = seam;
+    /* beige tape: over the lid, down the lid front and onto the body front */
+    const tapeM = mat(C.tape);
+    g.add(at(box(C.tapeW, 0.8, k.lidD + 0.6, tapeM), 0, k.top + 0.35, 0));
+    g.add(at(box(C.tapeW, C.lidH + 0.6, 0.8, tapeM), 0, k.lidY, k.lidFront + 0.35));
+    g.add(at(box(C.tapeW, C.tapeDown, 0.8, tapeM), 0, k.lidY - C.lidH / 2 - C.tapeDown / 2, k.front + 0.35));
+    /* "+N" label, bottom-left of the front */
+    const label = at(plane(C.label.w, C.label.h, decalMat('label' + d.value, labelTexture(d.value))),
+      k.labelX, k.labelY, k.front + 0.5);
+    g.add(label); g.userData.label = label;
     if (type === 'icecream') {
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(16, 34, 10), mat('#e89a4e'));
-      cone.rotation.x = Math.PI;                 // apex down
-      at(cone, 0, -7, 0);                        // apex at -24, base at +10
-      cone.castShadow = true; g.add(cone);
-      const sco = at(ball(17, mat('#ff9ecb')), 0, 15, 0);
-      sco.castShadow = true; g.add(sco);
-      const ch = at(ball(4, mat('#e0244a')), 5, 26, 3); g.add(ch);
-      /* waffle dish the cone stands on: keeps the level seated in the stack */
-      const dish = new THREE.Mesh(cylGeo, mat('#c98a5a'));
-      dish.scale.set(15, 3, 15); at(dish, 0, -26, 0); g.add(dish);
-      /* value tag: the cone+scatter mesh has no crate face to print on, so a
-       * readable tag rides on the scoop, facing the camera */
-      const tag = new THREE.Mesh(new THREE.PlaneGeometry(32, 24),
-        new THREE.MeshBasicMaterial({ map: valueTagTexture(PDIM[type].value), transparent: true }));
-      at(tag, 12, 24, 21); tag.rotation.set(-0.18, -0.26, 0);
-      g.add(tag);
-      /* art-preserving frost: prebuilt tinted variants, not a flat swap */
-      g.userData.frostSwap = [
-        [sco, sco.material, mat(frostHex('#ff9ecb', 0.05))],
-        [cone, cone.material, mat(frostHex('#e89a4e', 0.12))],
-      ];
-      const frost = new THREE.Mesh(boxGeo, mat('#cfeeff', 't0.08'));
-      frost.scale.set(56, 64, 40); at(frost, 0, 3, 0);
-      frost.visible = false; g.add(frost);
-      g.userData.frost = frost;
-    } else {
-      const d = PDIM[type];
-      const body = new THREE.Mesh(boxGeo, typeMats(type, false, null));
-      body.scale.set(d.w, BOX_H, d.d);
-      body.castShadow = true; body.receiveShadow = true;
-      g.add(body);
-      g.userData.body = body;
-      if (type === 'balloon') {
-        /* the balloon rides on top of its crate (lift identity kept) */
-        const b = at(ball(12, mat('#ff5a68')), 3, 36, 0);
-        b.castShadow = true; g.add(b);
-        const str = tube(0, 22, 0, 3, 30, 0, 0.8, mat('#b3404a')); g.add(str);
-        g.userData.balloon = b;
-      }
-      if (type === 'explosive') {
-        const fuse = new THREE.Mesh(cylGeo, mat('#7a4a1e'));
-        fuse.scale.set(2.5, 7, 2.5); at(fuse, 10, 27, 0); g.add(fuse);
-        const cap = at(ball(7, mat('#eafaff')), 10, 32, 0);
-        cap.scale.y = 5; cap.visible = false; g.add(cap);
-        g.userData.defuseCap = cap; g.userData.fuse = fuse;
-        /* lit fuse spark: the in-hand explosive reads as a live bomb-crate */
-        const spark = at(ball(3.6, mat('#ffd447', 'e')), 10, 35, 0);
-        spark.visible = false; g.add(spark);
-        g.userData.spark = spark;
-      }
-      const frost = new THREE.Mesh(boxGeo, mat('#cfeeff', 't0.20'));
-      frost.scale.set(d.w + 8, BOX_H + 6, d.d + 8);
-      frost.visible = false; g.add(frost);
-      g.userData.frost = frost;
+      const st = at(plane(C.sticker * 2, C.sticker * 2, decalMat('sticker', stickerTexture())),
+        k.w / 2 - C.label.inset - C.sticker, k.bodyY - 1, k.front + 0.5);
+      g.add(st); g.userData.sticker = st;
     }
-    // insulated shell (fragile): translucent protective wrap
-    const shell = new THREE.Mesh(boxGeo, mat('#dff4ff', 't0.28'));
-    const d0 = PDIM[type];
-    shell.scale.set(d0.w + 6, BOX_H + 6, d0.d + 6);
-    shell.visible = false; g.add(shell);
-    g.userData.shell = shell;
+    if (type === 'explosive') {
+      const tnt = at(plane(C.tnt.w, C.tnt.h, tntMats()),
+        k.w / 2 - C.label.inset - C.tnt.w / 2 + 1, k.labelY + 3, k.front + 0.5);
+      g.add(tnt); g.userData.tnt = tnt;
+    }
+    if (type === 'balloon') buildBunch(g, k);
+    /* crack (cracked state): one continuous black zig-zag down the front,
+     * through the lid front and across the lid top, over the decals */
+    const crack = new THREE.Group();
+    const dk = mat('#120b07');
+    const cx0 = k.w * 0.17;
+    const front = crackLine([[2, 0], [-3, -6], [2, -12], [-2, -18], [3, -24], [0, -k.bodyH + 3]], 2.3, dk);
+    front.position.set(cx0, k.bodyY + k.bodyH / 2, k.front + 0.9);
+    const lidF = crackLine([[1, C.lidH / 2], [-2, 1], [2, -C.lidH / 2]], 2.1, dk);
+    lidF.position.set(cx0, k.lidY, k.lidFront + 0.9);
+    const lidT = crackLine([[2, k.lidD / 2 - 1], [-3, k.lidD / 4], [2, 0], [-2, -k.lidD / 4], [1, -k.lidD / 2 + 4]], 2.1, dk);
+    lidT.rotation.x = -Math.PI / 2;                 // lie flat on the lid (local y -> -z)
+    lidT.position.set(cx0, k.top + 0.9, 0);
+    crack.add(front, lidF, lidT);
+    crack.visible = false; g.add(crack);
+    g.userData.crack = crack;
+    /* insulated: yellow-black zebra band just under the lid; defused: blue band */
+    const zt = zebraTexture();
+    const band = new THREE.Mesh(boxGeo, new THREE.MeshLambertMaterial({ map: zt }));
+    band.material.map = zt.clone(); band.material.map.needsUpdate = true;
+    band.material.map.repeat.set(Math.round(k.w / 9), 1);
+    band.scale.set(k.w + 1.6, C.band.h, k.d + 1.6); band.position.y = k.bandY;
+    band.visible = false; g.add(band);
+    g.userData.band = band;
+    const blue = at(box(k.w + 3.2, C.band.h, k.d + 3.2, mat('#2f7fe8')), 0, k.bandY, 0);
+    const blueHi = at(box(k.w + 3.4, 1.6, k.d + 3.4, mat('#8cc4ff')), 0, k.bandY + C.band.h / 2 - 0.6, 0);
+    const defuse = new THREE.Group(); defuse.add(blue, blueHi);
+    defuse.visible = false; g.add(defuse);
+    g.userData.defuse = defuse;
+    /* frozen: translucent ice block with glowing blue edges */
+    const frost = new THREE.Group();
+    const ice = new THREE.Mesh(boxGeo, mat('#cdeeff', 't0.30'));
+    ice.scale.set(k.lidW + 5, BOX_H + 5, k.lidD + 5);
+    ice.renderOrder = 4;
+    const glow = new THREE.Mesh(boxGeo, new THREE.MeshBasicMaterial({
+      color: '#4fc8ff', side: THREE.BackSide, transparent: true, opacity: 0.9, depthWrite: false,
+      blending: THREE.AdditiveBlending }));
+    glow.scale.set(k.lidW + 9, BOX_H + 9, k.lidD + 9);
+    glow.renderOrder = 3;
+    frost.add(glow, ice);
+    frost.visible = false; g.add(frost);
+    g.userData.frost = frost;
     g.userData.type = type;
     return g;
+  }
+  /* a continuous crack polyline in the local xy plane (joints capped) */
+  function crackLine(pts, th, m) {
+    const grp = new THREE.Group();
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [ax, ay] = pts[i], [bx, by] = pts[i + 1];
+      const seg = new THREE.Mesh(boxGeo, m);
+      seg.scale.set(th, Math.hypot(bx - ax, by - ay) + th * 0.6, 1);
+      seg.position.set((ax + bx) / 2, (ay + by) / 2, 0);
+      seg.rotation.z = Math.atan2(-(bx - ax), by - ay);
+      grp.add(seg);
+    }
+    return grp;
+  }
+  /* balloon crate: beige rope crossing the lid, knot on top, a bunch of
+   * coloured balloons on strings (drawing only, no physics) */
+  function buildBunch(g, k) {
+    const C = CRATE, rope = mat('#d9b878');
+    const rx = k.w * 0.2;
+    // rope A: front-to-back loop at x = rx (over the lid, down front and back)
+    g.add(at(box(2.2, 1.4, k.lidD + 1.4, rope), rx, k.top + 0.7, 0));
+    g.add(at(box(2.2, C.lidH + 0.8, 1.4, rope), rx, k.lidY, k.lidFront + 0.7));
+    g.add(at(box(2.2, k.bodyH + 0.8, 1.4, rope), rx, k.bodyY, k.front + 0.7));
+    // rope B: side-to-side loop over the lid, down both ends
+    g.add(at(box(k.lidW + 1.4, 1.4, 2.2, rope), 0, k.top + 0.7, 0));
+    g.add(at(box(1.4, C.lidH + 0.8, 2.2, rope), -k.lidW / 2 - 0.7, k.lidY, 0));
+    g.add(at(box(1.4, C.lidH + 0.8, 2.2, rope), k.lidW / 2 + 0.7, k.lidY, 0));
+    const knotY = k.top + 3.4;
+    const knot = at(ball(3.4, rope), rx, knotY, 0); g.add(knot);
+    const bunch = new THREE.Group();
+    bunch.position.set(rx, knotY, 0);
+    const balls = [], strings = [];
+    for (let i = 0; i < BUNCH_TOP.length; i++) {
+      const b = ball(C.balloonR[i], mat(BALLOON_COLS[i]));
+      b.scale.y *= 1.12;
+      b.castShadow = true;
+      const s = new THREE.Mesh(cylGeo, rope);
+      bunch.add(b, s);
+      balls.push(b); strings.push(s);
+    }
+    g.add(bunch);
+    g.userData.bunch = { group: bunch, balls, strings, spread: 0 };
+    poseBunch(g, 0, 0);
+  }
+  /* per frame: ease toward spread (a crate sits on it) or top pose, and keep
+   * the balloons round when the stack compression squashes the level */
+  function animBunch(g, covered, dt, bob) {
+    const B = g.userData.bunch, tgt = covered ? 1 : 0;
+    poseBunch(g, B.spread + (tgt - B.spread) * Math.min(1, dt * 7), bob);
+    B.group.scale.y = 1 / Math.max(0.2, g.scale.y);
+  }
+  /* 0 = top pose, 1 = spread beside the tower; bob lifts the whole bunch */
+  function poseBunch(g, spread, bob) {
+    const B = g.userData.bunch;
+    if (!B) return;
+    B.spread = spread;
+    for (let i = 0; i < B.balls.length; i++) {
+      const a = BUNCH_TOP[i], c = BUNCH_SPREAD[i];
+      const x = lerp(a[0], c[0] - B.group.position.x, spread), y = lerp(a[1], c[1], spread) + bob, z = lerp(a[2], c[2], spread);
+      const r = CRATE.balloonR[i];
+      B.balls[i].position.set(x, y, z);
+      // string from the knot to the balloon's tied neck (just under it)
+      const nx = x, ny = y - r * 1.05, len = Math.hypot(nx, ny) || 0.01;
+      const st = B.strings[i];
+      st.scale.set(0.55, len, 0.55);
+      st.position.set(nx / 2, ny / 2, z / 2);
+      st.rotation.set(0, 0, Math.atan2(-nx, ny));
+    }
   }
 
   /* Pooled parcel slots for the carried stack (rebuilt on type change). */
@@ -426,21 +603,27 @@ window.R3D = (function () {
   function freeSlot(slot) {
     if (slot.g) { slot.g.parent && slot.g.parent.remove(slot.g); slot.g = null; slot.type = null; }
   }
+  /* state key + dressing shared by stack slots and falling debris */
+  function stateKey(it) {
+    return it.type + '|' + (it.frozen ? 1 : 0) + '|' + (it.defused ? 'd' : '') + (it.insulated ? 'i' : '') + (it.cracked ? 'c' : '');
+  }
+  function dress(g, it) {
+    const u = g.userData;
+    if (u.frost) u.frost.visible = !!it.frozen;
+    if (u.band) u.band.visible = !!it.insulated && !it.defused;
+    if (u.defuse) u.defuse.visible = !!it.defused;
+    if (u.crack) u.crack.visible = !!it.cracked;
+    /* TNT blinks only while live (not defused, not a cracked dud) */
+    if (u.tnt) { tntMats(); u.tnt.material = (it.defused || it.cracked) ? tntDeadMat : tntLiveMat; }
+  }
   function setSlot(slot, item) {
-    const key = item.type + '|' + (item.frozen ? 1 : 0) + '|' + (item.defused ? 'd' : '') + (item.insulated ? 'i' : '');
+    const key = stateKey(item);
     if (slot.key === key && slot.g) return;
     freeSlot(slot);
     slot.g = buildParcel(item.type);
     slot.type = item.type; slot.key = key;
     stackRoot.add(slot.g);
-    if (slot.g.userData.frost) slot.g.userData.frost.visible = !!item.frozen;
-    if (slot.g.userData.defuseCap) slot.g.userData.defuseCap.visible = !!item.defused;
-    if (slot.g.userData.spark) slot.g.userData.spark.visible = item.type === 'explosive' && !item.defused;
-    if (slot.g.userData.shell) slot.g.userData.shell.visible = !!item.insulated;
-    /* art-preserving frost: tinted variants replace the flat #aee6ff swap */
-    if (slot.g.userData.frostSwap) {
-      for (const sw of slot.g.userData.frostSwap) sw[0].material = item.frozen ? sw[2] : sw[1];
-    }
+    dress(slot.g, item);
   }
 
   /* shared frost clump shells: one translucent white ice block wrapping each
@@ -450,14 +633,14 @@ window.R3D = (function () {
     if (!clumpShells[i]) {
       const g = new THREE.Group();
       const blk = new THREE.Mesh(boxGeo, new THREE.MeshLambertMaterial({
-        map: frostTexture(), transparent: true, opacity: 0.55, depthWrite: false, color: '#eef8ff',
+        map: frostTexture(), transparent: true, opacity: 0.45, depthWrite: false, color: '#e4f5ff',
       }));
       blk.renderOrder = 6;
       const fill = new THREE.Mesh(boxGeo, mat('#e6f1fb', 't0.25'));
       fill.scale.set(0.94, 0.97, 0.94);
       fill.renderOrder = 5;
       const rim = new THREE.LineSegments(new THREE.EdgesGeometry(boxGeo),
-        new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7 }));
+        new THREE.LineBasicMaterial({ color: 0x8fe2ff, transparent: true, opacity: 0.95 }));
       rim.renderOrder = 7;
       g.add(blk); g.add(fill); g.add(rim);
       g.visible = false;
@@ -567,7 +750,7 @@ window.R3D = (function () {
     }
     /* continuous edge lines + tyre-wear strips (uniform => no scroll needed) */
     for (const sz of [-107, 107]) {
-      const edge = new THREE.Mesh(boxGeo, mat('#e8ebf2', 't0.85'));
+      const edge = new THREE.Mesh(boxGeo, mat(EDGE_LINE, 't0.85')); edge.userData.edgeLine = true;
       edge.scale.set(5200, 1.4, 4); edge.position.set(0, 0.45, sz); roadG.add(edge);
     }
     for (const sz of [-56, 56]) {
@@ -963,6 +1146,145 @@ window.R3D = (function () {
   }
 
   /* --------------------------- bike + rider --------------------------- */
+  /* Rider colours and proportions (spec "Rider & motorcycle"): cream helmet
+   * with stripes, dark t-shirt, jeans, black gloves, chunky toy shapes. The
+   * camera sees the +z side; the face looks along +x. Local origin = hips. */
+  const RIDER = {
+    skin: '#f2b98c', beard: '#3a2418', shirt: '#26315a', jeans: '#3a5fae', glove: '#1f1d1c', shoe: '#1f1d1c', sole: '#c9ccd2',
+    helmet: '#f1e6c8', stripeA: '#c8402e', stripeB: '#7a4a2a', ear: '#6a4430', eye: '#1a1210', eyeWhite: '#fbf7ee', mouth: '#5a1f1a',
+    neck: [21, 27], head: [4, 8, 0], headR: 10.5, helmetR: 12,
+    shoulder: [15, 21], grip: [53, 6], peg: [34, -26],
+  };
+  function capGeo(r, phi0, dphi, th) { return new THREE.SphereGeometry(r, 18, 10, phi0, dphi, 0, th); }
+  function buildRider(root) {
+    const R = RIDER, M = k => mat(R[k]);
+    const torso = new THREE.Group(); root.add(torso);          // pivots at the hips: slump / lean back
+    torso.add(at(ball(7, M('jeans')), 0, 0, 0));
+    torso.add(tube(-1, 2, 0, 15, 21, 0, 8.4, M('shirt')));       // chunky t-shirt torso
+    torso.add(at(ball(8.2, M('shirt')), 15, 21, 0));
+    /* head group pivots at the neck */
+    const head = new THREE.Group(); head.position.set(R.neck[0], R.neck[1], 0); torso.add(head);
+    const [hx, hy] = R.head;
+    head.add(at(ball(R.headR, M('skin')), hx, hy, 0));
+    const beard = at(ball(R.headR * 0.78, M('beard')), hx + 3.6, hy - 3.4, 0); beard.scale.set(7.2, 6.4, 8.6); head.add(beard);
+    /* eyes sit on the head's surface: a white with a dark pupil in front, so
+     * the eye reads at game size (and can widen when scared) */
+    const eyeAt = (ez, r) => { const v = [7.2, 0.1, 5.2 * ez], l = Math.hypot(v[0], v[1], v[2]); return [hx + v[0] / l * r, hy + v[1] / l * r, v[2] / l * r]; };
+    const eyeW = at(ball(1, M('eyeWhite')), ...eyeAt(1, R.headR - 0.6)); eyeW.scale.setScalar(2.4); head.add(eyeW);
+    const eyeW2 = at(ball(1, M('eyeWhite')), ...eyeAt(-1, R.headR - 0.6)); eyeW2.scale.setScalar(2.4); head.add(eyeW2);
+    const eye = at(ball(1, M('eye')), ...eyeAt(1, R.headR + 1.2)); eye.scale.setScalar(1.5); head.add(eye);
+    const eye2 = at(ball(1, M('eye')), ...eyeAt(-1, R.headR + 1.2)); eye2.scale.setScalar(1.5); head.add(eye2);
+    const brow = new THREE.Mesh(boxGeo, M('beard')); brow.scale.set(4.6, 1.4, 2.4); at(brow, hx + 7.8, hy + 3.3, 5.6); head.add(brow);
+    /* open mouth (scared): a dark "O" in front of the beard */
+    const mouth = at(ball(1, M('mouth')), hx + R.headR + 2.2, hy - 3.4, 3); mouth.scale.set(1.8, 3.2, 2.8); mouth.visible = false; head.add(mouth);
+    /* open-face cream helmet: a dome with two stripes running front to back, ear guards */
+    const dome = new THREE.Group(); dome.position.set(hx - 1, hy + 2.6, 0); dome.rotation.z = 0.22; head.add(dome);
+    const shell = new THREE.Mesh(capGeo(R.helmetR, 0, TAU, Math.PI * 0.5), M('helmet'));
+    shell.castShadow = true; dome.add(shell);
+    const stripes = [];
+    for (const [dz, col, wz] of [[0, 'stripeB', 1.6], [5.6, 'stripeA', 2.2], [-5.6, 'stripeA', 2.2]]) {
+      const rr2 = Math.sqrt(R.helmetR * R.helmetR - dz * dz) + 0.3;
+      const st = new THREE.Mesh(new THREE.TorusGeometry(rr2, 0.7, 5, 20, Math.PI), M(col));
+      st.scale.z = wz / 0.7; st.position.z = dz; dome.add(st); stripes.push(st);
+    }
+    const rimG = new THREE.Mesh(new THREE.TorusGeometry(R.helmetR, 1.1, 6, 24), M('helmet'));
+    rimG.rotation.x = Math.PI / 2; dome.add(rimG);
+    /* ear guards: flat flaps hanging from the back of the rim, so they read
+     * as part of the helmet and never as a dark eye in the middle of the face */
+    for (const ez of [-1, 1]) {
+      const flap = at(ball(1, M('ear')), hx - 6.5, hy + 1.6, ez * (R.headR - 0.2));
+      flap.scale.set(2.6, 3.8, 1.1); flap.rotation.z = 0.3; head.add(flap);
+    }
+    /* sweat drops (scared): outside the head's outline, behind the helmet */
+    const sweat = new THREE.Group(); sweat.visible = false; head.add(sweat);
+    for (const [dx, dy, r] of [[-17, 10, 2.6], [-20.5, 4, 1.9]]) {
+      const d = at(ball(1, mat('#7cc8ff')), hx + dx, hy + dy, 4); d.scale.set(r, r * 1.5, r); sweat.add(d);
+    }
+    /* arms: short t-shirt sleeve, bare forearm, black glove; one group per side, pivot at the shoulder */
+    const arms = [];
+    for (const az of [-7.5, 7.5]) {
+      const arm = new THREE.Group(); arm.position.set(R.shoulder[0], R.shoulder[1], az); torso.add(arm);
+      const ride = new THREE.Group(); arm.add(ride);           // hands on the bars
+      const ex = 21, ey = -8;                                   // elbow, relative to the shoulder
+      ride.add(tube(0, 0, 0, ex * 0.45, ey * 0.45, az * 0.12, 4.4, M('shirt')));
+      ride.add(tube(ex * 0.42, ey * 0.42, az * 0.11, ex, ey, az * 0.3, 3.8, M('skin')));
+      ride.add(tube(ex, ey, az * 0.3, R.grip[0] - R.shoulder[0], R.grip[1] - R.shoulder[1], az * 0.9, 3.5, M('skin')));
+      ride.add(at(ball(3.8, M('glove')), R.grip[0] - R.shoulder[0], R.grip[1] - R.shoulder[1], az * 0.9));
+      const thumb = new THREE.Group(); thumb.visible = false; arm.add(thumb);   // thumbs up
+      thumb.add(tube(0, 0, 0, 9, -4, az * 0.4, 4.4, M('shirt')));
+      thumb.add(tube(8, -3.6, az * 0.4, 24, -3, az * 0.8, 3.6, M('skin')));
+      thumb.add(tube(24, -3, az * 0.8, 31, 8, az * 1.1, 3.4, M('skin')));   // forearm raised in front of the chest
+      const fist = at(ball(1, M('glove')), 32, 11, az * 1.1); fist.scale.set(5, 4.6, 4.6); thumb.add(fist);
+      thumb.add(tube(31, 13, az * 1.1, 31, 22, az * 1.1, 2.4, M('glove')));      // big thumb pointing up
+      thumb.add(at(ball(2.6, M('glove')), 31, 22.4, az * 1.1));
+      ride.userData.d = [R.grip[0] - R.shoulder[0], R.grip[1] - R.shoulder[1]];
+      arms.push({ arm, ride, thumb, az });
+    }
+    /* legs: jeans, chunky black shoes with a light sole on the pegs */
+    for (const lz of [-8, 8]) {
+      root.add(tube(1, -3, lz, 22, -12, lz * 1.1, 4.6, M('jeans')));
+      root.add(at(ball(4.6, M('jeans')), 22, -12, lz * 1.1));
+      root.add(tube(22, -12, lz * 1.1, 33, -23, lz * 1.3, 3.8, M('jeans')));
+      const shoe = new THREE.Mesh(boxGeo, M('shoe')); shoe.scale.set(12, 5, 6.5); at(shoe, 36, -25, lz * 1.3); root.add(shoe);
+      const sole = new THREE.Mesh(boxGeo, M('sole')); sole.scale.set(12.4, 1.6, 6.8); at(sole, 36, -28, lz * 1.3); root.add(sole);
+    }
+    root.traverse(o => { if (o.isMesh) o.castShadow = true; });
+    return { torso, head, eye, eye2, eyeW, eyeW2, brow, mouth, sweat, arms, stripes, shell, mood: 'ride', blend: 0, eyeS: 1, root, base: [root.position.x, root.position.y] };
+  }
+  /* rider reactions (spec): thumbs up on a delivery, scared past the tilt
+   * warning, dejected on a failed delivery; otherwise riding */
+  /* rider reaction from the game state. Happy/sad (timed) win over scared.
+   * Scared starts past the HUD danger line and ends a bit inside it (prev
+   * pose), so a tilt hovering on the line does not flicker the pose. */
+  const RIDER_SCARED = { on: 0.72, off: 0.6 };
+  function riderMood(G, prev) {
+    const m = G.mood;
+    if (m && m.t > 0 && (m.k === 'happy' || m.k === 'sad')) return m.k;
+    const lim = typeof THFALL === 'number' ? THFALL : 0.30;
+    const k = prev === 'scared' ? RIDER_SCARED.off : RIDER_SCARED.on;
+    if (G.running && Math.abs(G.angle || 0) > lim * k) return 'scared';
+    return 'ride';
+  }
+  const RIDER_POSE = {   // torso lean, head tilt (rad), eye scale per mood
+    ride: [0, 0, 1], happy: [0.05, 0.14, 1.1], scared: [0.1, 0.24, 1.6], sad: [-0.14, -0.46, 0.9],
+  };
+  function poseRider(r, mood, dt, t) {
+    r.mood = mood;
+    const P = RIDER_POSE[mood] || RIDER_POSE.ride;
+    const k = 1 - Math.exp(-dt * 10);                          // eases from the current pose, no snaps
+    const near = r.arms[1];                                    // the camera-side arm gives the thumbs up
+    const happy = mood === 'happy', scared = mood === 'scared', sad = mood === 'sad';
+    near.ride.visible = !happy; near.thumb.visible = happy;
+    r.arms[0].ride.visible = true; r.arms[0].thumb.visible = false;
+    r.lean = (r.lean || 0) + (P[0] - (r.lean || 0)) * k;
+    r.torso.rotation.z = r.lean + (scared ? Math.sin(t * 38) * 0.03 : 0);
+    r.head.rotation.z += (P[1] - r.head.rotation.z) * k;
+    r.eyeS += (P[2] - r.eyeS) * k;
+    r.eye.scale.setScalar(1.5 * r.eyeS); r.eye2.scale.setScalar(1.5 * r.eyeS);
+    r.eyeW.scale.setScalar(2.4 * r.eyeS); r.eyeW2.scale.setScalar(2.4 * r.eyeS);
+    r.brow.position.y = RIDER.head[1] + (scared ? 5.1 : sad ? 2.1 : 3.3);
+    r.brow.rotation.z = sad ? -0.35 : scared ? 0.25 : 0;
+    r.mouth.visible = scared;
+    r.sweat.visible = scared;
+    if (scared) r.sweat.position.y = -((t * 10) % 5);
+    near.thumb.rotation.z = happy ? Math.sin(t * 9) * 0.06 : 0;
+    /* hands stay on the grips while the torso leans: turn and scale each
+     * riding arm (pivot at the shoulder) so the glove lands on the grip */
+    /* the grip is fixed on the bike: undo the rider's counterbalance (root
+     * turn and slide) to get it in the rider's own space */
+    const ro = r.root.rotation.z, rc = Math.cos(ro), rs = Math.sin(ro);
+    const gx0 = RIDER.grip[0] + r.base[0] - r.root.position.x, gy0 = RIDER.grip[1] + r.base[1] - r.root.position.y;
+    const gx = gx0 * rc + gy0 * rs, gy = -gx0 * rs + gy0 * rc;
+    const th = r.torso.rotation.z, c = Math.cos(th), s = Math.sin(th);
+    const sx = RIDER.shoulder[0] * c - RIDER.shoulder[1] * s, sy = RIDER.shoulder[0] * s + RIDER.shoulder[1] * c;
+    const tx = gx - sx, ty = gy - sy;
+    const lx = tx * c + ty * s, ly = -tx * s + ty * c;          // target in torso space
+    for (const a of r.arms) {
+      const d = a.ride.userData.d;
+      a.ride.rotation.z = Math.atan2(ly, lx) - Math.atan2(d[1], d[0]);
+      a.ride.scale.setScalar(Math.hypot(lx, ly) / Math.hypot(d[0], d[1]));
+    }
+  }
   function buildRig() {
     rigRoot = new THREE.Group(); scene.add(rigRoot);
     /* rig built with the 2D pivot (px) shifted +76 so the cargo bed centers on
@@ -1030,10 +1352,21 @@ window.R3D = (function () {
       bikeBody.add(tube(110, 68, fz, 115, 30, fz * 0.8, 2.2, chrome));
       bikeBody.add(tube(115, 34, fz * 0.8, 116, 21, fz * 0.8, 2.8, mat('#565e6a')));
     }
-    /* headlight + small windscreen */
-    const hlight = new THREE.Mesh(cylGeo, mat('#e8edf4')); hlight.scale.set(5, 7, 5); hlight.rotation.z = Math.PI / 2; at(hlight, 114, 62, 0); bikeBody.add(hlight);
-    bikeBody.add(at(ball(3.2, mat('#fff7d0', 'e')), 119, 62, 0));
-    const screen = new THREE.Mesh(boxGeo, mat('#bfe6ff', 't0.4')); screen.scale.set(2, 12, 15); at(screen, 115, 78, 0); screen.rotation.z = 0.18; bikeBody.add(screen);
+    /* round chrome headlight ahead of the fork: bucket, rim ring turned a
+     * little toward the camera so the ring reads from the side, and lens */
+    const hlBucket = at(ball(1, chrome), 121, 62, 1); hlBucket.scale.set(6, 7.5, 7.5); hlBucket.castShadow = true;
+    hlBucket.userData.part = 'headlight'; bikeBody.add(hlBucket);
+    const hlRim = new THREE.Mesh(new THREE.TorusGeometry(7, 1.7, 8, 18), mat('#e4e8ef'));
+    hlRim.rotation.y = Math.PI / 2 - 0.7; at(hlRim, 125, 62, 3); hlRim.userData.part = 'headlightRim'; bikeBody.add(hlRim);
+    const hlLens = at(ball(1, mat('#fff7d0', 'e')), 125.6, 62, 3.4); hlLens.scale.set(2, 5.6, 5.6); hlLens.rotation.y = -0.7; bikeBody.add(hlLens);
+    /* round mirrors on short stalks from both bar ends, turned toward the
+     * camera so the disc reads as a round mirror and not a thin line */
+    for (const mz of [-1, 1]) {
+      bikeBody.add(tube(111, 76, mz * 12, 108, 86, mz * 14, 1.1, chrome));
+      const mir = new THREE.Mesh(cylGeo, chrome); mir.scale.set(4.4, 1.4, 4.4);
+      mir.rotation.order = 'YXZ'; mir.rotation.y = -0.9; mir.rotation.z = Math.PI / 2;
+      at(mir, 108, 89, mz * 14.5); mir.userData.part = 'mirror'; bikeBody.add(mir);
+    }
     /* fenders over both wheels */
     const fendF = new THREE.Mesh(new THREE.TorusGeometry(27, 2.8, 8, 12, Math.PI * 0.8), frameM);
     at(fendF, 116, 22, 0); fendF.rotation.z = Math.PI * 0.1; bikeBody.add(fendF);
@@ -1058,31 +1391,9 @@ window.R3D = (function () {
       bikeG.add(w); wheels.push(w);
     }
 
-    /* rider: seated on the bike, hands on the bars, feet on the pegs */
+    /* rider (toy delivery guy from the reference): seated, hands on the bars, feet on the pegs */
     riderG = new THREE.Group(); riderG.position.set(58, 66, 0); bikeBody.add(riderG);
-    const skin = mat('#f2b98c'), suit = mat('#3455c9'), dark = mat('#26201a');
-    /* hips on the seat + torso leaning to the bars */
-    riderG.add(at(ball(6, suit), 0, 0, 0));
-    riderG.add(tube(-2, 2, 0, 18, 24, 0, 6.2, suit));
-    /* head + full-face helmet with visor */
-    riderG.add(at(ball(7.5, skin), 24, 32, 0));
-    const helmet = at(ball(10, mat('#e8544a')), 25, 34, 0); riderG.add(helmet);
-    const visor = new THREE.Mesh(boxGeo, mat('#dffbf0')); visor.scale.set(8, 5.5, 13); at(visor, 31, 32, 0); riderG.add(visor);
-    /* arms: shoulders -> elbows -> grips at (54,7) local */
-    for (const az of [-7, 7]) {
-      riderG.add(tube(16, 21, az, 36, 13, az * 1.3, 3.2, suit));
-      riderG.add(tube(36, 13, az * 1.3, 53, 6, az * 1.9, 2.6, suit));
-      riderG.add(at(ball(2.8, dark), 53, 6, az * 1.9));
-    }
-    /* legs: thigh to knee, shin down to the peg (34,-26) local */
-    for (const lz of [-8, 8]) {
-      riderG.add(tube(1, -3, lz, 22, -12, lz * 1.1, 3.6, suit));
-      riderG.add(tube(22, -12, lz * 1.1, 34, -25, lz * 1.3, 3.0, suit));
-      const shoe = new THREE.Mesh(boxGeo, dark); shoe.scale.set(10, 4, 5); at(shoe, 36, -26, lz * 1.3); riderG.add(shoe);
-    }
-    /* backpack on the rider's back */
-    const pack = new THREE.Mesh(boxGeo, mat('#ff8f3e')); pack.scale.set(14, 20, 11); at(pack, -10, 14, 0); pack.castShadow = true; riderG.add(pack);
-    const packLid = new THREE.Mesh(boxGeo, mat('#a34e12')); packLid.scale.set(14, 3, 11); at(packLid, -10, 23, 0); riderG.add(packLid);
+    rider = buildRider(riderG);
 
     /* cargo straps: rings that wrap the whole stack, updated per frame */
     const strapMat = new THREE.MeshLambertMaterial({ color: '#b3404a' });
@@ -1091,9 +1402,6 @@ window.R3D = (function () {
     strapB = strapA.clone(); strapB.visible = false; scene.add(strapB);
     strapF = new THREE.Mesh(boxGeo, strapMat); strapF.visible = false; scene.add(strapF);
 
-    /* rider presence: slightly bulkier helmet so the rider reads at the
-     * locked close framing (cosmetic only — pose and grip points unchanged) */
-    helmet.scale.setScalar(11.2);
     /* stack root at the trailer bed center */
     stackRoot = new THREE.Group(); stackRoot.position.set(0, STACK_BASE, 0); scene.add(stackRoot);
     /* compressed-spine column: one textured box for the squeezed tower body */
@@ -1280,6 +1588,7 @@ window.R3D = (function () {
     updateDisp(dt);
     syncRig(dt);
     syncStack(dt);
+    blinkTNT(SIM.t);
     syncDrone();
     syncRival();
     syncDebris();
@@ -1330,6 +1639,7 @@ window.R3D = (function () {
     /* rider counterbalance */
     riderG.rotation.z = -(lean * 0.32 + leanIn * 0.38);
     riderG.position.x = 58 - leanIn * 3;
+    if (rider) poseRider(rider, riderMood(SIM, rider.mood), dt || 0.016, t);
     /* trailer tilts with the stack; suspension compresses a touch under load
      * (capped so the bed never drops below the stack base) */
     trailerG.rotation.z = -(lean * 0.42);
@@ -1385,7 +1695,8 @@ window.R3D = (function () {
       else g.scale.set(1, slot.f, 1);
       g.position.set(bx, by, 0);
       g.rotation.z = -SIM.angle;
-      if (g.userData.balloon) g.userData.balloon.position.y = 36 + item.bob;
+      /* balloon bunch: on top it floats up; once a crate sits on it, it swings out beside the tower */
+      if (g.userData.bunch) animBunch(g, i < n - 1, dt, item.bob || 0);
     }
     /* straps wrap the actual stack: two rings + a front tie down to the bed */
     if (n >= 1) {
@@ -1405,17 +1716,8 @@ window.R3D = (function () {
       };
       ring(strapA, -1);                       // cinched at the trailer bed
       if (n >= 3) ring(strapB, Math.min(n - 1, 4) - 0.5); else strapB.visible = false;
-      if (n >= 2) {
-        const lvB = Math.min(n - 1, 4) - 0.5;
-        const hB = lvB * PH;
-        const mhB = stackMapY(hB);
-        let accB = 0;
-        for (let k = 0; k <= lvB && k < n; k++) accB += SIM.stack[k].offset;
-        strapF.visible = true;
-        strapF.scale.set(7, Math.max(6, (mhB - mhA) * cb), 3);
-        strapF.position.set(accB * cb + ((mhA + mhB) / 2) * sb, STACK_BASE + ((mhA + mhB) / 2) * cb - accB * sb, 21);
-        strapF.rotation.z = -SIM.angle;
-      } else strapF.visible = false;
+      /* no front tie: the crates' own tape and +N label sit on the front centre-left */
+      strapF.visible = false;
     } else { strapA.visible = strapB.visible = strapF.visible = false; }
     /* one shared translucent ice block per contiguous frozen run (AABBs are
      * derived from the display mapping, so shells track compressed slots) */
@@ -1431,9 +1733,7 @@ window.R3D = (function () {
       let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, hz = 0;
       for (let k2 = i; k2 <= j; k2++) {
         const t2 = SIM.stack[k2].type, d2 = PDIM[t2];
-        const e = t2 === 'icecream' ? { hx: 23, y0: 28, y1: 36, hz: 18 }
-          : t2 === 'balloon' ? { hx: d2.w / 2 + 2, y0: 26, y1: 50, hz: d2.d / 2 + 3 }
-          : { hx: d2.w / 2 + 2, y0: 26, y1: 27, hz: d2.d / 2 + 3 };
+        const e = { hx: d2.w / 2 + CRATE.lidOver + 2, y0: 26, y1: 27, hz: d2.d / 2 + CRATE.lidOver + 3 };
         let acc = 0;
         for (let k3 = 0; k3 <= k2; k3++) acc += SIM.stack[k3].offset;
         const mH = stackMapY((k2 + 0.5) * PH);
@@ -1457,7 +1757,7 @@ window.R3D = (function () {
       const pop = age < 0.5 ? 1 - age / 0.5 : 0;
       sh.visible = true;
       sh.userData.blk.opacity = 0.55 + pop * 0.3 + 0.04 * Math.sin(SIM.t * 2.6 + si * 1.7);
-      sh.userData.rim.material.opacity = 0.55 + pop * 0.45;
+      sh.userData.rim.material.opacity = 0.8 + pop * 0.2;
       const ps = 1 + pop * 0.06;
       sh.scale.set(sx2 * ps, sy2 * ps, sz2 * ps);
       sh.position.set(cx, cy, 0);
@@ -1471,9 +1771,12 @@ window.R3D = (function () {
     const show = !!(SIM.parcel && n > 0 && SIM.incoming <= 0);
     teleGood.visible = telePerf.visible = tickA.visible = tickB.visible = show;
     if (!show) return;
+    /* marker sits where the next crate lands as drawn: the tower rotates
+     * about the bed pivot, so the tilt moves the top (matches sim aimX) */
     let acc = 0;
-    for (const s of SIM.stack) acc += s.offset;
-    const ax = acc, ty = STACK_BASE + stackMapY(n * PH) + 2;
+    for (let k = 0; k < n; k++) acc += SIM.stack[k].offset;
+    const ax = tiltX(n);
+    const ty = STACK_BASE + stackMapY(n * PH) * Math.cos(SIM.angle) - acc * Math.sin(SIM.angle) + 2; // on the tilted top
     teleGood.scale.set(0.80 * 64, 5, 10); teleGood.position.set(ax, ty, 20);
     telePerf.scale.set(0.38 * 64, 6, 10); telePerf.position.set(ax, ty, 20);
     const tick = 3 + Math.sin(SIM.t * 9) * 1.6;
@@ -1482,8 +1785,16 @@ window.R3D = (function () {
   }
 
   /* ------------------------------ drone ------------------------------- */
+  /* world x of level i's center as drawn by syncStack (same rotation) */
+  function tiltX(i) {
+    let acc = 0;
+    for (let k = 0; k < i && k < SIM.stack.length; k++) acc += SIM.stack[k].offset;
+    return acc * Math.cos(SIM.angle) + stackMapY((i + 0.5) * PH) * Math.sin(SIM.angle);
+  }
+  /* same amplitude as the sim claw (game.js clawX): the drawn crate is
+   * exactly where the dropped crate starts its fall */
   function clawX() {
-    const amp = 120 * (0.72 + clamp((SIM.speed - 6) / 10, 0, 1) * 0.35);
+    const amp = 82 * (0.72 + clamp((SIM.speed - 6) / 10, 0, 1) * 0.35);
     return VW / 2 + Math.sin(SIM.swingPhase) * amp;
   }
   /* the drone hovers relative to the DISPLAYED tower top (never the sim top)
@@ -1523,18 +1834,16 @@ window.R3D = (function () {
         droneCarry = buildParcel(SIM.parcel.type);
         droneG.add(droneCarry);
         const d0 = PDIM[SIM.parcel.type];
-        droneRim.scale.set(d0.w + 8, BOX_H + 8, d0.d + 8);
-        droneTint.scale.set(d0.w + 13, BOX_H + 13, d0.d + 13);
+        const lo = 2 * CRATE.lidOver;
+        droneRim.scale.set(d0.w + lo + 8, BOX_H + 8, d0.d + lo + 8);
+        droneTint.scale.set(d0.w + lo + 13, BOX_H + 13, d0.d + lo + 13);
       }
       droneCarry.visible = true;
       droneCarry.position.y = hv.parcelH - hv.baseH;
+      /* a carried balloon crate holds its bunch out to the sides, clear of the claw, cable and NEXT tag */
+      if (droneCarry.userData.bunch) poseBunch(droneCarry, 1, Math.sin(SIM.t * 3) * 1.5);
       /* gentle pendulum sway: the parcel hangs as a crate, not a flag */
       droneCarry.rotation.z = Math.sin(SIM.swingPhase) * 0.12;
-      if (droneCarry.userData.spark) {
-        const fs = 1 + 0.35 * Math.sin(SIM.t * 21);
-        droneCarry.userData.spark.scale.setScalar(3.6 * fs);
-        droneCarry.userData.spark.visible = true;
-      }
       /* carried identity: pulsing rim + tint (warm for the explosive), tag */
       const exp = SIM.parcel.type === 'explosive';
       const pu = 0.5 + 0.5 * Math.sin(SIM.t * 6.5);
@@ -1554,7 +1863,9 @@ window.R3D = (function () {
     if (carrying && SIM.stack.length > 0) {
       let acc = 0;
       for (const s of SIM.stack) acc += s.offset;
-      const tx = acc, tyw = hv.topS;
+      /* beam ends on the tilted top, where the marker sits */
+      const tx = tiltX(SIM.stack.length);
+      const tyw = STACK_BASE + stackMapY(DISP.F) * Math.cos(SIM.angle) - acc * Math.sin(SIM.angle);
       /* beam starts below the carried crate: no pole through the parcel */
       const cxw = WX(dx), cyw = hv.clawH - 30;
       droneBeam.visible = true;
@@ -1659,19 +1970,13 @@ window.R3D = (function () {
       if (i >= debrisPool.length) debrisPool.push({ type: null, key: '', g: null });
       const s = debrisPool[i];
       if (!s.g) { s.g = buildParcel('standard'); scene.add(s.g); }
-      const key = d.type + '|' + (d.frozen ? 1 : 0) + '|' + (d.defused ? 'd' : '') + (d.insulated ? 'i' : '');
+      const key = stateKey(d);
       if (s.key !== key) {
         scene.remove(s.g);
         s.g = buildParcel(d.type);
         scene.add(s.g);
         s.key = key;
-        if (s.g.userData.frost) s.g.userData.frost.visible = !!d.frozen;
-        if (s.g.userData.defuseCap) s.g.userData.defuseCap.visible = !!d.defused;
-        if (s.g.userData.spark) s.g.userData.spark.visible = d.type === 'explosive' && !d.defused;
-        if (s.g.userData.shell) s.g.userData.shell.visible = !!d.insulated;
-        if (s.g.userData.frostSwap) {
-          for (const sw of s.g.userData.frostSwap) sw[0].material = d.frozen ? sw[2] : sw[1];
-        }
+        dress(s.g, d);
       }
       s.g.visible = true;
       s.g.position.set(WX(d.x), dispW(GROUND + SIM.camOff - d.y), 24);
@@ -2155,9 +2460,7 @@ window.R3D = (function () {
     return { x, y, vis: V3.z < 1 && V3.z > -1 && x > -80 && x < VW + 80 && y > -60 && y < VH + 60 };
   }
   function stackTopScreen() {
-    let acc = 0;
-    for (const s of SIM.stack) acc += s.offset;
-    return project(acc, STACK_BASE + stackMapY(SIM.stack.length * PH), 0);
+    return project(tiltX(SIM.stack.length), STACK_BASE + stackMapY(SIM.stack.length * PH), 0);
   }
   /* screen anchor just above the carried parcel (DEFUSE pill attaches here) */
   function carryScreen() {
@@ -2199,7 +2502,7 @@ window.R3D = (function () {
 
   return {
     init, resize, frame, project, stackTopScreen, rivalTopScreen, carryScreen, info,
-    disp: DISP, dispW,
+    disp: DISP, dispW, mapY: stackMapY,
     get ok() { return ok; },
   };
 })();

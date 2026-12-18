@@ -1,0 +1,90 @@
+/* Headless harness for render3d.js parcel art: loads the vendored three.js
+ * and render3d.js in a Node vm with a stub 2D canvas (no WebGL, no renderer)
+ * and exposes the crate builders, so the 3D crate model can be measured.
+ * Inside the vm, the shared geometries are made the same way init() makes them.
+ *
+ *   const { loadR3D } = require('./render3d-harness.cjs');
+ *   const R = loadR3D(); const g = R.buildParcel('standard');
+ */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const SRC = path.join(__dirname, '..', 'src');
+
+/* stub 2D context: records fillText so label/TNT text can be checked */
+function stubCanvas(texts) {
+  const grad = { addColorStop() {} };
+  const ctx = new Proxy({}, {
+    get(t, k) {
+      if (k in t) return t[k];
+      if (k === 'measureText') return s => ({ width: String(s).length * 8 });
+      if (k === 'fillText') return s => texts.push({ s: String(s), fill: t.fillStyle });
+      if (k === 'createLinearGradient' || k === 'createRadialGradient' || k === 'createPattern') return () => grad;
+      if (k === 'arc' || k === 'ellipse') return () => texts.push({ arc: true, fill: t.fillStyle });
+      if (k === 'getImageData') return () => ({ data: new Uint8ClampedArray(4) });
+      return () => {};
+    },
+    set(t, k, v) { t[k] = v; return true; },
+  });
+  return { width: 1, height: 1, style: {}, getContext: () => ctx, addEventListener() {} };
+}
+
+function loadR3D() {
+  const texts = [];
+  const sandbox = {
+    console: { log() {}, warn() {}, error: console.error },
+    document: { createElement: () => stubCanvas(texts), createElementNS: () => stubCanvas(texts), getElementById: () => null },
+    navigator: { userAgent: 'node' },
+    performance: { now: () => 0 },
+    Math, Date, Float32Array, Uint8Array, Uint16Array, Uint32Array, Int32Array, Int8Array, Int16Array, Uint8ClampedArray, Float64Array,
+    ArrayBuffer, DataView, Map, Set, WeakMap, Symbol, Promise, JSON, Object, Array, Number, String, Boolean, Error, TypeError, RangeError,
+    parseFloat, parseInt, isFinite, isNaN, Proxy, Reflect,
+  };
+  sandbox.window = sandbox; sandbox.self = sandbox; sandbox.globalThis = sandbox;
+  sandbox.rr = (c, x, y, w, h, r) => { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };  // game.js global
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(SRC, 'vendor', 'three.min.js'), 'utf8'), sandbox, { filename: 'three.min.js' });
+  let r3 = fs.readFileSync(path.join(SRC, 'render3d.js'), 'utf8');
+  const hook = `
+  window.__R3DT = {
+    setup() {
+      SIM = { t: 0 };
+      V1 = new THREE.Vector3(); V2 = new THREE.Vector3(); V3 = new THREE.Vector3();
+      WHITEC = new THREE.Color(1, 1, 1); COL2 = new THREE.Color(); COL = new THREE.Color();
+      M4 = new THREE.Matrix4(); Q4 = new THREE.Quaternion();
+      sphGeo = new THREE.SphereGeometry(1, 10, 8);
+      cylGeo = new THREE.CylinderGeometry(1, 1, 1, 9);
+      boxGeo = new THREE.BoxGeometry(1, 1, 1);
+      torusGeo = new THREE.TorusGeometry(1, 0.24, 9, 22);
+    },
+    buildParcel, dress, poseBunch, animBunch, crateGeom, blinkTNT, tntMats, PDIM, CRATE, BOX_H, BUNCH_TOP, BUNCH_SPREAD,
+    tnt: () => ({ live: tntLiveMat, dead: tntDeadMat }),
+    buildRider, poseRider, riderMood, RIDER, EDGE_LINE, WALK_BASE, buildRig,
+    rig() { if (!scene) scene = new THREE.Scene(); buildRig(); return { bikeBody, riderG, rider }; },
+    walkMaterial, syncRig, RIDER_SCARED,
+    setSim(o) { SIM = o; },
+  };
+  return {`;
+  const at = r3.lastIndexOf('\n  return {');
+  if (at < 0) throw new Error('render3d.js: return block not found');
+  r3 = r3.slice(0, at) + hook + r3.slice(at + '\n  return {'.length);
+  vm.runInContext(r3, sandbox, { filename: 'render3d.js' });
+  const R = sandbox.__R3DT;
+  R.setup();
+  R.THREE = sandbox.THREE;
+  R.texts = texts;
+  return R;
+}
+
+/* world-space box of a mesh (unit box geometry scaled), relative to its group */
+function meshBox(m) {
+  return {
+    x0: m.position.x - m.scale.x / 2, x1: m.position.x + m.scale.x / 2,
+    y0: m.position.y - m.scale.y / 2, y1: m.position.y + m.scale.y / 2,
+    z0: m.position.z - m.scale.z / 2, z1: m.position.z + m.scale.z / 2,
+  };
+}
+
+module.exports = { loadR3D, meshBox };

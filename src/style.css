@@ -67,6 +67,7 @@ html, body {
   border-radius: 14px; padding: 10px 12px; margin-bottom: 16px;
 }
 .howto b { color: #ffd447; }
+@media (pointer: coarse) { .howto .keys { display: none; } } /* no keyboard on phones */
 .cta {
   font-weight: 900; font-size: 21px; letter-spacing: 1px;
   color: #1c2b12;
@@ -95,3 +96,15 @@ html, body {
   margin: 2px 0 2px;
 }
 .best { font-size: 14px; font-weight: 800; color: #9fd4ff; margin-bottom: 14px; letter-spacing: 1px; }
+
+/* end-screen badge list (loop 7) */
+.badges { text-align: left; margin: 0 auto 14px; max-width: 320px; max-height: 34vh; overflow-y: auto; touch-action: pan-y; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.badges .bhead { font-size: 12px; font-weight: 900; letter-spacing: 1px; color: #ffd447; margin-bottom: 4px; text-align: center; }
+.badge { display: grid; grid-template-columns: 20px 1fr; column-gap: 6px; padding: 2px 0; border-top: 1px solid rgba(255,255,255,0.08); }
+.badge .seal { grid-row: span 2; font-size: 14px; line-height: 18px; text-align: center; }
+.badge .bname { font-size: 12px; font-weight: 900; letter-spacing: 0.5px; }
+.badge .brule { font-size: 10px; font-weight: 700; opacity: 0.75; }
+.badge.run .seal, .badge.run .bname { color: #ffd447; }
+.badge.got .seal, .badge.got .bname { color: #9fd4ff; }
+.badge.locked { opacity: 0.55; }
+.badge.locked .bname { color: #dfe6f2; }

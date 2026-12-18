@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#2a7fd4">
-<title>Tower Run — Parcel Panic</title>
+<title>Parcel Panic</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='2' y='6' width='12' height='9' rx='2' fill='%23f0a63c'/%3E%3Crect x='7' y='6' width='2' height='9' fill='%23fff3d6'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -15,14 +15,18 @@
 <div id="titleOverlay" class="overlay">
   <div class="panel">
     <div class="logo">
-      <span class="l1">TOWER</span>
-      <span class="l2">RUN</span>
+      <span class="l1">PARCEL</span>
+      <span class="l2">PANIC</span>
     </div>
     <div class="tag">stack it &middot; balance it &middot; deliver it</div>
     <div class="howto">
       <div><b>TAP</b> release the parcel</div>
       <div><b>DRAG &larr;&rarr;</b> lean &amp; counterbalance</div>
-      <div><b>SPACE</b> drop &nbsp;&middot;&nbsp; <b>&larr;/&rarr;</b> lean &nbsp;&middot;&nbsp; <b>M</b> mute</div>
+      <div><b>SWIPE &darr;</b> toss a crate (3 per stop)</div>
+      <div><b>DELIVER</b> 3+ crates at each stop &middot; 3 fails end the run</div>
+      <div><b>CONTINUE</b> carries the tower on: &times;1.5 per stop, max 2</div>
+      <div><b>REQUEST</b> under the sign: meet it for &times;1.5</div>
+      <div class="keys"><b>SPACE</b> drop &nbsp;&middot;&nbsp; <b>&larr;/&rarr;</b> lean &nbsp;&middot;&nbsp; <b>&darr;</b> toss &nbsp;&middot;&nbsp; <b>M</b> mute</div>
     </div>
     <div class="cta" id="startCta">TAP TO RIDE</div>
   </div>
@@ -34,6 +38,7 @@
     <div class="reason" id="overReason">stack wiped</div>
     <div class="bigscore" id="overScore">0</div>
     <div class="best" id="overBest">BEST 0</div>
+    <div class="badges" id="overBadges"></div>
     <div class="cta" id="retryCta">TAP TO RIDE AGAIN</div>
   </div>
 </div>
