@@ -563,28 +563,25 @@ let birdTimer = 4;
 const props = []; // roadside props: 0 lamp, 1 bush, 2 hydrant
 for (let i = 0; i < 6; i++) props.push({ x: i * 260 + rnd(0, 90), k: (Math.random() * 3) | 0 });
 
-/* foreground cloud puffs (drift between camera and drone) */
-const FGCL = [];
-for (let i = 0; i < 3; i++) FGCL.push({ x: Math.random() * 1200, y: 800 + ((i * 53) % 90), s: 1.0 + Math.random() * 0.55, sp: 20 + Math.random() * 22 });
-
 /* deterministic city scenery */
-const FAR_B = [];  // hazy silhouette layer
-for (let i = 0; i < 11; i++) FAR_B.push({ x: i * 230 + (i * 67) % 60, w: 58 + (i * 53) % 52, h: 80 + (i * 97) % 130 });
+const FAR_B = [];  // hazy silhouette layer — G8 short backdrop blocks
+for (let i = 0; i < 11; i++) FAR_B.push({ x: i * 230 + (i * 67) % 60, w: 58 + (i * 53) % 52, h: 42 + (i * 47) % 58 });
 const FAR_SPAN = 2530;
-const MID_B = [];  // main colorful skyline
+const MID_B = [];  // main colorful skyline — G8 short blocks, not towers
 for (let i = 0; i < 10; i++) MID_B.push({
   x: i * 205 + (i * 137) % 70,
   w: 64 + (i * 61) % 56,
-  h: 110 + (i * 89) % 165,
+  h: 48 + (i * 37) % 52,
   tone: (i * 31) % 4,
   roof: (i * 7) % 3,
   sign: i % 3 === 0,
 });
 const MID_SPAN = 2050;
-const MID_TONES = ['#d97b6c', '#e8a94f', '#7fc4c9', '#c9b8e8'];
-const MID_TONES_D = ['#b65f52', '#c98a3a', '#63a7ac', '#a896cf'];
+const MID_TONES = ['#ff6b4a', '#ffb82e', '#3ec8d4', '#b894ff'];
+/* darker sides vs face — G3 block silhouette punch against neutral ground */
+const MID_TONES_D = ['#c03820', '#c0780c', '#1a8a94', '#6e48c0'];
 const CARS = [];   // elevated highway traffic
-for (let i = 0; i < 9; i++) CARS.push({ x: i * 260 + (i * 67) % 120, dir: i % 2 ? 1 : -1, sp: 40 + (i * 37) % 60, col: ['#e05548', '#4ea3e0', '#f0b23e', '#8fd07c', '#d8dce4'][(i * 13) % 5], truck: i % 4 === 0 });
+for (let i = 0; i < 9; i++) CARS.push({ x: i * 260 + (i * 67) % 120, dir: i % 2 ? 1 : -1, sp: 40 + (i * 37) % 60, col: ['#ff3d3d', '#3a9ef0', '#ffc01e', '#5ed650', '#e8ecf2'][(i * 13) % 5], truck: i % 4 === 0 });
 const CAR_SPAN = 2340;
 const PEDS = [];   // street-level pedestrians
 for (let i = 0; i < 6; i++) PEDS.push({ x: i * 330 + (i * 97) % 140, sp: 10 + (i * 29) % 14, col: ['#e05548', '#4a6fd0', '#f0a63c', '#54b86a', '#c9a0f5'][(i * 7) % 5], ph: i * 1.7 });
@@ -1595,10 +1592,12 @@ function update(dt) {
   G.camOff = lerp(G.camOff, target, 1 - Math.exp(-6 * dt));
 
   // biome escalation tracks the tower height: visible within a normal run
-  // eased so the living city lingers, then cloud sea, then space
+  // G7: full city holds through mid stacks (~12 crates) so default/beauty
+  // framing stays a dense street diorama — cloud sea only after that
   if (G.running && !G.over) {
-    const targetDepth = Math.pow(clamp((G.stack.length - 3) / 9, 0, 1), 1.25);
+    const targetDepth = Math.pow(clamp((G.stack.length - 12) / 20, 0, 1), 1.25);
     G.depth = lerp(G.depth, targetDepth, 1 - Math.exp(-1.5 * dt));
+    if (window.__beauty) G.depth = Math.min(G.depth, 0.04);
   }
   G.intensity = clamp(0.35 + norm * 0.45 + Math.min(G.combo, 6) * 0.07, 0, 1);
   updateRival(dt, G.stack.length);
@@ -1746,13 +1745,12 @@ function drawPopups() {
     cx2.translate(wp.x, wp.y);
     cx2.scale(sc, sc);
     cx2.font = '900 ' + p.size + 'px system-ui, sans-serif';
-    /* solid backing pill: text never fades semi-transparent into buildings */
+    /* quieter backing — less chrome soup over the 3D toy */
     const tw = cx2.measureText(p.txt).width;
-    cx2.fillStyle = 'rgba(14,24,42,0.92)';
-    rr(cx2, -tw / 2 - 11, -p.size * 0.82, tw + 22, p.size * 1.64, Math.min(11, p.size * 0.55));
+    cx2.fillStyle = 'rgba(14,24,42,0.55)';
+    rr(cx2, -tw / 2 - 9, -p.size * 0.78, tw + 18, p.size * 1.5, Math.min(9, p.size * 0.5));
     cx2.fill();
-    cx2.strokeStyle = 'rgba(255,255,255,0.3)'; cx2.lineWidth = 2; cx2.stroke();
-    cx2.lineWidth = 4; cx2.strokeStyle = 'rgba(20,28,44,0.9)';
+    cx2.lineWidth = 3; cx2.strokeStyle = 'rgba(20,28,44,0.55)';
     cx2.strokeText(p.txt, 0, 0);
     cx2.fillStyle = p.col;
     cx2.fillText(p.txt, 0, 0);
@@ -1804,15 +1802,17 @@ function heart(x, y, r) {
   cx2.bezierCurveTo(x + r * 0.7, y - r * 1.5, x + r * 1.6, y - r * 0.2, x, y + r);
   cx2.fill();
 }
-function roundChip(x, y, w, h, r, fill, stroke) {
+function roundChip(x, y, w, h, r, fill, stroke, lw) {
   cx2.fillStyle = fill; rr(cx2, x, y, w, h, r); cx2.fill();
-  if (stroke) { cx2.strokeStyle = stroke; cx2.lineWidth = 3; cx2.stroke(); }
+  if (stroke) { cx2.strokeStyle = stroke; cx2.lineWidth = lw || 3; cx2.stroke(); }
 }
 
 function drawHUD() {
+  /* beauty capture: skip secondary chrome so critic compares world vs world */
+  const beauty = !!window.__beauty;
   const mTop = 14;
   cx2.textAlign = 'center'; cx2.textBaseline = 'middle';
-  // score plate (pops on perfect drops and deliveries)
+  // score plate stays loud — primary read against Crossy-flat world
   const sp = 1 + Math.max(0, G.scorePulse) * 0.07;
   cx2.save();
   cx2.translate(VW / 2, mTop + 22);
@@ -1822,17 +1822,19 @@ function drawHUD() {
   cx2.fillStyle = '#fff';
   cx2.fillText(hud.scoreTxt, 0, 1);
   cx2.restore();
-  // row 2: speed chip | tilt meter | distance chip (centered cluster)
+  // row 2: quiet speed/dist pills | loud tilt meter
   const row2 = 66;
   const mw2 = 148;
-  const speedX = VW / 2 - mw2 / 2 - 84;
-  cx2.font = '800 13px system-ui, sans-serif';
-  roundChip(speedX, row2, 72, 28, 10, 'rgba(16,28,48,0.6)');
-  cx2.fillStyle = '#bfe0ff'; cx2.fillText(hud.speedTxt, speedX + 36, row2 + 15);
-  roundChip(VW / 2 + mw2 / 2 + 12, row2, 72, 28, 10, 'rgba(16,28,48,0.6)');
-  cx2.fillStyle = '#bfe0ff'; cx2.fillText(hud.distTxt, VW / 2 + mw2 / 2 + 48, row2 + 15);
-  // row 3: customer sign (spec: sign and distance) with the 3 reputation hearts
-  if (G.route) {
+  if (!beauty) {
+    const speedX = VW / 2 - mw2 / 2 - 84;
+    cx2.font = '800 11px system-ui, sans-serif';
+    roundChip(speedX, row2 + 2, 68, 24, 9, 'rgba(16,28,48,0.32)');
+    cx2.fillStyle = 'rgba(191,224,255,0.55)'; cx2.fillText(hud.speedTxt, speedX + 34, row2 + 15);
+    roundChip(VW / 2 + mw2 / 2 + 14, row2 + 2, 68, 24, 9, 'rgba(16,28,48,0.32)');
+    cx2.fillStyle = 'rgba(191,224,255,0.55)'; cx2.fillText(hud.distTxt, VW / 2 + mw2 / 2 + 48, row2 + 15);
+  }
+  // row 3: customer / request — quieter chrome so the 3D toy reads
+  if (G.route && !beauty) {
     cx2.font = SIGN_FONT;
     if (hud.signW < 0) {
       hud.signW = cx2.measureText(hud.signTxt).width;
@@ -1845,33 +1847,36 @@ function drawHUD() {
       }
     }
     const L = hudLayout(VW, hud.signW).sign;
-    roundChip(L.x, L.y, L.w, L.h, 10, 'rgba(22,104,64,0.94)', '#e9fff1');
+    roundChip(L.x, L.y, L.w, L.h, 10, 'rgba(22,104,64,0.55)', 'rgba(233,255,241,0.35)', 1.5);
     for (let i = 0; i < ROUTE.rep; i++) {
-      cx2.fillStyle = i < G.route.rep ? '#ff6a5e' : 'rgba(255,255,255,0.22)';
-      heart(L.x + 14 + i * 13, L.y + L.h / 2, 5.2);
+      cx2.fillStyle = i < G.route.rep ? '#ff6a5e' : 'rgba(255,255,255,0.18)';
+      heart(L.x + 14 + i * 13, L.y + L.h / 2, 4.6);
     }
     cx2.textAlign = 'left';
-    cx2.fillStyle = G.route.phase === 'ride' ? '#ffffff' : '#ffd447';
+    cx2.fillStyle = G.route.phase === 'ride' ? 'rgba(255,255,255,0.88)' : '#ffd447';
     cx2.fillText(hud.signTxt, L.x + SIGN_PAD, L.y + L.h / 2 + 1);
     cx2.textAlign = 'center';
-    // the customer's request and progress
+    // request / fragile counter: keep when unmet or pulsing; quiet when met
     const rq = requestText();
     if (rq) {
       cx2.font = REQ_FONT;
       const tw = cx2.measureText(rq).width;
       const R = hudLayout(VW, 0, tw).req;
       const met = requestStatus(G.route.request).met;
-      const pz = G.route.reqPulse || 0, sc = 1 + 0.12 * pz * pz; // pops on arrival, settles
+      const pz = G.route.reqPulse || 0, sc = 1 + 0.12 * pz * pz;
+      const critical = !met || pz > 0;
       cx2.save();
       cx2.translate(R.x + R.w / 2, R.y + R.h / 2); cx2.scale(sc, sc); cx2.translate(-(R.x + R.w / 2), -(R.y + R.h / 2));
-      roundChip(R.x, R.y, R.w, R.h, 9, met ? 'rgba(22,104,64,0.9)' : 'rgba(16,28,48,0.78)',
-        pz > 0 ? '#ffd447' : met ? '#7dffb6' : 'rgba(255,255,255,0.45)');
-      cx2.fillStyle = met ? '#eafff2' : '#ffe9a8';
+      cx2.globalAlpha = critical ? 1 : 0.55;
+      roundChip(R.x, R.y, R.w, R.h, 9,
+        met ? 'rgba(22,104,64,0.42)' : 'rgba(16,28,48,0.48)',
+        pz > 0 ? '#ffd447' : critical ? 'rgba(255,255,255,0.28)' : null, critical ? 2 : 0);
+      cx2.fillStyle = met ? 'rgba(234,255,242,0.75)' : '#ffe9a8';
       cx2.fillText(rq, R.x + R.w / 2, R.y + R.h / 2 + 1, R.w - 16);
       cx2.restore();
     }
   }
-  // tilt meter (balance) with safe zone
+  // tilt meter (balance) — keep readable
   const mw = mw2, mh = 15, mx = VW / 2 - mw2 / 2, my = row2 + 2;
   roundChip(mx - 4, my - 4, mw + 8, mh + 8, 10, 'rgba(16,28,48,0.72)', '#ffd447');
   const half = mw / 2;
@@ -1890,14 +1895,12 @@ function drawHUD() {
   cx2.closePath(); cx2.fill();
   cx2.fillStyle = '#26201a';
   cx2.fillRect(mx + half - 1, my - 3, 2, mh + 6);
-  // next parcel preview — always populated (never '...'), top-right mirroring
-  // the mute button. The chip always says NEXT; the DEFUSE telegraph is
-  // anchored to the carried explosive itself (see the pill below) so it can
-  // never look like a label for the preview box.
+  if (beauty) return;
+  // NEXT preview — softer chrome
   const nxr = VW - 74, nyr = mTop;
-  roundChip(nxr, nyr, 62, 62, 14, 'rgba(16,28,48,0.72)', '#ffd447');
+  roundChip(nxr, nyr, 62, 62, 14, 'rgba(16,28,48,0.48)', 'rgba(255,212,71,0.45)', 2);
   cx2.font = '900 10px system-ui, sans-serif';
-  cx2.fillStyle = '#ffd447'; cx2.fillText('NEXT', nxr + 31, nyr + 10);
+  cx2.fillStyle = 'rgba(255,212,71,0.75)'; cx2.fillText('NEXT', nxr + 31, nyr + 10);
   const pv = G.preview || G.hold || G.parcel;
   if (pv) {
     cx2.save();
@@ -1911,12 +1914,9 @@ function drawHUD() {
     cx2.fillStyle = '#9fb6d8';
     cx2.fillText('…', nxr + 31, nyr + 40);
   }
-  // chained multiplier ring (Deluxe-style), right side under NEXT
   drawMultRing(VW - 43, nyr + 92, 25);
-  // ROUTE altitude gauge (left edge): tiers, height ticks, you vs rival
   drawRoute();
-  // DEFUSE telegraph belongs to the carried explosive: pill pinned just above
-  // the carried crate in world space, never beside the NEXT preview
+  // DEFUSE telegraph — only while critical
   const defuseReady = G.stack.some(s => s.frozen) && G.parcel?.type === 'explosive' && G.incoming <= 0;
   if (defuseReady && R3D.ok && R3D.carryScreen) {
     const cs = R3D.carryScreen();
@@ -1930,35 +1930,31 @@ function drawHUD() {
       cx2.globalAlpha = 1;
     }
   }
-  // carried crates (above the STACK chip, clear of the altitude gauge)
   const cl = carryLabel();
   if (cl) {
-    cx2.font = '900 13px system-ui, sans-serif';
-    const w = cx2.measureText(cl).width + 22;
-    roundChip(12, VH - 86, w, 26, 10, 'rgba(150,72,10,0.92)', '#ffe2b8');
-    cx2.fillStyle = '#fff'; cx2.textAlign = 'left';
-    cx2.fillText(cl, 23, VH - 72);
+    cx2.font = '900 12px system-ui, sans-serif';
+    const w = cx2.measureText(cl).width + 20;
+    roundChip(12, VH - 86, w, 24, 9, 'rgba(150,72,10,0.62)', 'rgba(255,226,184,0.4)', 1.5);
+    cx2.fillStyle = 'rgba(255,255,255,0.88)'; cx2.textAlign = 'left';
+    cx2.fillText(cl, 22, VH - 73);
     cx2.textAlign = 'center';
   }
-  // stack count (hidden while the deliver/continue buttons use the band)
   if (showStackChip()) {
-    roundChip(12, VH - 52, 114, 34, 12, 'rgba(16,28,48,0.72)', '#ffd447');
-    cx2.font = '900 16px system-ui, sans-serif';
-    cx2.fillStyle = '#fff'; cx2.textAlign = 'left';
+    roundChip(12, VH - 52, 108, 32, 11, 'rgba(16,28,48,0.48)', 'rgba(255,212,71,0.4)', 2);
+    cx2.font = '900 14px system-ui, sans-serif';
+    cx2.fillStyle = 'rgba(255,255,255,0.9)'; cx2.textAlign = 'left';
     cx2.fillText('STACK', 22, VH - 35);
-    cx2.textAlign = 'right'; cx2.fillStyle = '#ffd447';
-    cx2.fillText(hud.stackTxt, 116, VH - 35);
+    cx2.textAlign = 'right'; cx2.fillStyle = 'rgba(255,212,71,0.85)';
+    cx2.fillText(hud.stackTxt, 110, VH - 35);
     cx2.textAlign = 'center';
   }
-  // mute button
   drawMute();
-  // speed streaks
   if (G.speed > 9 && G.running) {
-    cx2.strokeStyle = 'rgba(255,255,255,0.35)'; cx2.lineWidth = 2;
-    for (let i = 0; i < 5; i++) {
+    cx2.strokeStyle = 'rgba(255,255,255,0.18)'; cx2.lineWidth = 1.5;
+    for (let i = 0; i < 4; i++) {
       const sy = (i * 173 + (G.t * 900) % 173) % VH;
       const sx = (i * 97 + G.t * 60) % VW;
-      cx2.beginPath(); cx2.moveTo(sx, sy); cx2.lineTo(sx + 26 + G.speed, sy); cx2.stroke();
+      cx2.beginPath(); cx2.moveTo(sx, sy); cx2.lineTo(sx + 22 + G.speed, sy); cx2.stroke();
     }
   }
   drawChoice();
@@ -1994,21 +1990,21 @@ function drawMultRing(x, y, R) {
   cx2.translate(x, y);
   const ps = 1 + 0.24 * G.ringPulse;
   cx2.scale(ps, ps);
-  cx2.fillStyle = 'rgba(16,28,48,0.72)';
+  cx2.fillStyle = 'rgba(16,28,48,0.42)';
   cx2.beginPath(); cx2.arc(0, 0, R, 0, TAU); cx2.fill();
-  cx2.strokeStyle = '#ffd447'; cx2.lineWidth = 3;
+  cx2.strokeStyle = 'rgba(255,212,71,0.45)'; cx2.lineWidth = 2;
   cx2.beginPath(); cx2.arc(0, 0, R, 0, TAU); cx2.stroke();
   if (prog > 0) {
-    cx2.strokeStyle = '#4ee3a5'; cx2.lineWidth = 5;
+    cx2.strokeStyle = '#4ee3a5'; cx2.lineWidth = 4;
     cx2.beginPath(); cx2.arc(0, 0, R - 5, -Math.PI / 2, -Math.PI / 2 + prog * TAU); cx2.stroke();
   }
-  cx2.font = '900 17px system-ui, sans-serif';
-  cx2.fillStyle = '#ffd447';
+  cx2.font = '900 15px system-ui, sans-serif';
+  cx2.fillStyle = 'rgba(255,212,71,0.85)';
   cx2.fillText('×' + mult, 0, 1);
   cx2.restore();
   if (G.combo >= 2) {
-    cx2.font = '900 10px system-ui, sans-serif';
-    cx2.fillStyle = 'rgba(255,255,255,0.9)';
+    cx2.font = '900 9px system-ui, sans-serif';
+    cx2.fillStyle = 'rgba(255,255,255,0.65)';
     cx2.fillText('COMBO ' + G.combo, x, y + R + 11);
   }
 }
@@ -2021,60 +2017,53 @@ function drawRoute() {
   const eff = G.rival ? rivalEff() : 0;
   const maxF = Math.max(24, G.stack.length + 3, eff + 3);
   const yF = n => gy + gh - clamp(n / maxF, 0, 1) * gh;
-  roundChip(gx, gy, gw, gh, 8, 'rgba(16,28,48,0.72)', '#ffd447');
-  // tier bands: depth(n) = ((n-3)/9)^1.25 crosses 0.2 (cloud) and 0.62 (space)
+  /* quiet altitude rail — markers stay, chrome fades so the street reads */
+  roundChip(gx, gy, gw, gh, 8, 'rgba(16,28,48,0.34)', 'rgba(255,212,71,0.28)', 1.5);
   const tierN = d => 3 + 9 * Math.pow(d, 1 / 1.25);
   const nCloud = tierN(0.2), nSpace = tierN(0.62);
   const band = (n0, n1, col) => {
     const y1 = Math.max(gy, yF(n0)), y0 = Math.min(gy + gh, yF(n1));
     if (y0 < y1 - 0.5) { cx2.fillStyle = col; cx2.fillRect(gx + 2, y0, gw - 4, y1 - y0); }
   };
-  band(0, nCloud, 'rgba(84,217,119,0.30)');
-  band(nCloud, nSpace, 'rgba(126,196,255,0.30)');
-  band(nSpace, 1e6, 'rgba(140,110,230,0.30)');
-  // height ticks every 10 crates
-  cx2.font = '800 8px system-ui, sans-serif';
+  band(0, nCloud, 'rgba(84,217,119,0.16)');
+  band(nCloud, nSpace, 'rgba(126,196,255,0.16)');
+  band(nSpace, 1e6, 'rgba(140,110,230,0.16)');
+  cx2.font = '800 7px system-ui, sans-serif';
   cx2.textAlign = 'right';
   for (let t = 10; t <= maxF; t += 10) {
     const ty = yF(t);
-    cx2.fillStyle = 'rgba(230,240,255,0.75)';
-    cx2.fillRect(gx - 1, ty, 4, 1.5);
+    cx2.fillStyle = 'rgba(230,240,255,0.35)';
+    cx2.fillRect(gx - 1, ty, 3, 1);
     cx2.fillText(String(t), gx - 3, ty);
   }
   cx2.textAlign = 'center';
-  // player progress fill
   const fh = clamp(G.stack.length / maxF, 0, 1) * gh;
   if (fh > 2) {
     const ag = cx2.createLinearGradient(0, gy + gh, 0, gy);
-    ag.addColorStop(0, '#54d977');
-    ag.addColorStop(0.6, '#ffd447');
-    ag.addColorStop(1, '#b58cff');
+    ag.addColorStop(0, 'rgba(84,217,119,0.75)');
+    ag.addColorStop(0.6, 'rgba(255,212,71,0.75)');
+    ag.addColorStop(1, 'rgba(181,140,255,0.75)');
     cx2.fillStyle = ag;
     rr(cx2, gx + 6, gy + gh - fh, 8, fh, 4); cx2.fill();
   }
-  // rival marker: tiny two-crate tower on the right column
   const ey = yF(eff);
+  cx2.globalAlpha = 0.7;
   cx2.fillStyle = '#ff6a5e';
-  cx2.fillRect(gx + 12, ey - 1, 8, 5);
-  cx2.fillRect(gx + 13, ey - 6, 6, 4);
-  cx2.strokeStyle = 'rgba(20,28,44,0.9)'; cx2.lineWidth = 1.5;
-  cx2.strokeRect(gx + 12, ey - 6, 8, 10);
-  // player marker: gold crate with a tape stripe on the left
+  cx2.fillRect(gx + 12, ey - 1, 7, 4);
+  cx2.fillRect(gx + 13, ey - 5, 5, 3);
+  cx2.globalAlpha = 1;
   const py = yF(G.stack.length);
   cx2.fillStyle = '#ffd447';
-  cx2.fillRect(gx - 2, py - 4, 10, 9);
-  cx2.fillStyle = 'rgba(255,255,255,0.85)';
-  cx2.fillRect(gx + 1.5, py - 4, 3, 9);
-  cx2.strokeStyle = 'rgba(20,28,44,0.9)';
-  cx2.strokeRect(gx - 2, py - 4, 10, 9);
-  // labels in solid pills anchored clear of the gauge frame (never clipped)
-  cx2.font = '900 9px system-ui, sans-serif';
-  roundChip(gx - 2, gy + gh + 6, 40, 17, 8, 'rgba(14,24,42,0.95)', '#ffd447');
-  cx2.fillStyle = '#ffd447';
-  cx2.fillText('ROUTE', gx + 18, gy + gh + 15);
+  cx2.fillRect(gx - 1, py - 3, 8, 7);
+  cx2.fillStyle = 'rgba(255,255,255,0.7)';
+  cx2.fillRect(gx + 1.5, py - 3, 2.5, 7);
+  cx2.font = '900 8px system-ui, sans-serif';
+  roundChip(gx - 2, gy + gh + 6, 40, 15, 7, 'rgba(14,24,42,0.45)', 'rgba(255,212,71,0.3)', 1.2);
+  cx2.fillStyle = 'rgba(255,212,71,0.55)';
+  cx2.fillText('ROUTE', gx + 18, gy + gh + 14);
   if (G.passFlash > 0) {
     cx2.font = '900 11px system-ui, sans-serif';
-    roundChip(gx - 3, gy - 24, 42, 19, 9, 'rgba(14,24,42,0.95)', '#ffd447');
+    roundChip(gx - 3, gy - 24, 42, 19, 9, 'rgba(14,24,42,0.85)', '#ffd447');
     cx2.fillStyle = '#ffd447';
     cx2.fillText('PASS!', gx + 18, gy - 14);
   }
@@ -2125,9 +2114,9 @@ function drawBadgeToast() {
 }
 function drawBanners() {
   cx2.textAlign = 'center'; cx2.textBaseline = 'middle';
-  const banner = (b, y, size, left) => {
+  const banner = (b, y, size, left, loud) => {
     if (!b) return;
-    const a = clamp(b.t / 0.35, 0, 1);                 // fade out at the end
+    const a = clamp(b.t / 0.35, 0, 1) * (loud ? 1 : 0.72);
     const age = b.max - b.t;
     const sc = age < 0.15 ? 0.75 + (age / 0.15) * 0.25 : 1;
     cx2.globalAlpha = a;
@@ -2137,23 +2126,28 @@ function drawBanners() {
     cx2.textAlign = left ? 'left' : 'center';
     cx2.font = '900 ' + size + 'px system-ui, sans-serif';
     const w = cx2.measureText(b.txt).width;
-    roundChip(left ? 0 : -w / 2 - 13, -size * 0.9, w + 26, size * 1.8, 11, 'rgba(14,24,42,0.95)', b.col);
+    roundChip(left ? 0 : -w / 2 - 11, -size * 0.85, w + 22, size * 1.65, 9,
+      loud ? 'rgba(14,24,42,0.82)' : 'rgba(14,24,42,0.48)',
+      loud ? b.col : null, loud ? 2 : 0);
     cx2.fillStyle = b.col;
-    cx2.fillText(b.txt, left ? 13 : 0, 1);
+    cx2.fillText(b.txt, left ? 11 : 0, 1);
     cx2.restore();
     cx2.globalAlpha = 1;
   };
   const B = bannerYs(!!G.feed);
-  banner(G.feed, B.feed, 20, false);
-  banner(G.hint, B.hint, 17, true);
+  /* race / fail feeds stay a bit louder; teach hints quiet unless brand-new */
+  const feedLoud = !!(G.feed && /PASS|FAIL|ARRIV|CARRY/.test(G.feed.txt));
+  const hintLoud = !!(G.hint && G.hint.t > (G.hint.max || 3) - 0.8);
+  banner(G.feed, B.feed, 16, false, feedLoud);
+  banner(G.hint, B.hint, 14, true, hintLoud);
 }
 
 let muteRect = { x: 12, y: 14, w: 44, h: 44 };
 function drawMute() {
   const { x, y, w, h } = muteRect;
-  roundChip(x, y, w, h, 12, 'rgba(16,28,48,0.72)', '#ffd447');
-  cx2.fillStyle = '#fff';
-  cx2.font = '900 20px system-ui, sans-serif';
+  roundChip(x, y, w, h, 12, 'rgba(16,28,48,0.42)', 'rgba(255,212,71,0.35)', 1.5);
+  cx2.fillStyle = 'rgba(255,255,255,0.75)';
+  cx2.font = '900 18px system-ui, sans-serif';
   cx2.textAlign = 'center'; cx2.textBaseline = 'middle';
   cx2.fillText(AUDIO.muted ? '✕' : '♪', x + w / 2, y + h / 2 + 1);
   if (AUDIO.muted) {

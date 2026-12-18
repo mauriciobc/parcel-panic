@@ -20,23 +20,27 @@
   a { color:#58a6ff }
   .row { display:flex; gap:18px; flex-wrap:wrap; align-items:center; margin:8px 0 }
   .bar { display:flex; gap:10px; flex-wrap:wrap }
-  .bar img { width:46%; min-width:220px; border:1px solid var(--line); border-radius:8px }
+  .bar img { width:30%; min-width:160px; max-width:240px; border:1px solid var(--line); border-radius:8px; aspect-ratio:9/16; object-fit:cover }
   h2 { font-size:16px; margin:26px 0 10px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted) }
   pre { white-space:pre-wrap; background:#0b0f14; border:1px solid var(--line); border-radius:8px; padding:12px; font-size:13px }
   iframe { width:100%; max-width:390px; height:844px; border:1px solid var(--line); border-radius:12px; background:#000 }
+  .freeze { background:#1c2128; border:1px solid var(--line); border-radius:8px; padding:10px 12px; color:var(--muted); font-size:13px }
 </style>
 <header>
   <h1>Parcel Panic <span class="muted">— gauntlet loop</span></h1>
   <span class="muted" id="updated">loading…</span>
   <a href="/src/index.html" target="_blank">play</a>
-  <a href="https://www.xbox.com/pt-PT/games/store/tower-bloxx-deluxe/bzm8cbg9h4xs" target="_blank">bar (Deluxe)</a>
+  <a href="https://apps.apple.com/us/app/crossy-road/id924373886" target="_blank">bar (Crossy Road)</a>
 </header>
 <main>
   <div class="row" id="now"></div>
-  <h2>The bar</h2>
+  <div class="freeze">Frozen: motorcycle + rider models stay as-is. Improve world, light, props, parcels, camera, traffic.</div>
+  <h2>The bar — Crossy Road (App Store)</h2>
   <div class="bar">
-    <img src="/ref/deluxe/contact.jpg" alt="Tower Bloxx Deluxe reference frames">
-    <img src="/ref/barsheet1.jpg" alt="Tower Bloxx Symbian secondary reference">
+    <img src="/ref/crossy/01-road.png" alt="Crossy Road road">
+    <img src="/ref/crossy/03-farm.jpg" alt="Crossy Road farm">
+    <img src="/ref/crossy/05-world.png" alt="Crossy Road ice world">
+    <img src="/ref/crossy/04-medieval.png" alt="Crossy Road medieval">
   </div>
   <h2>Live build</h2>
   <div class="row"><iframe src="/src/index.html" title="live game"></iframe></div>
