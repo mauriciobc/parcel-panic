@@ -16,7 +16,7 @@ const SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'game.js'), 'utf8'
 const EXPORTS = [
   'G', 'TYPES', 'update', 'drop', 'attach', 'detachTop', 'clawX', 'stackTopX', 'aimX', 'levelX', 'crateX', 'refuse', 'groundBlast', 'SEEN', 'STORE', 'crateWorth', 'CRACK', 'fallAngle', 'syncSynergy', 'ROUTE', 'newLeg', 'newTower', 'failDelivery', 'heightMult', 'legSpeed', 'typeWeight', 'explode', 'hudLayout', 'countStep', 'resetRival', 'SIGN_Y', 'REQ_Y', 'drawHUD', 'makeRequest', 'requestStatus', 'requestLabel', 'requestText', 'reqMult', 'REQUEST', 'carryLabel', 'chooseDelivery', 'carryMult', 'chooseLayout', 'hud', 'canCarry', 'deliverPreview', 'continuePreview', 'showStackChip', 'deliveryWorth', 'VW', 'VH', 'S', 'GAUGE', 'bannerYs', 'deliverSub', 'continueSub', 'INSTAB', 'instability', 'freeToss', 'drawBanners', 'showFeed', 'showHint', 'drawRoute', 'teachTypes', 'reqBonus', 'TEACH', 'TALL_HINT_U', 'springK', 'placementTilt', 'COMBO', 'comboMult', 'comboProg', 'BADGES', 'BADGE', 'award', 'badgesOnDelivery', 'badgeListHTML', 'tierFor', 'gameOver', 'crackCrate', 'drawBadgeToast', 'badgeToastRect', 'badgeToastHidden', 'inBadgeList', 'resetRun', 'RACK_Y', 'PARCEL_H', 'PARCEL_W', 'aimX', 'drawParcelBody', 'CRATE2D', 'NEXT_PV', 'cx2',
   'resetRun', 'startRun', 'gameOver', 'api', 'THFALL', 'THHARD', 'PARCEL_W',
-  'PARCEL_H', 'RACK_Y', 'POPS', 'pointer', 'nextParcel',
+  'PARCEL_H', 'RACK_Y', 'POPS', 'pointer', 'nextParcel', 'RIDER_MOOD',
 ];
 
 function mulberry32(a) {

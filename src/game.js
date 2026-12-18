@@ -735,7 +735,7 @@ function resetRun() {
   resetTowerBadges();
   newLeg();
   G.leanHold = null; G.hintDefuse = false; G.hintFreeze = false; G.lastPop = '';
-  G.feed = null; G.hint = null;
+  G.feed = null; G.hint = null; G.mood = null;
   G.depth = 0; G.intensity = 0.35; G.zoomPunch = 0; G.drift = 0;
   G.flashT = 0; G.passFlash = 0; G.ringPulse = 0; G.scorePulse = 0;
   resetRival();
@@ -975,11 +975,14 @@ function arrive() {
   r.phase = 'brake'; r.t = 0;
   showFeed('ARRIVING: ' + r.customer, '#ffd447', 1.6);
 }
+/* how long the rider's reaction lasts (s): thumbs up on a delivery, dejected on a failure */
+const RIDER_MOOD = { happy: 1.5, sad: 2.2 };   // happy < ROUTE.doneT: both hands back on the bars before the next leg
 function failDelivery(reason) {
   const r = G.route;
   if (!r || r.failed || G.over) return;
   r.failed = true; // one failure per frame at most
   r.rep--; r.metStreak = 0;
+  G.mood = { k: 'sad', t: RIDER_MOOD.sad };
   if (r.rep <= 0) { gameOver('3 FAILED DELIVERIES · ' + r.delivered + ' DELIVERED'); return; }
   showFeed('DELIVERY FAILED · ' + r.rep + ' LEFT', '#ff8f7a', 2.4);
   G.flashT = 0.2; G.flashCol = '#ffb3a0';
@@ -1080,6 +1083,7 @@ function updateRoute(dt) {
       r.delivered++;
       const top = RACK_Y + G.camOff - G.stack.length * PARCEL_H - 50;
       popup(VW / 2, top, 'DELIVERED +' + r.total, '#4ee3a5', 26);
+      G.mood = { k: 'happy', t: RIDER_MOOD.happy };
       let line = top + 28;
       if (hm > 1) { popup(VW / 2, line, r.sum + ' × ' + hm.toFixed(1) + ' HEIGHT', '#bfe0ff', 16); line += 26; }
       // what carrying really added, after the height and request multipliers
@@ -1444,6 +1448,7 @@ function updateSkyLife(dt, depth) {
 
 function update(dt) {
   G.t += dt;
+  if (G.mood) G.mood.t -= dt;   // rider reaction timer (3D view reads G.mood)
   if (G.route) G.route.failed = false;
   // lean input: keyboard wins, then active drag, then held hook lean, else decay
   if (keyLean !== 0) G.leanIn = keyLean;

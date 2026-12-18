@@ -61,6 +61,10 @@ function loadR3D() {
     },
     buildParcel, dress, poseBunch, animBunch, crateGeom, blinkTNT, tntMats, PDIM, CRATE, BOX_H, BUNCH_TOP, BUNCH_SPREAD,
     tnt: () => ({ live: tntLiveMat, dead: tntDeadMat }),
+    buildRider, poseRider, riderMood, RIDER, EDGE_LINE, WALK_BASE, buildRig,
+    rig() { if (!scene) scene = new THREE.Scene(); buildRig(); return { bikeBody, riderG, rider }; },
+    walkMaterial, syncRig, RIDER_SCARED,
+    setSim(o) { SIM = o; },
   };
   return {`;
   const at = r3.lastIndexOf('\n  return {');

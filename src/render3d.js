@@ -80,6 +80,7 @@ window.R3D = (function () {
 
   /* ---------------------------- scene root ----------------------------- */
   let worldG, cityG, roadG, skyG, cloudG, seaG, spaceG, rivalG, rigRoot;
+  let rider = null;
   let bikeG, bikeBody, riderG, wheels = [], trailerG, trailerDeck, trailerWheels = [];
   let stackRoot, teleGood, telePerf, tickA, tickB, strapA, strapB, strapF;
   let spineG = null, spineBody = null, spineTex = null;
@@ -179,11 +180,12 @@ window.R3D = (function () {
     roadMat = new THREE.MeshLambertMaterial({ map: t });
     return roadMat;
   }
+  const EDGE_LINE = '#f2c230', WALK_BASE = '#d2cbbd';
   function walkMaterial() {
     if (walkMat) return walkMat;
     const cv = document.createElement('canvas'); cv.width = cv.height = 64;
     const g = cv.getContext('2d');
-    g.fillStyle = '#b6afa2'; g.fillRect(0, 0, 64, 64);
+    g.fillStyle = WALK_BASE; g.fillRect(0, 0, 64, 64);
     g.strokeStyle = 'rgba(90,84,72,0.55)'; g.lineWidth = 2;
     for (let k = 0; k <= 64; k += 32) { g.beginPath(); g.moveTo(k, 0); g.lineTo(k, 64); g.moveTo(0, k); g.lineTo(64, k); g.stroke(); }
     for (let i = 0; i < 60; i++) {
@@ -748,7 +750,7 @@ window.R3D = (function () {
     }
     /* continuous edge lines + tyre-wear strips (uniform => no scroll needed) */
     for (const sz of [-107, 107]) {
-      const edge = new THREE.Mesh(boxGeo, mat('#e8ebf2', 't0.85'));
+      const edge = new THREE.Mesh(boxGeo, mat(EDGE_LINE, 't0.85')); edge.userData.edgeLine = true;
       edge.scale.set(5200, 1.4, 4); edge.position.set(0, 0.45, sz); roadG.add(edge);
     }
     for (const sz of [-56, 56]) {
@@ -1144,6 +1146,145 @@ window.R3D = (function () {
   }
 
   /* --------------------------- bike + rider --------------------------- */
+  /* Rider colours and proportions (spec "Rider & motorcycle"): cream helmet
+   * with stripes, dark t-shirt, jeans, black gloves, chunky toy shapes. The
+   * camera sees the +z side; the face looks along +x. Local origin = hips. */
+  const RIDER = {
+    skin: '#f2b98c', beard: '#3a2418', shirt: '#26315a', jeans: '#3a5fae', glove: '#1f1d1c', shoe: '#1f1d1c', sole: '#c9ccd2',
+    helmet: '#f1e6c8', stripeA: '#c8402e', stripeB: '#7a4a2a', ear: '#6a4430', eye: '#1a1210', eyeWhite: '#fbf7ee', mouth: '#5a1f1a',
+    neck: [21, 27], head: [4, 8, 0], headR: 10.5, helmetR: 12,
+    shoulder: [15, 21], grip: [53, 6], peg: [34, -26],
+  };
+  function capGeo(r, phi0, dphi, th) { return new THREE.SphereGeometry(r, 18, 10, phi0, dphi, 0, th); }
+  function buildRider(root) {
+    const R = RIDER, M = k => mat(R[k]);
+    const torso = new THREE.Group(); root.add(torso);          // pivots at the hips: slump / lean back
+    torso.add(at(ball(7, M('jeans')), 0, 0, 0));
+    torso.add(tube(-1, 2, 0, 15, 21, 0, 8.4, M('shirt')));       // chunky t-shirt torso
+    torso.add(at(ball(8.2, M('shirt')), 15, 21, 0));
+    /* head group pivots at the neck */
+    const head = new THREE.Group(); head.position.set(R.neck[0], R.neck[1], 0); torso.add(head);
+    const [hx, hy] = R.head;
+    head.add(at(ball(R.headR, M('skin')), hx, hy, 0));
+    const beard = at(ball(R.headR * 0.78, M('beard')), hx + 3.6, hy - 3.4, 0); beard.scale.set(7.2, 6.4, 8.6); head.add(beard);
+    /* eyes sit on the head's surface: a white with a dark pupil in front, so
+     * the eye reads at game size (and can widen when scared) */
+    const eyeAt = (ez, r) => { const v = [7.2, 0.1, 5.2 * ez], l = Math.hypot(v[0], v[1], v[2]); return [hx + v[0] / l * r, hy + v[1] / l * r, v[2] / l * r]; };
+    const eyeW = at(ball(1, M('eyeWhite')), ...eyeAt(1, R.headR - 0.6)); eyeW.scale.setScalar(2.4); head.add(eyeW);
+    const eyeW2 = at(ball(1, M('eyeWhite')), ...eyeAt(-1, R.headR - 0.6)); eyeW2.scale.setScalar(2.4); head.add(eyeW2);
+    const eye = at(ball(1, M('eye')), ...eyeAt(1, R.headR + 1.2)); eye.scale.setScalar(1.5); head.add(eye);
+    const eye2 = at(ball(1, M('eye')), ...eyeAt(-1, R.headR + 1.2)); eye2.scale.setScalar(1.5); head.add(eye2);
+    const brow = new THREE.Mesh(boxGeo, M('beard')); brow.scale.set(4.6, 1.4, 2.4); at(brow, hx + 7.8, hy + 3.3, 5.6); head.add(brow);
+    /* open mouth (scared): a dark "O" in front of the beard */
+    const mouth = at(ball(1, M('mouth')), hx + R.headR + 2.2, hy - 3.4, 3); mouth.scale.set(1.8, 3.2, 2.8); mouth.visible = false; head.add(mouth);
+    /* open-face cream helmet: a dome with two stripes running front to back, ear guards */
+    const dome = new THREE.Group(); dome.position.set(hx - 1, hy + 2.6, 0); dome.rotation.z = 0.22; head.add(dome);
+    const shell = new THREE.Mesh(capGeo(R.helmetR, 0, TAU, Math.PI * 0.5), M('helmet'));
+    shell.castShadow = true; dome.add(shell);
+    const stripes = [];
+    for (const [dz, col, wz] of [[0, 'stripeB', 1.6], [5.6, 'stripeA', 2.2], [-5.6, 'stripeA', 2.2]]) {
+      const rr2 = Math.sqrt(R.helmetR * R.helmetR - dz * dz) + 0.3;
+      const st = new THREE.Mesh(new THREE.TorusGeometry(rr2, 0.7, 5, 20, Math.PI), M(col));
+      st.scale.z = wz / 0.7; st.position.z = dz; dome.add(st); stripes.push(st);
+    }
+    const rimG = new THREE.Mesh(new THREE.TorusGeometry(R.helmetR, 1.1, 6, 24), M('helmet'));
+    rimG.rotation.x = Math.PI / 2; dome.add(rimG);
+    /* ear guards: flat flaps hanging from the back of the rim, so they read
+     * as part of the helmet and never as a dark eye in the middle of the face */
+    for (const ez of [-1, 1]) {
+      const flap = at(ball(1, M('ear')), hx - 6.5, hy + 1.6, ez * (R.headR - 0.2));
+      flap.scale.set(2.6, 3.8, 1.1); flap.rotation.z = 0.3; head.add(flap);
+    }
+    /* sweat drops (scared): outside the head's outline, behind the helmet */
+    const sweat = new THREE.Group(); sweat.visible = false; head.add(sweat);
+    for (const [dx, dy, r] of [[-17, 10, 2.6], [-20.5, 4, 1.9]]) {
+      const d = at(ball(1, mat('#7cc8ff')), hx + dx, hy + dy, 4); d.scale.set(r, r * 1.5, r); sweat.add(d);
+    }
+    /* arms: short t-shirt sleeve, bare forearm, black glove; one group per side, pivot at the shoulder */
+    const arms = [];
+    for (const az of [-7.5, 7.5]) {
+      const arm = new THREE.Group(); arm.position.set(R.shoulder[0], R.shoulder[1], az); torso.add(arm);
+      const ride = new THREE.Group(); arm.add(ride);           // hands on the bars
+      const ex = 21, ey = -8;                                   // elbow, relative to the shoulder
+      ride.add(tube(0, 0, 0, ex * 0.45, ey * 0.45, az * 0.12, 4.4, M('shirt')));
+      ride.add(tube(ex * 0.42, ey * 0.42, az * 0.11, ex, ey, az * 0.3, 3.8, M('skin')));
+      ride.add(tube(ex, ey, az * 0.3, R.grip[0] - R.shoulder[0], R.grip[1] - R.shoulder[1], az * 0.9, 3.5, M('skin')));
+      ride.add(at(ball(3.8, M('glove')), R.grip[0] - R.shoulder[0], R.grip[1] - R.shoulder[1], az * 0.9));
+      const thumb = new THREE.Group(); thumb.visible = false; arm.add(thumb);   // thumbs up
+      thumb.add(tube(0, 0, 0, 9, -4, az * 0.4, 4.4, M('shirt')));
+      thumb.add(tube(8, -3.6, az * 0.4, 24, -3, az * 0.8, 3.6, M('skin')));
+      thumb.add(tube(24, -3, az * 0.8, 31, 8, az * 1.1, 3.4, M('skin')));   // forearm raised in front of the chest
+      const fist = at(ball(1, M('glove')), 32, 11, az * 1.1); fist.scale.set(5, 4.6, 4.6); thumb.add(fist);
+      thumb.add(tube(31, 13, az * 1.1, 31, 22, az * 1.1, 2.4, M('glove')));      // big thumb pointing up
+      thumb.add(at(ball(2.6, M('glove')), 31, 22.4, az * 1.1));
+      ride.userData.d = [R.grip[0] - R.shoulder[0], R.grip[1] - R.shoulder[1]];
+      arms.push({ arm, ride, thumb, az });
+    }
+    /* legs: jeans, chunky black shoes with a light sole on the pegs */
+    for (const lz of [-8, 8]) {
+      root.add(tube(1, -3, lz, 22, -12, lz * 1.1, 4.6, M('jeans')));
+      root.add(at(ball(4.6, M('jeans')), 22, -12, lz * 1.1));
+      root.add(tube(22, -12, lz * 1.1, 33, -23, lz * 1.3, 3.8, M('jeans')));
+      const shoe = new THREE.Mesh(boxGeo, M('shoe')); shoe.scale.set(12, 5, 6.5); at(shoe, 36, -25, lz * 1.3); root.add(shoe);
+      const sole = new THREE.Mesh(boxGeo, M('sole')); sole.scale.set(12.4, 1.6, 6.8); at(sole, 36, -28, lz * 1.3); root.add(sole);
+    }
+    root.traverse(o => { if (o.isMesh) o.castShadow = true; });
+    return { torso, head, eye, eye2, eyeW, eyeW2, brow, mouth, sweat, arms, stripes, shell, mood: 'ride', blend: 0, eyeS: 1, root, base: [root.position.x, root.position.y] };
+  }
+  /* rider reactions (spec): thumbs up on a delivery, scared past the tilt
+   * warning, dejected on a failed delivery; otherwise riding */
+  /* rider reaction from the game state. Happy/sad (timed) win over scared.
+   * Scared starts past the HUD danger line and ends a bit inside it (prev
+   * pose), so a tilt hovering on the line does not flicker the pose. */
+  const RIDER_SCARED = { on: 0.72, off: 0.6 };
+  function riderMood(G, prev) {
+    const m = G.mood;
+    if (m && m.t > 0 && (m.k === 'happy' || m.k === 'sad')) return m.k;
+    const lim = typeof THFALL === 'number' ? THFALL : 0.30;
+    const k = prev === 'scared' ? RIDER_SCARED.off : RIDER_SCARED.on;
+    if (G.running && Math.abs(G.angle || 0) > lim * k) return 'scared';
+    return 'ride';
+  }
+  const RIDER_POSE = {   // torso lean, head tilt (rad), eye scale per mood
+    ride: [0, 0, 1], happy: [0.05, 0.14, 1.1], scared: [0.1, 0.24, 1.6], sad: [-0.14, -0.46, 0.9],
+  };
+  function poseRider(r, mood, dt, t) {
+    r.mood = mood;
+    const P = RIDER_POSE[mood] || RIDER_POSE.ride;
+    const k = 1 - Math.exp(-dt * 10);                          // eases from the current pose, no snaps
+    const near = r.arms[1];                                    // the camera-side arm gives the thumbs up
+    const happy = mood === 'happy', scared = mood === 'scared', sad = mood === 'sad';
+    near.ride.visible = !happy; near.thumb.visible = happy;
+    r.arms[0].ride.visible = true; r.arms[0].thumb.visible = false;
+    r.lean = (r.lean || 0) + (P[0] - (r.lean || 0)) * k;
+    r.torso.rotation.z = r.lean + (scared ? Math.sin(t * 38) * 0.03 : 0);
+    r.head.rotation.z += (P[1] - r.head.rotation.z) * k;
+    r.eyeS += (P[2] - r.eyeS) * k;
+    r.eye.scale.setScalar(1.5 * r.eyeS); r.eye2.scale.setScalar(1.5 * r.eyeS);
+    r.eyeW.scale.setScalar(2.4 * r.eyeS); r.eyeW2.scale.setScalar(2.4 * r.eyeS);
+    r.brow.position.y = RIDER.head[1] + (scared ? 5.1 : sad ? 2.1 : 3.3);
+    r.brow.rotation.z = sad ? -0.35 : scared ? 0.25 : 0;
+    r.mouth.visible = scared;
+    r.sweat.visible = scared;
+    if (scared) r.sweat.position.y = -((t * 10) % 5);
+    near.thumb.rotation.z = happy ? Math.sin(t * 9) * 0.06 : 0;
+    /* hands stay on the grips while the torso leans: turn and scale each
+     * riding arm (pivot at the shoulder) so the glove lands on the grip */
+    /* the grip is fixed on the bike: undo the rider's counterbalance (root
+     * turn and slide) to get it in the rider's own space */
+    const ro = r.root.rotation.z, rc = Math.cos(ro), rs = Math.sin(ro);
+    const gx0 = RIDER.grip[0] + r.base[0] - r.root.position.x, gy0 = RIDER.grip[1] + r.base[1] - r.root.position.y;
+    const gx = gx0 * rc + gy0 * rs, gy = -gx0 * rs + gy0 * rc;
+    const th = r.torso.rotation.z, c = Math.cos(th), s = Math.sin(th);
+    const sx = RIDER.shoulder[0] * c - RIDER.shoulder[1] * s, sy = RIDER.shoulder[0] * s + RIDER.shoulder[1] * c;
+    const tx = gx - sx, ty = gy - sy;
+    const lx = tx * c + ty * s, ly = -tx * s + ty * c;          // target in torso space
+    for (const a of r.arms) {
+      const d = a.ride.userData.d;
+      a.ride.rotation.z = Math.atan2(ly, lx) - Math.atan2(d[1], d[0]);
+      a.ride.scale.setScalar(Math.hypot(lx, ly) / Math.hypot(d[0], d[1]));
+    }
+  }
   function buildRig() {
     rigRoot = new THREE.Group(); scene.add(rigRoot);
     /* rig built with the 2D pivot (px) shifted +76 so the cargo bed centers on
@@ -1211,10 +1352,21 @@ window.R3D = (function () {
       bikeBody.add(tube(110, 68, fz, 115, 30, fz * 0.8, 2.2, chrome));
       bikeBody.add(tube(115, 34, fz * 0.8, 116, 21, fz * 0.8, 2.8, mat('#565e6a')));
     }
-    /* headlight + small windscreen */
-    const hlight = new THREE.Mesh(cylGeo, mat('#e8edf4')); hlight.scale.set(5, 7, 5); hlight.rotation.z = Math.PI / 2; at(hlight, 114, 62, 0); bikeBody.add(hlight);
-    bikeBody.add(at(ball(3.2, mat('#fff7d0', 'e')), 119, 62, 0));
-    const screen = new THREE.Mesh(boxGeo, mat('#bfe6ff', 't0.4')); screen.scale.set(2, 12, 15); at(screen, 115, 78, 0); screen.rotation.z = 0.18; bikeBody.add(screen);
+    /* round chrome headlight ahead of the fork: bucket, rim ring turned a
+     * little toward the camera so the ring reads from the side, and lens */
+    const hlBucket = at(ball(1, chrome), 121, 62, 1); hlBucket.scale.set(6, 7.5, 7.5); hlBucket.castShadow = true;
+    hlBucket.userData.part = 'headlight'; bikeBody.add(hlBucket);
+    const hlRim = new THREE.Mesh(new THREE.TorusGeometry(7, 1.7, 8, 18), mat('#e4e8ef'));
+    hlRim.rotation.y = Math.PI / 2 - 0.7; at(hlRim, 125, 62, 3); hlRim.userData.part = 'headlightRim'; bikeBody.add(hlRim);
+    const hlLens = at(ball(1, mat('#fff7d0', 'e')), 125.6, 62, 3.4); hlLens.scale.set(2, 5.6, 5.6); hlLens.rotation.y = -0.7; bikeBody.add(hlLens);
+    /* round mirrors on short stalks from both bar ends, turned toward the
+     * camera so the disc reads as a round mirror and not a thin line */
+    for (const mz of [-1, 1]) {
+      bikeBody.add(tube(111, 76, mz * 12, 108, 86, mz * 14, 1.1, chrome));
+      const mir = new THREE.Mesh(cylGeo, chrome); mir.scale.set(4.4, 1.4, 4.4);
+      mir.rotation.order = 'YXZ'; mir.rotation.y = -0.9; mir.rotation.z = Math.PI / 2;
+      at(mir, 108, 89, mz * 14.5); mir.userData.part = 'mirror'; bikeBody.add(mir);
+    }
     /* fenders over both wheels */
     const fendF = new THREE.Mesh(new THREE.TorusGeometry(27, 2.8, 8, 12, Math.PI * 0.8), frameM);
     at(fendF, 116, 22, 0); fendF.rotation.z = Math.PI * 0.1; bikeBody.add(fendF);
@@ -1239,31 +1391,9 @@ window.R3D = (function () {
       bikeG.add(w); wheels.push(w);
     }
 
-    /* rider: seated on the bike, hands on the bars, feet on the pegs */
+    /* rider (toy delivery guy from the reference): seated, hands on the bars, feet on the pegs */
     riderG = new THREE.Group(); riderG.position.set(58, 66, 0); bikeBody.add(riderG);
-    const skin = mat('#f2b98c'), suit = mat('#3455c9'), dark = mat('#26201a');
-    /* hips on the seat + torso leaning to the bars */
-    riderG.add(at(ball(6, suit), 0, 0, 0));
-    riderG.add(tube(-2, 2, 0, 18, 24, 0, 6.2, suit));
-    /* head + full-face helmet with visor */
-    riderG.add(at(ball(7.5, skin), 24, 32, 0));
-    const helmet = at(ball(10, mat('#e8544a')), 25, 34, 0); riderG.add(helmet);
-    const visor = new THREE.Mesh(boxGeo, mat('#dffbf0')); visor.scale.set(8, 5.5, 13); at(visor, 31, 32, 0); riderG.add(visor);
-    /* arms: shoulders -> elbows -> grips at (54,7) local */
-    for (const az of [-7, 7]) {
-      riderG.add(tube(16, 21, az, 36, 13, az * 1.3, 3.2, suit));
-      riderG.add(tube(36, 13, az * 1.3, 53, 6, az * 1.9, 2.6, suit));
-      riderG.add(at(ball(2.8, dark), 53, 6, az * 1.9));
-    }
-    /* legs: thigh to knee, shin down to the peg (34,-26) local */
-    for (const lz of [-8, 8]) {
-      riderG.add(tube(1, -3, lz, 22, -12, lz * 1.1, 3.6, suit));
-      riderG.add(tube(22, -12, lz * 1.1, 34, -25, lz * 1.3, 3.0, suit));
-      const shoe = new THREE.Mesh(boxGeo, dark); shoe.scale.set(10, 4, 5); at(shoe, 36, -26, lz * 1.3); riderG.add(shoe);
-    }
-    /* backpack on the rider's back */
-    const pack = new THREE.Mesh(boxGeo, mat('#ff8f3e')); pack.scale.set(14, 20, 11); at(pack, -10, 14, 0); pack.castShadow = true; riderG.add(pack);
-    const packLid = new THREE.Mesh(boxGeo, mat('#a34e12')); packLid.scale.set(14, 3, 11); at(packLid, -10, 23, 0); riderG.add(packLid);
+    rider = buildRider(riderG);
 
     /* cargo straps: rings that wrap the whole stack, updated per frame */
     const strapMat = new THREE.MeshLambertMaterial({ color: '#b3404a' });
@@ -1272,9 +1402,6 @@ window.R3D = (function () {
     strapB = strapA.clone(); strapB.visible = false; scene.add(strapB);
     strapF = new THREE.Mesh(boxGeo, strapMat); strapF.visible = false; scene.add(strapF);
 
-    /* rider presence: slightly bulkier helmet so the rider reads at the
-     * locked close framing (cosmetic only — pose and grip points unchanged) */
-    helmet.scale.setScalar(11.2);
     /* stack root at the trailer bed center */
     stackRoot = new THREE.Group(); stackRoot.position.set(0, STACK_BASE, 0); scene.add(stackRoot);
     /* compressed-spine column: one textured box for the squeezed tower body */
@@ -1512,6 +1639,7 @@ window.R3D = (function () {
     /* rider counterbalance */
     riderG.rotation.z = -(lean * 0.32 + leanIn * 0.38);
     riderG.position.x = 58 - leanIn * 3;
+    if (rider) poseRider(rider, riderMood(SIM, rider.mood), dt || 0.016, t);
     /* trailer tilts with the stack; suspension compresses a touch under load
      * (capped so the bed never drops below the stack base) */
     trailerG.rotation.z = -(lean * 0.42);
