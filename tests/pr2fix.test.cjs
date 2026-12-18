@@ -1,0 +1,65 @@
+/* PR #2 (city pass) review fixes: the altitude gauge matches the new biome
+ * ramp, the green sky tint fades with the city instead of snapping, the sun
+ * rises with the camera so tall stacks keep their shadow, and the TNT
+ * detonator stays low enough to hide under the crate stacked on top.
+ * Run: node tests/pr2fix.test.cjs */
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const { loadR3D } = require('./render3d-harness.cjs');
+let pass = 0;
+function test(name, fn) {
+  try { fn(); pass++; console.log('ok  ', name); }
+  catch (e) { console.log('FAIL', name); console.log(e.stack); process.exitCode = 1; }
+}
+const strip = s => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+const GAME = strip(fs.readFileSync(path.join(__dirname, '..', 'src', 'game.js'), 'utf8'));
+const R3D = strip(fs.readFileSync(path.join(__dirname, '..', 'src', 'render3d.js'), 'utf8'));
+const R = loadR3D();
+
+test('altitude gauge bands start where the biome really changes', () => {
+  const tierSrc = GAME.match(/const tierN = (d => [^;]+);/)[1];
+  const depthSrc = GAME.match(/const targetDepth = ([^;]+);/)[1];
+  const tierN = eval(tierSrc);
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const depthAt = n => eval(depthSrc.replace(/G\.stack\.length/g, String(n)));
+  for (const d of [0.2, 0.62]) {
+    const n = tierN(d);
+    assert.ok(Math.abs(depthAt(n) - d) < 1e-6, 'band at ' + n.toFixed(1) + ' crates has depth ' + depthAt(n).toFixed(3) + ', want ' + d);
+  }
+  assert.ok(depthAt(Math.floor(tierN(0.2)) - 1) < 0.2, 'a few crates below the cloud band is still city');
+});
+
+test('green horizon tint fades with the city, no hard switch', () => {
+  assert.ok(!/if\s*\(\s*cityA\s*>\s*0\.75\s*\)/.test(R3D), 'no hard cityA threshold');
+  const m = R3D.match(/const grassA = clamp\(\(cityA - 0\.75\) \/ 0\.25, 0, 1\);/);
+  assert.ok(m, 'tint weight ramps with cityA');
+  assert.ok(/background\.lerp\([^;]*0\.42 \* grassA\)/.test(R3D) && /fog\.color\.lerp\([^;]*0\.5 \* grassA\)/.test(R3D), 'both lerps scaled by the ramp');
+});
+
+test('sun keeps its noon angle and rises with the camera', () => {
+  assert.ok(/const sunUp = Math\.max\(0, look\.y - SUN_LOOK_Y\)/.test(R3D), 'offset from the camera look height');
+  assert.ok(/dirLight\.position\.set\(look\.x \+ 140, 980 \+ sunUp, 110\)/.test(R3D), 'light rises');
+  assert.ok(/dirLight\.target\.position\.set\(look\.x, 20 \+ sunUp, 40\)/.test(R3D), 'target rises by the same amount (same angle)');
+});
+
+test('TNT detonator stays under the next crate in the stack', () => {
+  /* real vertex bounds (the fuse is a rotated tube, so scale is not its size) */
+  /* only what is drawn: state overlays (frost, cracks) start hidden */
+  const top = t => {
+    const g = R.buildParcel(t); g.updateMatrixWorld(true);
+    let y = -Infinity;
+    g.traverseVisible(o => { if (o.isMesh) y = Math.max(y, new R.THREE.Box3().setFromObject(o).max.y); });
+    return y;
+  };
+  const tnt = top('explosive'), plain = top('standard');
+  assert.ok(tnt <= R.BOX_H / 2 + 1.6, 'highest part at ' + tnt.toFixed(2) + ', crate top at ' + R.BOX_H / 2);
+  assert.ok(tnt - plain <= 1.0, 'detonator adds ' + (tnt - plain).toFixed(2) + ' over a plain crate');
+});
+
+test('forcing quality brings the shadow back after an auto downgrade', () => {
+  const body = R3D.slice(R3D.indexOf('function forceQuality()'), R3D.indexOf('function streetReady()'));
+  assert.ok(/dirLight\.castShadow = true/.test(body) && /needsUpdate = true/.test(body), 'light casts again and materials recompile');
+});
+
+console.log(pass + ' passed');

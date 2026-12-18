@@ -461,10 +461,12 @@ window.R3D = (function () {
     }
     if (type === 'explosive') {
       const capX = -k.w * 0.3, capZ = -k.lidD * 0.22;
-      g.add(piece(cylGeo, mat('#26201a'), 3.2, 2.4, 3.2, capX, k.top + 1.2, capZ));
-      g.add(piece(cylGeo, mat('#e8544a'), 2.4, 2, 2.4, capX, k.top + 3.2, capZ));
-      g.add(tube(capX, k.top + 4, capZ, capX + 2.5, k.top + 8, capZ, 0.6, mat('#d9b878')));
-      g.add(at(ball(1.2, mat('#ffd447', 'e')), capX + 2.7, k.top + 8.4, capZ));
+      /* low detonator: stays inside DET_H above the lid so the crate stacked on top
+       * (flush, 50 px higher) hides it instead of the fuse poking through it */
+      g.add(piece(cylGeo, mat('#26201a'), 3.2, 0.8, 3.2, capX, k.top + 0.4, capZ));
+      g.add(piece(cylGeo, mat('#e8544a'), 2.4, 0.7, 2.4, capX, k.top + 1.15, capZ));
+      g.add(tube(capX + 1.2, k.top + 0.6, capZ, capX + 4.6, k.top + 0.6, capZ + 1.6, 0.5, mat('#d9b878')));
+      g.add(at(ball(0.9, mat('#ffd447', 'e')), capX + 4.9, k.top + 0.6, capZ + 1.8));
     }
     /* "+N" label, bottom-left of the front */
     const label = at(plane(C.label.w, C.label.h, decalMat('label' + d.value, labelTexture(d.value))),
@@ -2260,9 +2262,11 @@ window.R3D = (function () {
     scene.fog.near = dist * 1.35 + clear * 720;
     scene.fog.far = dist * 1.35 + 4200 + clear * 1100 + st * 700;
     /* G7: if any horizon peeks, paint candy grass — never empty fog white */
-    if (cityA > 0.75) {
-      scene.background.lerp(COL2.set('#62d44a'), 0.42);
-      scene.fog.color.lerp(COL2.set('#58e048'), 0.5);
+    /* fades out with the city (no one-frame snap back to blue at cityA 0.75) */
+    const grassA = clamp((cityA - 0.75) / 0.25, 0, 1);
+    if (grassA > 0) {
+      scene.background.lerp(COL2.set('#62d44a'), 0.42 * grassA);
+      scene.fog.color.lerp(COL2.set('#58e048'), 0.5 * grassA);
     }
     hemi.intensity = lerp(0.55, 0.28, st);
     hemi.color.copy(mix3(SKYC[1], SKYCL[1], SKYS[1], f1, f2, COL2));
@@ -2575,6 +2579,7 @@ window.R3D = (function () {
    * cannot fit is absorbed by the tower compression (DISP) — never by
    * shrinking the bike. */
   const look = new THREE.Vector3(70, 150, 0);
+  const SUN_LOOK_Y = 150;  // camera look height at the start; the sun rises above it
   const lookT = new THREE.Vector3();
   let punchFov = 50;
   let pitchBias = 0;           // keeps the rig base pinned near y=688 at lock
@@ -2650,8 +2655,11 @@ window.R3D = (function () {
     } else pitchBias *= Math.exp(-3 * dt);
     pitchBias = clamp(pitchBias, -520, 220);
     /* noon sun follows rig — short hard stamps glued under stack/props */
-    dirLight.position.set(look.x + 140, 980, 110);
-    dirLight.target.position.set(look.x, 20, 40);
+    /* same noon angle; light and target rise with the camera once it climbs,
+     * so a tall stack, the drone and the carried crate stay inside the shadow box */
+    const sunUp = Math.max(0, look.y - SUN_LOOK_Y);
+    dirLight.position.set(look.x + 140, 980 + sunUp, 110);
+    dirLight.target.position.set(look.x, 20 + sunUp, 40);
     dirLight.shadow.camera.updateProjectionMatrix();
   }
 
@@ -2705,7 +2713,13 @@ window.R3D = (function () {
 
   function forceQuality() {
     lowMode = false; degraded = 0;
-    if (renderer) { renderer.shadowMap.enabled = true; resize(); }
+    if (renderer) {
+      renderer.shadowMap.enabled = true;
+      /* undo the auto-quality downgrade fully: the light casts again, materials recompile */
+      if (dirLight) dirLight.castShadow = true;
+      if (scene) scene.traverse(o => { if (o.material) { const ms = Array.isArray(o.material) ? o.material : [o.material]; for (const m of ms) m.needsUpdate = true; } });
+      resize();
+    }
   }
 
   /* G8 beauty gate: city up + lane stamp in the portrait */

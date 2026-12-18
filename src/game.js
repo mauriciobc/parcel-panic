@@ -131,12 +131,12 @@ function rr(c, x, y, w, h, r) {
  * body + protruding lid, thick dark outline, beige tape, "+N" label at the
  * bottom-left of the front; only width, depth and colour change by type. */
 const CRATE2D = {
-  standard: { w: 64, d: 34, front: '#f29a2e', top: '#ffb54a', side: '#c9761c' },
-  fragile:  { w: 58, d: 34, front: '#a874ea', top: '#c39bff', side: '#8152c4' },
-  icecream: { w: 50, d: 32, front: '#6cc2f0', top: '#9ad9ff', side: '#4596c9' },
-  balloon:  { w: 70, d: 38, front: '#7ccd48', top: '#a3e66e', side: '#58a32e' },
-  explosive:{ w: 52, d: 34, front: '#ec3d32', top: '#ff6a5a', side: '#b8261d' },
-  ink: '#24160c', tape: '#ecdcb8', lidH: 12, lidOver: 2.4, skew: 0.36,
+  standard: { w: 64, d: 34, front: '#f4a034', top: '#ffc25a', side: '#b86814' },
+  fragile:  { w: 58, d: 34, front: '#b07ef0', top: '#d0a8ff', side: '#6e3eb0' },
+  icecream: { w: 50, d: 32, front: '#74caf4', top: '#a8e2ff', side: '#3486b8' },
+  balloon:  { w: 70, d: 38, front: '#84d650', top: '#b0ee78', side: '#4a9224' },
+  explosive:{ w: 52, d: 34, front: '#f04438', top: '#ff7868', side: '#a01e16' },
+  ink: '#2a1c10', tape: '#ecdcb8', lidH: 14, lidOver: 3.2, skew: 0.36,
   balloons: ['#45a8f0', '#a65ee8', '#ff8a2a', '#f0384a', '#ffd23a'],
 };
 /* NEXT tile (62 x 62, title centred at y 10): where the preview crate sits; the
@@ -2019,7 +2019,8 @@ function drawRoute() {
   const yF = n => gy + gh - clamp(n / maxF, 0, 1) * gh;
   /* quiet altitude rail — markers stay, chrome fades so the street reads */
   roundChip(gx, gy, gw, gh, 8, 'rgba(16,28,48,0.34)', 'rgba(255,212,71,0.28)', 1.5);
-  const tierN = d => 3 + 9 * Math.pow(d, 1 / 1.25);
+  /* inverse of the depth curve in update(): depth = ((stack - 12) / 20) ^ 1.25 */
+  const tierN = d => 12 + 20 * Math.pow(d, 1 / 1.25);
   const nCloud = tierN(0.2), nSpace = tierN(0.62);
   const band = (n0, n1, col) => {
     const y1 = Math.max(gy, yF(n0)), y0 = Math.min(gy + gh, yF(n1));
