@@ -268,6 +268,49 @@ test('a real ride hits each hole where it was planned, a restart after a failed 
   for (const [at, pos, pos0] of hits) assert.ok(at > pos0 - 1e-9 && at <= pos + 1e-9, at + ' in (' + pos0 + ', ' + pos + ']');
 });
 
+test('the icon shows the side the next hole pushes the tower, and the push goes that way', () => {
+  for (const dir of [-1, 1]) {
+    const g = road(8, 13, [{ at: 20, dir }, { at: 20 + 1.25 * 14, dir: -dir }]);
+    g.step(0.5, quiet(g));
+    assert.strictEqual(g.G.holeDir, dir, 'icon shows the first hole');
+    const x0 = g.T.crateX(7);
+    while (g.G.route.holes.length === 2) g.step(1 / 60, quiet(g));
+    assert.strictEqual(g.G.holeDir, -dir, 'then the next one');
+    g.step(0.2, quiet(g));
+    assert.ok(Math.sign(g.G.angle) === dir, 'pushed to ' + dir + ', angle ' + g.G.angle);
+    assert.ok(Math.sign(g.T.crateX(7) - x0) === dir, 'top moves to the shown side (right = forward)');
+  }
+});
+
+test('countering the shown push just before the jolt keeps the tower calmer than reacting after it', () => {
+  const peakWith = early => {
+    const g = road(20, 13, [{ at: 25, big: true, dir: 1 }]);
+    const r = g.G.route; let key = 0, peak = 0, hitT = null;
+    const press = k => {
+      if (k === key) return;
+      if (key) g.key('keyup', key > 0 ? 'ArrowRight' : 'ArrowLeft');
+      if (k) g.key('keydown', k > 0 ? 'ArrowRight' : 'ArrowLeft');
+      key = k;
+    };
+    for (let t = 0; t < 5; t += 1 / 60) {
+      g.step(1 / 60, quiet(g));
+      if (hitT === null && !r.holes.length) hitT = t;
+      const pre = early && hitT === null && g.G.bumpWarn > 0 && g.G.bumpWarn < 0.2;
+      if (pre) press(g.G.holeDir); // the lean that counters a push to that side (as after a jolt)
+      else if (hitT !== null && t - hitT >= 0.35) {
+        const a = g.G.angle, w = g.G.omega;
+        press(Math.abs(a) < 0.012 && Math.abs(w) < 0.05 ? 0 : Math.sign(a + 0.3 * w));
+      } else if (!pre && hitT !== null) press(early ? key : 0);
+      if (hitT !== null) peak = Math.max(peak, Math.abs(g.G.angle));
+    }
+    press(0);
+    assert.strictEqual(g.G.stack.length, 20);
+    return peak;
+  };
+  const early = peakWith(true), late = peakWith(false);
+  assert.ok(early < late * 0.8, 'early ' + early.toFixed(3) + ' vs late ' + late.toFixed(3));
+});
+
 test('render3d draws each planned hole on the road, reaching the wheel as it hits', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'render3d.js'), 'utf8');
   assert.ok(/function syncHoles\(\)/.test(src) && /syncHoles\(\);/.test(src));

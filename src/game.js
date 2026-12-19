@@ -530,7 +530,7 @@ const G = {
   debris: [],            // falling parcels
   camOff: 0, shakeT: 0, shakeMag: 0,
   freezeClumps: 0, detachCd: 0,
-  bumpWarn: 0, bumpKick: 0, bumpBig: false, holeSoon: 0,
+  bumpWarn: 0, bumpKick: 0, bumpBig: false, holeSoon: 0, holeDir: 0,
   noHoles: false,          // automation hook: no potholes (tests that need a calm road)
   t: 0, fps: 60, milestone: 500,
   nextForced: null,
@@ -755,7 +755,7 @@ function resetRun() {
   G.hold = nextParcel(); G.preview = nextParcel();
   G.stack = [{ type: 'standard', value: 10, offset: 0, frozen: false, squash: 0, bob: 0 }];
   G.debris.length = 0; G.camOff = 0; G.shakeT = 0; G.freezeClumps = 0; G.detachCd = 0;
-  G.bumpWarn = 0; G.bumpKick = 0; G.bumpBig = false; G.holeSoon = 0;
+  G.bumpWarn = 0; G.bumpKick = 0; G.bumpBig = false; G.holeSoon = 0; G.holeDir = 0;
   G.milestone = 500; G.nextForced = null; G.refuseLeft = REFUSE_MAX;
   G.route = { stop: 0, rep: ROUTE.rep, legLen: 0, legLeft: 0, customer: '', phase: 'ride', t: 0,
     countI: 0, sum: 0, total: 0, failed: false, delivered: 0, carry: 0, carried: 0,
@@ -1695,7 +1695,7 @@ function update(dt) {
     // stopped at a customer: no holes, the tower settles while it is counted
     const rr = G.route;
     if (rr.phase !== 'ride') {
-      G.bumpWarn = 0; G.holeSoon = 0; G.bumpBig = false;
+      G.bumpWarn = 0; G.holeSoon = 0; G.bumpBig = false; G.holeDir = 0;
       G.omega *= Math.exp(-6 * dt); G.angle *= Math.exp(-3 * dt);
     } else {
       if (G.noHoles) rr.holes.length = 0;
@@ -1713,7 +1713,7 @@ function update(dt) {
       // hole close behind another still gets the full warning
       let soon = 0, big = false;
       for (const q of rr.holes) { if ((q.at - pos) / sp > ROUTE.holeLead) break; soon++; big = big || q.big; }
-      G.holeSoon = soon; G.bumpBig = big;
+      G.holeSoon = soon; G.bumpBig = big; G.holeDir = h ? h.dir : 0;
     }
     G.bumpKick = Math.max(0, G.bumpKick - dt * 4);
     G.omega = clamp(G.omega, -3, 3);
@@ -1987,8 +1987,10 @@ function heart(x, y, r) {
 /* edge icon for the next pothole (loop P3): on the right edge at road height
  * from ROUTE.holeLead s before the wheel reaches it, because the road on a
  * portrait screen shows less than that at top speed. Pulses faster as it
- * nears; orange with a cone for a big one. No arrow: the jolt's side is
- * random. Fades out in the last 0.3 s, when the hole is on the road. */
+ * nears; orange with a cone for a big one. A white arrow shows the side the
+ * next hole pushes the tower (owner, Dec 19: "Mostrar o lado"), so the
+ * player can lean against it before the jolt. Fades out in the last 0.3 s,
+ * when the hole is on the road. */
 /* the icon's screen y: just above the road under the rig (the 3D camera pins
  * it near y 690 at any tower height), kept above the badge toast */
 function holeWarnY() {
@@ -2000,23 +2002,33 @@ function drawHoleWarn() {
   if (!r || r.phase !== 'ride' || G.over || !(tt > 0) || tt > ROUTE.holeLead) return;
   const a = (two ? 1 : clamp(tt / 0.3, 0, 1)) * clamp((ROUTE.holeLead - tt) / 0.15, 0, 1);
   if (a <= 0) return;
-  const big = G.bumpBig, x = VW - 30, y = holeWarnY();
+  const big = G.bumpBig, x = VW - 34, y = holeWarnY(), dir = G.holeDir || 1;
+  const col = big ? '#ff8a4a' : '#ffd447';
   const pulse = 1 + 0.08 * Math.sin(G.t * (10 + (ROUTE.holeLead - tt) * 14));
   cx2.save();
   cx2.globalAlpha = a; cx2.translate(x, y); cx2.scale(pulse, pulse);
-  roundChip(-24, -20, 48, 40, 12, 'rgba(16,28,48,0.78)', big ? '#ff8a4a' : '#ffd447');
+  roundChip(-28, -23, 56, 46, 12, 'rgba(16,28,48,0.78)', col);
+  // the side the next hole pushes the tower: a white arrow over the dish
+  // (right = forward, the way the bike rides), so the player can counter it in time
+  cx2.fillStyle = '#ffffff';
+  cx2.beginPath();
+  cx2.moveTo(dir * 17, -9);
+  cx2.lineTo(dir * 6, -17); cx2.lineTo(dir * 6, -12.5);
+  cx2.lineTo(-dir * 15, -12.5); cx2.lineTo(-dir * 15, -5.5);
+  cx2.lineTo(dir * 6, -5.5); cx2.lineTo(dir * 6, -1);
+  cx2.closePath(); cx2.fill();
   cx2.fillStyle = '#1a1512';
-  cx2.beginPath(); cx2.ellipse(2, 7, big ? 15 : 11, big ? 6 : 4.5, 0, 0, Math.PI * 2); cx2.fill();
-  cx2.strokeStyle = big ? '#ff8a4a' : '#ffd447'; cx2.lineWidth = 2; cx2.stroke();
-  if (big) { // a small traffic cone on the hole
+  cx2.beginPath(); cx2.ellipse(0, 11, big ? 15 : 11, big ? 5.5 : 4.5, 0, 0, Math.PI * 2); cx2.fill();
+  cx2.strokeStyle = col; cx2.lineWidth = 2; cx2.stroke();
+  if (big) { // a small traffic cone beside the hole
     cx2.fillStyle = '#ff7a2a';
-    cx2.beginPath(); cx2.moveTo(2, -14); cx2.lineTo(9, 5); cx2.lineTo(-5, 5); cx2.closePath(); cx2.fill();
-    cx2.fillStyle = '#ffffff'; cx2.fillRect(-1.6, -4, 7.2, 2.6);
+    cx2.beginPath(); cx2.moveTo(20, 1); cx2.lineTo(24.5, 17); cx2.lineTo(15.5, 17); cx2.closePath(); cx2.fill();
+    cx2.fillStyle = '#ffffff'; cx2.fillRect(17.4, 8, 5.2, 2.2);
   }
-  if (two) { // a second hole close behind: a second, smaller dish drawn behind it
+  if (two) { // a second hole close behind: a smaller dish on the left
     cx2.fillStyle = '#1a1512';
-    cx2.beginPath(); cx2.ellipse(14, -9, 7, 3, 0, 0, Math.PI * 2); cx2.fill();
-    cx2.strokeStyle = big ? '#ff8a4a' : '#ffd447'; cx2.lineWidth = 1.5; cx2.stroke();
+    cx2.beginPath(); cx2.ellipse(-19, 15, 6, 2.6, 0, 0, Math.PI * 2); cx2.fill();
+    cx2.strokeStyle = col; cx2.lineWidth = 1.5; cx2.stroke();
   }
   cx2.restore();
 }
@@ -2587,7 +2599,7 @@ const api = {
       lastPopup: G.lastPop || null,
       bumpWarn: +G.bumpWarn.toFixed(2),
       bumpKick: +G.bumpKick.toFixed(2),
-      holes: G.route ? G.route.holes.length : 0, holeSoon: G.holeSoon,
+      holes: G.route ? G.route.holes.length : 0, holeSoon: G.holeSoon, holeDir: G.holeDir,
       clumps: G.freezeClumps,
       defuseReady: !!(G.stack.some(s => s.frozen) &&
         ((G.parcel && G.parcel.type === 'explosive') || (G.hold && G.hold.type === 'explosive') || (G.preview && G.preview.type === 'explosive'))),
