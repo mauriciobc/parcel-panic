@@ -15,11 +15,11 @@ function crate(type, extra) { return Object.assign({ type, value: VAL[type], off
 const J = o => JSON.parse(JSON.stringify(o)); // objects from the game's realm
 function setup(opts) {
   const g = makeGame(Object.assign({ seed: 5 }, opts || {})); g.api.start(); g.step(0.5);
-  g.G.angle = 0; g.G.omega = 0; g.G.bumpTimer = 99; g.G.bumpWarn = 0;
+  g.G.angle = 0; g.G.omega = 0; g.G.noHoles = true; g.G.bumpWarn = 0;
   if (g.G.rival) g.G.rival.passed = true;
   return g;
 }
-const still = g => () => { g.G.bumpTimer = 99; g.G.bumpWarn = 0; g.G.incoming = 9; g.G.detachCd = 99; g.G.angle = 0; g.G.omega = 0; };
+const still = g => () => { g.G.noHoles = true; g.G.bumpWarn = 0; g.G.incoming = 9; g.G.detachCd = 99; g.G.angle = 0; g.G.omega = 0; };
 /* build a tower of these types and deliver it through the real arrival flow */
 function deliver(g, types, req) {
   g.G.stack = types.map(t => (typeof t === 'string' ? crate(t) : t));

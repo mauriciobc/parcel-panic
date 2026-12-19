@@ -17,7 +17,7 @@ function setup(n, angle, seed) {
   g.step(1.2); // first parcel arrives on the claw
   const G = g.G;
   G.stack = Array.from({ length: n }, () => crate());
-  G.angle = angle || 0; G.omega = 0; G.bumpTimer = 99; G.bumpWarn = 0;
+  G.angle = angle || 0; G.omega = 0; G.noHoles = true; G.bumpWarn = 0;
   return g;
 }
 /* put a falling crate right above the landing line at screen x */

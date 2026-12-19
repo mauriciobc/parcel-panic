@@ -97,7 +97,9 @@ window.R3D = (function () {
   let spineG = null, spineBody = null, spineTex = null;
   let droneG, droneBody, droneRotors = [], droneClaw, droneRope, droneBeam, droneCarry;
   let droneSlingL, droneSlingR, droneRim = null, droneTint = null, droneTag = null;
-  let bumpG = null;
+  const holePool = [];   // pothole props on the road (loop P3)
+  const HOLE_HIT_X = -41; // the trailer wheels (x -24 and -58) carry the tower: the jolt lands there
+  let holeDip = 0;        // the bike dips as a hole passes under its own wheels
   let rivalFloors = [], rivalTenants = [], rivalCrane = {}, rivalPlatform, rivalShadow, rivalBlock, rivalCable;
   let checkpointG = null;
   let sunMesh, moonMesh, planetMesh, planetRing, auroraPlanes = [], nebulaSprites = [], stationG;
@@ -776,15 +778,33 @@ window.R3D = (function () {
       const edge = new THREE.Mesh(boxGeo, mat(EDGE_LINE, 't0.85')); edge.userData.edgeLine = true;
       edge.scale.set(5200, 1.4, 4); edge.position.set(0, 0.45, sz); roadG.add(edge);
     }
-    /* telegraphed road bump: slides in with the road during the warn window */
-    bumpG = new THREE.Group();
-    const bumpBody = new THREE.Mesh(cylGeo, mat('#ffd447'));
-    bumpBody.scale.set(13, 30, 13); bumpBody.rotation.x = Math.PI / 2; bumpBody.position.y = -3;
-    bumpG.add(bumpBody);
-    const bumpChev = new THREE.Mesh(boxGeo, mat('#26201a'));
-    bumpChev.scale.set(20, 3.2, 30); bumpChev.position.y = 6.4;
-    bumpG.add(bumpChev);
-    bumpG.visible = false; roadG.add(bumpG);
+    /* potholes (loop P3): a dark dish in the rig lane with a broken rim; a
+     * big one is wider and has a traffic cone on its far edge. A small pool
+     * is reused: the next 4 holes of the leg and up to 3 just passed. */
+    {
+      const discGeo = new THREE.CylinderGeometry(1, 1, 1, 20);
+      const rimM = mat('#8d867b'), pitM = mat('#2b2622'), deepM = mat('#15110e');
+      const coneM = mat('#ff7a2a'), bandM = mat('#ffffff');
+      const coneGeo = new THREE.ConeGeometry(1, 1, 14);
+      for (let i = 0; i < 7; i++) {
+        const g = new THREE.Group();
+        const rim = new THREE.Mesh(discGeo, rimM); rim.scale.set(19, 0.4, 24); rim.position.y = 0.3; g.add(rim);
+        const pit = new THREE.Mesh(discGeo, pitM); pit.scale.set(15.5, 0.4, 20); pit.position.y = 0.55; g.add(pit);
+        const deep = new THREE.Mesh(discGeo, deepM); deep.scale.set(9.5, 0.4, 12.5); deep.position.set(1.5, 0.8, -1); g.add(deep);
+        for (let k = 0; k < 5; k++) { // asphalt chips around the rim
+          const c = new THREE.Mesh(boxGeo, rimM), ang = k * 1.31 + 0.4;
+          c.scale.set(4.2, 1.2, 3.2); c.rotation.y = ang;
+          c.position.set(Math.cos(ang) * 21, 0.7, Math.sin(ang) * 26); g.add(c);
+        }
+        const cone = new THREE.Group();
+        const cb = new THREE.Mesh(coneGeo, coneM); cb.scale.set(5.5, 18, 5.5); cb.position.y = 9; cone.add(cb);
+        const band = new THREE.Mesh(cylGeo, bandM); band.scale.set(3.6, 3, 3.6); band.position.y = 10.5; cone.add(band);
+        const foot = new THREE.Mesh(boxGeo, coneM); foot.scale.set(11, 1.6, 11); foot.position.y = 0.8; cone.add(foot);
+        cone.position.set(4, 0, -30); g.add(cone);
+        g.userData.cone = cone;
+        g.visible = false; roadG.add(g); holePool.push(g);
+      }
+    }
     /* centre dashes + zebra crossings (instanced, scroll with the road) */
     dashesInst = new THREE.InstancedMesh(boxGeo, mat('#f4f6fa'), 30);
     dashesInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -2055,7 +2075,7 @@ window.R3D = (function () {
     syncDebris();
     syncParticles();
     syncTelegraph();
-    syncBump();
+    syncHoles();
     updateEnvironment(dt);
     updateCamera(dt);
     renderer.render(scene, camera);
@@ -2093,7 +2113,7 @@ window.R3D = (function () {
     for (const w of trailerWheels) w.rotation.z -= dDist / 16;
     /* suspension bob + road rumble */
     const bob = Math.sin(t * 11) * 1.3 + Math.sin(t * 23) * 0.5;
-    bikeBody.position.y = bob - (SIM.bumpKick || 0) * 3;
+    bikeBody.position.y = bob - (SIM.bumpKick || 0) * 3 - holeDip;
     bikeBody.rotation.z = -(lean * 0.15 + leanIn * 0.12);
     /* front steer wobble (procedural wheels only — GLB bike is a single mesh) */
     if (wheels[1]) wheels[1].rotation.y = Math.sin(t * 5) * 0.06;
@@ -2804,15 +2824,33 @@ window.R3D = (function () {
   function rnd(a, b) { return a + Math.random() * (b - a); }
   function wrap(v, m) { return ((v % m) + m) % m; }
 
-  /* ------------------- telegraphed road bump prop --------------------- */
-  function syncBump() {
-    const on = !!(bumpG && SIM.running && !SIM.over && SIM.bumpWarn > 0);
-    bumpG.visible = on;
-    if (!on) return;
-    /* road-fixed: approaches at the road rate, arrives under the rig at 0 */
-    bumpG.position.set(40 + 14 * SIM.speed * SIM.bumpWarn, 0, 0);
-    const near = SIM.bumpWarn < 0.35 ? 1 + Math.sin(SIM.t * 26) * 0.06 : 1;
-    bumpG.scale.setScalar(near);
+  /* ------------------------- pothole props --------------------------- */
+  /* road-fixed: each planned hole sits at its distance ahead of the trailer
+   * wheels and scrolls in with the road; it rolls under the bike's wheels
+   * first (a small dip), reaches the trailer wheels (HOLE_HIT_X) as the jolt
+   * fires, and stays drawn as it scrolls off behind. */
+  function placeHole(g, h, pos) {
+    const x = HOLE_HIT_X + 14 * (h.at - pos);
+    g.visible = x > -700 && x < 1100;
+    if (!g.visible) return;
+    g.position.set(x, 0, 0);
+    const s = h.big ? 1.45 : 1;
+    g.scale.set(s, 1, s);
+    g.userData.cone.visible = h.big;
+    for (const wx of [116, 40]) if (Math.abs(x - wx) < 10 * s) holeDip = Math.max(holeDip, h.big ? 2.4 : 1.6);
+  }
+  function syncHoles() {
+    const r = SIM.route;
+    const on = !!(r && SIM.running && !SIM.over && r.phase === 'ride' && r.holes);
+    const pos = on ? r.legLen - r.legLeft : 0;
+    holeDip = 0;
+    let k = 0;
+    if (on) {
+      for (let i = 0; i < r.holes.length && i < 4; i++) placeHole(holePool[k++], r.holes[i], pos);
+      const past = r.passed || [];
+      for (let i = 0; i < past.length && k < holePool.length; i++) placeHole(holePool[k++], past[i], pos);
+    }
+    for (; k < holePool.length; k++) holePool[k].visible = false;
   }
 
   /* ----------------------------- camera ------------------------------- */

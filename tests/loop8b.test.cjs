@@ -224,7 +224,7 @@ function setup(types) {
   const g = makeGame({ seed: 5 }); g.api.start(); g.step(0.5);
   g.sandbox.makeRequest = () => ({ kind: 'crates', n: 99 }); g.G.route.request = g.sandbox.makeRequest();
   if (types) g.G.stack = types.map(crate);
-  g.G.angle = 0; g.G.omega = 0; g.G.bumpTimer = 99; g.G.bumpWarn = 0;
+  g.G.angle = 0; g.G.omega = 0; g.G.noHoles = true; g.G.bumpWarn = 0;
   return g;
 }
 
@@ -233,11 +233,11 @@ test('a delivery sets the happy mood; it wears off by itself', () => {
   assert.ok(!g.G.mood || g.G.mood.t <= 0);
   g.G.route.legLeft = 0.01; g.step(1 / 60);
   let t = 0;
-  while (g.G.route.phase !== 'done' && t < 20) { g.step(1 / 30, () => { g.G.bumpTimer = 99; g.G.angle = 0; g.G.omega = 0; }); t += 1 / 30; }
+  while (g.G.route.phase !== 'done' && t < 20) { g.step(1 / 30, () => { g.G.noHoles = true; g.G.angle = 0; g.G.omega = 0; }); t += 1 / 30; }
   assert.strictEqual(g.G.route.phase, 'done');
   assert.strictEqual(g.G.mood.k, 'happy');
   assert.strictEqual(R.riderMood(g.G), 'happy');
-  g.step(3, () => { g.G.bumpTimer = 99; g.G.angle = 0; g.G.omega = 0; });
+  g.step(3, () => { g.G.noHoles = true; g.G.angle = 0; g.G.omega = 0; });
   assert.ok(g.G.mood.t <= 0, 'timer ran out');
   assert.strictEqual(R.riderMood(g.G), 'ride');
 });

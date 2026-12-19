@@ -11,13 +11,13 @@ function test(name, fn) {
 }
 const VAL = { standard: 10, fragile: 20, icecream: 15, balloon: 30, explosive: 50 };
 function crate(type, extra) { return Object.assign({ type, value: VAL[type], offset: 0, frozen: false, squash: 0, bob: 0 }, extra || {}); }
-const calm = g => () => { g.G.bumpTimer = 99; g.G.bumpWarn = 0; };
+const calm = g => () => { g.G.noHoles = true; g.G.bumpWarn = 0; };
 /* req: the request every stop asks while the test runs */
 function setup(types, req, seed) {
   const g = makeGame({ seed: seed || 5 }); g.api.start(); g.step(0.5);
   if (req) { g.sandbox.makeRequest = () => Object.assign({}, req); g.G.route.request = g.sandbox.makeRequest(); }
   if (types) g.G.stack = types.map(t => typeof t === 'string' ? crate(t) : t);
-  g.G.angle = 0; g.G.omega = 0; g.G.bumpTimer = 99; g.G.bumpWarn = 0;
+  g.G.angle = 0; g.G.omega = 0; g.G.noHoles = true; g.G.bumpWarn = 0;
   g.G.rival.count = 1000; // keep the +200 pass bonus out of the numbers
   g.G.parcel = null; g.G.incoming = 9;
   return g;
