@@ -485,8 +485,8 @@ function hitHole(h, n, u) {
  * cut hint comes back at a later hole. */
 function holeHint() {
   const r = G.route, h = r && r.phase === 'ride' ? r.holes[0] : null;
-  if (!h || G.bumpWarn > ROUTE.holeLead || G.hint) return; // never cuts a hint on screen
-  const k = G.bumpBig && !SEEN.has('bighole') ? 'bighole' : !SEEN.has('hole') ? 'hole' : null;
+  if (!h || G.holeWarn > ROUTE.holeLead || G.hint) return; // never cuts a hint on screen
+  const k = h.big && !SEEN.has('bighole') ? 'bighole' : !SEEN.has('hole') ? 'hole' : null;
   if (!k) return;
   if (k === 'bighole') showHint('BIG POTHOLE! CRACKS FRAGILE', '#ff9a6a', 2.6);
   else showHint('POTHOLE! LEAN AGAINST IT', '#ffd447', 2.6);
@@ -530,7 +530,7 @@ const G = {
   debris: [],            // falling parcels
   camOff: 0, shakeT: 0, shakeMag: 0,
   freezeClumps: 0, detachCd: 0,
-  bumpWarn: 0, bumpKick: 0, bumpBig: false, holeSoon: 0, holeDir: 0,
+  holeWarn: 0, bumpKick: 0, holeBig: false, holeBehindBig: false, holeSoon: 0, holeDir: 0,
   noHoles: false,          // automation hook: no potholes (tests that need a calm road)
   t: 0, fps: 60, milestone: 500,
   nextForced: null,
@@ -755,7 +755,7 @@ function resetRun() {
   G.hold = nextParcel(); G.preview = nextParcel();
   G.stack = [{ type: 'standard', value: 10, offset: 0, frozen: false, squash: 0, bob: 0 }];
   G.debris.length = 0; G.camOff = 0; G.shakeT = 0; G.freezeClumps = 0; G.detachCd = 0;
-  G.bumpWarn = 0; G.bumpKick = 0; G.bumpBig = false; G.holeSoon = 0; G.holeDir = 0;
+  G.holeWarn = 0; G.bumpKick = 0; G.holeBig = false; G.holeBehindBig = false; G.holeSoon = 0; G.holeDir = 0;
   G.milestone = 500; G.nextForced = null; G.refuseLeft = REFUSE_MAX;
   G.route = { stop: 0, rep: ROUTE.rep, legLen: 0, legLeft: 0, customer: '', phase: 'ride', t: 0,
     countI: 0, sum: 0, total: 0, failed: false, delivered: 0, carry: 0, carried: 0,
@@ -1027,7 +1027,7 @@ function legRideTime(len, v0) {
   const top = legSpeed(), dt = 1 / 30, k = 1 - Math.exp(-1.5 * dt);
   let t = 0, d = 0, v = v0 || 0;
   while (d < len && t < 300) {
-    v = lerp(v, top * rampFrac(d / len), k);
+    v = lerp(v, top * rampFrac(d / len, ROUTE.rampStart), k); // timed from a stop: the ramp starts at 55%
     d += v * dt; t += dt;
   }
   return t;
@@ -1695,7 +1695,7 @@ function update(dt) {
     // stopped at a customer: no holes, the tower settles while it is counted
     const rr = G.route;
     if (rr.phase !== 'ride') {
-      G.bumpWarn = 0; G.holeSoon = 0; G.bumpBig = false; G.holeDir = 0;
+      G.holeWarn = 0; G.holeSoon = 0; G.holeBig = false; G.holeBehindBig = false; G.holeDir = 0;
       G.omega *= Math.exp(-6 * dt); G.angle *= Math.exp(-3 * dt);
     } else {
       if (G.noHoles) rr.holes.length = 0;
@@ -1707,13 +1707,18 @@ function update(dt) {
       }
       while (rr.passed.length && (rr.passed.length > 3 || pos - rr.passed[0].at > 40)) rr.passed.shift();
       const h = rr.holes[0];
+      // seconds until the wheel reaches a hole: from the planned time (the ride
+      // follows the plan, so this holds while the bike still pulls away after a
+      // stop); distance / speed only under a debug speedOverride or for a hole
+      // placed by hand without a planned time (tests)
       const sp = Math.max(0.5, G.speed);
-      G.bumpWarn = h ? (h.at - pos) / sp : 0; // seconds to the wheel
+      const eta = q => G.speedOverride !== null || q.t === undefined ? (q.at - pos) / sp : Math.max(0.001, q.t - rr.t);
+      G.holeWarn = h ? eta(h) : 0;
       // holes inside the warning window: the icon stays up while any is, so a
       // hole close behind another still gets the full warning
-      let soon = 0, big = false;
-      for (const q of rr.holes) { if ((q.at - pos) / sp > ROUTE.holeLead) break; soon++; big = big || q.big; }
-      G.holeSoon = soon; G.bumpBig = big; G.holeDir = h ? h.dir : 0;
+      let soon = 0, behindBig = false;
+      for (const q of rr.holes) { if (eta(q) > ROUTE.holeLead) break; if (soon++) behindBig = behindBig || q.big; }
+      G.holeSoon = soon; G.holeBig = !!(h && h.big); G.holeBehindBig = behindBig; G.holeDir = h ? h.dir : 0;
     }
     G.bumpKick = Math.max(0, G.bumpKick - dt * 4);
     G.omega = clamp(G.omega, -3, 3);
@@ -1998,11 +2003,11 @@ function holeWarnY() {
   return clamp(gy - 50, VH * 0.45, badgeToastRect(VW, 0).y - 30);
 }
 function drawHoleWarn() {
-  const r = G.route, tt = G.bumpWarn, two = G.holeSoon >= 2;
+  const r = G.route, tt = G.holeWarn, two = G.holeSoon >= 2;
   if (!r || r.phase !== 'ride' || G.over || !(tt > 0) || tt > ROUTE.holeLead) return;
   const a = (two ? 1 : clamp(tt / 0.3, 0, 1)) * clamp((ROUTE.holeLead - tt) / 0.15, 0, 1);
   if (a <= 0) return;
-  const big = G.bumpBig, x = VW - 34, y = holeWarnY(), dir = G.holeDir || 1;
+  const big = G.holeBig, x = VW - 34, y = holeWarnY(), dir = G.holeDir || 1;
   const col = big ? '#ff8a4a' : '#ffd447';
   const pulse = 1 + 0.08 * Math.sin(G.t * (10 + (ROUTE.holeLead - tt) * 14));
   cx2.save();
@@ -2025,10 +2030,10 @@ function drawHoleWarn() {
     cx2.beginPath(); cx2.moveTo(20, 1); cx2.lineTo(24.5, 17); cx2.lineTo(15.5, 17); cx2.closePath(); cx2.fill();
     cx2.fillStyle = '#ffffff'; cx2.fillRect(17.4, 8, 5.2, 2.2);
   }
-  if (two) { // a second hole close behind: a smaller dish on the left
+  if (two) { // a second hole close behind: a smaller dish on the left, orange if it is big
     cx2.fillStyle = '#1a1512';
     cx2.beginPath(); cx2.ellipse(-19, 15, 6, 2.6, 0, 0, Math.PI * 2); cx2.fill();
-    cx2.strokeStyle = col; cx2.lineWidth = 1.5; cx2.stroke();
+    cx2.strokeStyle = G.holeBehindBig ? '#ff8a4a' : col; cx2.lineWidth = 1.5; cx2.stroke();
   }
   cx2.restore();
 }
@@ -2597,7 +2602,7 @@ const api = {
       muted: AUDIO.muted,
       webgl: !!(window.R3D && R3D.ok),
       lastPopup: G.lastPop || null,
-      bumpWarn: +G.bumpWarn.toFixed(2),
+      holeWarn: +G.holeWarn.toFixed(2),
       bumpKick: +G.bumpKick.toFixed(2),
       holes: G.route ? G.route.holes.length : 0, holeSoon: G.holeSoon, holeDir: G.holeDir,
       clumps: G.freezeClumps,

@@ -783,18 +783,19 @@ window.R3D = (function () {
      * is reused: the next 4 holes of the leg and up to 3 just passed. */
     {
       const discGeo = new THREE.CylinderGeometry(1, 1, 1, 20);
-      const rimM = mat('#8d867b'), pitM = mat('#2b2622'), deepM = mat('#15110e');
+      const rimM = mat('#d6ccb6'), pitM = mat('#2b2622'), deepM = mat('#15110e'); // light broken rim: reads on the asphalt
       const coneM = mat('#ff7a2a'), bandM = mat('#ffffff');
       const coneGeo = new THREE.ConeGeometry(1, 1, 14);
       for (let i = 0; i < 7; i++) {
         const g = new THREE.Group();
-        const rim = new THREE.Mesh(discGeo, rimM); rim.scale.set(19, 0.4, 24); rim.position.y = 0.3; g.add(rim);
-        const pit = new THREE.Mesh(discGeo, pitM); pit.scale.set(15.5, 0.4, 20); pit.position.y = 0.55; g.add(pit);
-        const deep = new THREE.Mesh(discGeo, deepM); deep.scale.set(9.5, 0.4, 12.5); deep.position.set(1.5, 0.8, -1); g.add(deep);
+        /* drawn above the zebra stripes (box tops at y 1.55) so a crossing never covers a hole */
+        const rim = new THREE.Mesh(discGeo, rimM); rim.scale.set(20, 0.4, 25); rim.position.y = 1.8; g.add(rim);
+        const pit = new THREE.Mesh(discGeo, pitM); pit.scale.set(15.5, 0.4, 20); pit.position.y = 2.05; g.add(pit);
+        const deep = new THREE.Mesh(discGeo, deepM); deep.scale.set(9.5, 0.4, 12.5); deep.position.set(1.5, 2.3, -1); g.add(deep);
         for (let k = 0; k < 5; k++) { // asphalt chips around the rim
           const c = new THREE.Mesh(boxGeo, rimM), ang = k * 1.31 + 0.4;
           c.scale.set(4.2, 1.2, 3.2); c.rotation.y = ang;
-          c.position.set(Math.cos(ang) * 21, 0.7, Math.sin(ang) * 26); g.add(c);
+          c.position.set(Math.cos(ang) * 22, 2.1, Math.sin(ang) * 27); g.add(c);
         }
         const cone = new THREE.Group();
         const cb = new THREE.Mesh(coneGeo, coneM); cb.scale.set(5.5, 18, 5.5); cb.position.y = 9; cone.add(cb);

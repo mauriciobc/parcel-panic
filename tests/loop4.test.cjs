@@ -16,7 +16,7 @@ function setup(types) {
   // a request nobody meets, so these numbers test the count alone (loop 6 tests requests)
   g.sandbox.makeRequest = () => ({ kind: 'crates', n: 99 }); g.G.route.request = g.sandbox.makeRequest();
   if (types) g.G.stack = types.map(t => typeof t === 'string' ? crate(t) : t);
-  g.G.angle = 0; g.G.omega = 0; g.G.noHoles = true; g.G.bumpWarn = 0;
+  g.G.angle = 0; g.G.omega = 0; g.G.noHoles = true; g.G.holeWarn = 0;
   return g;
 }
 /* ride to the stop and through the count; returns bonus gained by delivery */

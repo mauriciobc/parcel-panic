@@ -10,13 +10,13 @@ function test(name, fn) {
 }
 const VAL = { standard: 10, fragile: 20, icecream: 15, balloon: 30, explosive: 50 };
 function crate(type, extra) { return Object.assign({ type, value: VAL[type], offset: 0, frozen: false, squash: 0, bob: 0 }, extra || {}); }
-const calm = g => () => { g.G.noHoles = true; g.G.bumpWarn = 0; };
+const calm = g => () => { g.G.noHoles = true; g.G.holeWarn = 0; };
 function setup(types) {
   const g = makeGame({ seed: 5 }); g.api.start(); g.step(0.5);
   // a request nobody meets, so these numbers test the count alone (loop 6 tests requests)
   g.sandbox.makeRequest = () => ({ kind: 'crates', n: 99 }); g.G.route.request = g.sandbox.makeRequest();
   if (types) g.G.stack = types.map(t => typeof t === 'string' ? crate(t) : t);
-  g.G.angle = 0; g.G.omega = 0; g.G.noHoles = true; g.G.bumpWarn = 0;
+  g.G.angle = 0; g.G.omega = 0; g.G.noHoles = true; g.G.holeWarn = 0;
   g.G.rival.count = 1000; // keep the +200 pass bonus out of the numbers
   g.G.parcel = null; g.G.incoming = 9; // nothing new lands during the test
   return g;
@@ -244,7 +244,7 @@ test('a leg started mid-ride (failed delivery on the road) is as long as one fro
 
 test('a failed delivery on the road does not brake the bike: the new leg keeps its pace', () => {
   const g = makeGame({ seed: 6 }); g.api.start();
-  const T = g.T, calm = () => { g.G.noHoles = true; g.G.bumpWarn = 0; g.G.angle = 0; g.G.omega = 0; };
+  const T = g.T, calm = () => { g.G.noHoles = true; g.G.holeWarn = 0; g.G.angle = 0; g.G.omega = 0; };
   for (const stop of [4, 12]) {
     g.G.route.stop = stop; g.G.speed = 0; T.newLeg();           // stop 5 / 13, at full speed
     const top = T.legSpeed(); g.G.speed = top;
@@ -265,7 +265,7 @@ test('the speed ramps from 55% at the pull-away to the top speed at 80% of the l
   assert.ok(Math.abs(T.legSpeedAt(0.8) - top) < 1e-9 && Math.abs(T.legSpeedAt(1) - top) < 1e-9);
   for (let p = 0; p < 0.8; p += 0.05) assert.ok(T.legSpeedAt(p + 0.05) >= T.legSpeedAt(p), 'never slows on the way');
   // in play: slow early, at the top speed near the stop
-  const r = g.G.route, calm = () => { g.G.noHoles = true; g.G.bumpWarn = 0; g.G.angle = 0; g.G.omega = 0; };
+  const r = g.G.route, calm = () => { g.G.noHoles = true; g.G.holeWarn = 0; g.G.angle = 0; g.G.omega = 0; };
   g.step(3, calm);
   assert.ok(g.G.speed < 0.7 * top, 'early: ' + g.G.speed.toFixed(2));
   assert.ok(g.G.rampP > 0 && g.G.rampP < 0.3, 'ramp share early: ' + g.G.rampP);

@@ -12,7 +12,7 @@ function crate(type, extra) { return Object.assign({ type, value: { standard: 10
 function setup(n) {
   const g = makeGame({ seed: 3 }); g.api.start(); g.step(1.2);
   g.G.stack = Array.from({ length: n }, () => crate('standard'));
-  g.G.angle = 0; g.G.omega = 0; g.G.noHoles = true; g.G.bumpWarn = 0;
+  g.G.angle = 0; g.G.omega = 0; g.G.noHoles = true; g.G.holeWarn = 0;
   return g;
 }
 /* land a crate at `share` of half width from the drawn centre */

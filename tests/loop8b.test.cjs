@@ -224,7 +224,7 @@ function setup(types) {
   const g = makeGame({ seed: 5 }); g.api.start(); g.step(0.5);
   g.sandbox.makeRequest = () => ({ kind: 'crates', n: 99 }); g.G.route.request = g.sandbox.makeRequest();
   if (types) g.G.stack = types.map(crate);
-  g.G.angle = 0; g.G.omega = 0; g.G.noHoles = true; g.G.bumpWarn = 0;
+  g.G.angle = 0; g.G.omega = 0; g.G.noHoles = true; g.G.holeWarn = 0;
   return g;
 }
 

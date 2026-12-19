@@ -97,7 +97,7 @@ test('the jolt fires when the wheel reaches the hole, after the full warning', (
     const pos = r.legLen - r.legLeft;
     r.holes.forEach((h, i) => {
       const idx = 2 - r.holes.length + i;
-      if ((h.at - pos) / g.G.speed <= g.T.ROUTE.holeLead && g.G.bumpWarn > 0) warned[idx] += 1 / 60;
+      if ((h.at - pos) / g.G.speed <= g.T.ROUTE.holeLead && g.G.holeWarn > 0) warned[idx] += 1 / 60;
     });
     if (r.holes.length < prevLen) { hitAt.push(pos); assert.ok(g.G.bumpKick > 0.9); }
     prevLen = r.holes.length;
@@ -113,7 +113,7 @@ test('the edge icon stays up for a second hole close behind the first', () => {
   for (let t = 0; t < 4; t += 1 / 60) {
     g.step(1 / 60, quiet(g));
     if (g.G.holeSoon >= 2) sawTwo = true;
-    if (g.G.route.holes.length === 1 && !(g.G.bumpWarn > 0)) gap++;
+    if (g.G.route.holes.length === 1 && !(g.G.holeWarn > 0)) gap++;
   }
   assert.ok(sawTwo);
   assert.strictEqual(gap, 0);
@@ -193,7 +193,7 @@ test('no holes while stopped; a new leg plans its own; the noHoles hook clears t
   const first = g.G.route.holes.slice();
   g.G.route.legLeft = 0.01; g.step(0.5);
   assert.notStrictEqual(g.G.route.phase, 'ride');
-  assert.strictEqual(g.G.bumpWarn, 0);
+  assert.strictEqual(g.G.holeWarn, 0);
   g.T.newLeg();
   assert.notDeepStrictEqual(g.G.route.holes, first);
   g.G.noHoles = true; g.step(1 / 30);
@@ -295,7 +295,7 @@ test('countering the shown push just before the jolt keeps the tower calmer than
     for (let t = 0; t < 5; t += 1 / 60) {
       g.step(1 / 60, quiet(g));
       if (hitT === null && !r.holes.length) hitT = t;
-      const pre = early && hitT === null && g.G.bumpWarn > 0 && g.G.bumpWarn < 0.2;
+      const pre = early && hitT === null && g.G.holeWarn > 0 && g.G.holeWarn < 0.2;
       if (pre) press(g.G.holeDir); // the lean that counters a push to that side (as after a jolt)
       else if (hitT !== null && t - hitT >= 0.35) {
         const a = g.G.angle, w = g.G.omega;
@@ -311,12 +311,51 @@ test('countering the shown push just before the jolt keeps the tower calmer than
   assert.ok(early < late * 0.8, 'early ' + early.toFixed(3) + ' vs late ' + late.toFixed(3));
 });
 
+test('the first hole after a stop is warned the full 1.6 s while the bike still pulls away', () => {
+  for (const stop of [2, 6, 11]) {
+    const g = atStop(stop, 5);
+    g.G.stack = Array.from({ length: 4 }, () => crate('standard'));
+    const r = g.G.route, first = r.holes[0];
+    assert.ok(first && g.G.speed === 0, 'leaves from a standstill');
+    let shownAt = null, t = 0;
+    while (r.holes[0] === first && t < 20) {
+      g.step(1 / 60, () => { quiet(g)(); g.G.angle = 0; g.G.omega = 0; });
+      t += 1 / 60;
+      if (shownAt === null && g.G.holeWarn > 0 && g.G.holeWarn <= g.T.ROUTE.holeLead) shownAt = t;
+    }
+    const lead = t - shownAt;
+    assert.ok(lead >= 1.55 && lead <= 1.65, 'stop ' + stop + ': warned ' + lead.toFixed(2) + ' s ahead');
+  }
+});
+
+test('the icon is big only for a big next hole; a big one behind shows on the second dish', () => {
+  const g = road(8, 13, [{ at: 20, big: false }, { at: 20 + 1.3 * 14, big: true }]);
+  g.G.hint = null;
+  let both = false;
+  while (g.G.route.holes.length === 2) {
+    g.step(1 / 60, quiet(g));
+    if (g.G.holeSoon >= 2) {
+      both = true;
+      assert.strictEqual(g.G.holeBig, false);
+      assert.strictEqual(g.G.holeBehindBig, true);
+      assert.ok(!g.G.hint || !/BIG POTHOLE/.test(g.G.hint.txt), 'no big lesson for a small next hole');
+    }
+  }
+  assert.ok(both);
+  g.step(1 / 60, quiet(g));
+  assert.strictEqual(g.G.holeBig, true);
+});
+
 test('render3d draws each planned hole on the road, reaching the wheel as it hits', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'render3d.js'), 'utf8');
   assert.ok(/function syncHoles\(\)/.test(src) && /syncHoles\(\);/.test(src));
   assert.ok(/const x = HOLE_HIT_X \+ 14 \* \(h\.at - pos\)/.test(src), 'hole at the trailer wheels when it hits');
   assert.ok(/HOLE_HIT_X = -41/.test(src) && /for \(const wx of \[-24, -58\]\)/.test(src), 'trailer wheels at x -24 and -58');
   assert.ok(/r\.passed/.test(src), 'passed holes stay drawn');
+  // zebra stripes are boxes 2 high at y 0.55 (top 1.55): the hole's parts sit above them
+  assert.ok(/M4\.makeScale\(30, 2, 692\);\s*M4\.setPosition\(base \+ j \* 60 - 210, 0\.55, -234\)/.test(src), 'zebra stripe height');
+  const ys = [...src.matchAll(/(?:rim|pit)\.position\.y = ([0-9.]+)/g)].map(m => +m[1]);
+  assert.ok(ys.length === 2 && ys.every(y => y - 0.2 > 1.55), 'hole drawn above the crossing: ' + ys);
   assert.ok(!/bumpG/.test(src), 'old bump hump removed');
 });
 
