@@ -2812,6 +2812,7 @@ window.R3D = (function () {
   const SUN_LOOK_Y = 150;  // camera look height at the start; the sun rises above it
   const lookT = new THREE.Vector3();
   let punchFov = 50;
+  let fastFov = 0;             // eased 0..1 share of the speed-ramp FOV widening
   let pitchBias = 0;           // keeps the rig base pinned near y=688 at lock
   function updateCamera(dt) {
     const n = SIM.stack.length;
@@ -2891,6 +2892,13 @@ window.R3D = (function () {
     dirLight.position.set(look.x + 140, 980 + sunUp, 110);
     dirLight.target.position.set(look.x, 20 + sunUp, 40);
     dirLight.shadow.camera.updateProjectionMatrix();
+    /* speed ramp: the view widens up to +3 deg over the last stretch of a ride
+     * (top speed, from 80% of the leg), eased in and out so it never jumps.
+     * Applied after the compression and base-pin measurements above, so the
+     * tower framing is always measured at the normal FOV. */
+    const fastT = clamp(((SIM.rampP || 0) - 0.8) / 0.1, 0, 1);
+    fastFov = lerp(fastFov, fastT, 1 - Math.exp(-3 * (dt || 0.016)));
+    if (fastFov > 0.002) { camera.fov = punchFov + 3 * fastFov; camera.updateProjectionMatrix(); }
   }
 
   /* -------------------------- public API ------------------------------ */
