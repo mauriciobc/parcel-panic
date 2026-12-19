@@ -99,12 +99,15 @@ test('a slow tap (500 ms) still drops; a resting thumb (700 ms) does not', () =>
   press(g, 200, 300, 700);
   assert.ok(g.G.parcel);
 });
-test('sideways boundary: 15 px release drops, 18 px is a lean (no drop)', () => {
+test('sideways boundary: 15 px release drops; a quick 18 px wobble stays a tap; a held 18 px drag leans', () => {
   const g = makeGame({ seed: 2 }); g.api.start(); onClaw(g, 'standard');
   press(g, 215, 300, 120);
   assert.strictEqual(g.G.parcel, null);
   onClaw(g, 'standard');
-  press(g, 218, 300, 120);
+  press(g, 218, 300, 120); // quick jitter is a tap, not a silent lean
+  assert.strictEqual(g.G.parcel, null);
+  onClaw(g, 'standard');
+  press(g, 218, 300, 320); // held past the jitter window: a real lean, no drop
   assert.ok(g.G.parcel);
 });
 test('lean starts from zero past the dead zone (no jump)', () => {

@@ -3,14 +3,14 @@
 You are the critic. You did not build this. Fresh eyes, no sympathy.
 
 Inputs:
-- Our live build: http://127.0.0.1:8765/src/index.html (portrait 390x844; touch/mouse/keyboard; __game hooks for automation).
-- Our latest artifacts: rounds/CURRENT/ (screenshots 00-title.png … 05-restart.png, states.json, video/*.webm).
-- Bar: Tower Bloxx for Symbian (Digital Chocolate, 2005) — real footage ref/towerbloxx.webm, frames ref/frames/*.jpg, barsheets ref/barsheet1.jpg / barsheet2.jpg, native screenshot ref/archive-screenshot.png.
-- Blind pair for this round: rounds/ab/CURRENT/A.png and B.png (labels stripped; one is our build, one is the bar). Do NOT open rounds/ab/CURRENT/.map or inspect file metadata/paths to learn the mapping. Judge only the images.
+- Our live build: http://127.0.0.1:8765/src/index.html (portrait 390x844; touch/mouse/keyboard; __game hooks for automation; Node rules suite via `node tests/run.cjs`).
+- Screenshots/captures come from `shots/capture.mjs` (requires Playwright installed; no longer claims Playwright coverage in the Node suite).
+- Bar: Tower Bloxx Deluxe (Xbox 360 XBLA, 2009) as the primary bar; Tower Bloxx for Symbian (Digital Chocolate, 2005) as the one-input reference. External reference clips live outside this repo (see docs-brief.md); do not assume they are checked in.
+- Blind pairs: only if a pair artifact is supplied for the round; judge only the images.
 
 Do:
-1. Inspect A.png and B.png as a real critic of mobile arcade games: composition, readability, art direction, HUD clarity, promise of feel, 2000s-mobile-arcade punch. Pick which one is better AS A GAME, not which is prettier. Binary: "A" or "B". No ties, no 7/10s.
-2. Play our build. Use the existing harness: cd /home/mauriciobc/Documentos/Code/tower-runner && OUT=rounds/critic node shots/capture.mjs. Add your own Playwright taps/drags if useful. Actually judge the feel: tap-to-drop rhythm, wobble, lean response, imminent-collapse tension, parcel-type readability, reward feedback, restart loop. Compare directly against the real footage (watch/seek it; extract frames if helpful) — not against a description.
+1. If a blind pair is supplied, inspect A.png and B.png as a real critic of mobile arcade games: composition, readability, art direction, HUD clarity, promise of feel, 2000s-mobile-arcade punch. Pick which one is better AS A GAME, not which is prettier. Binary: "A" or "B". No ties, no 7/10s.
+2. Play our build. Use `node shots/capture.mjs` from this repo (requires Playwright; serve `src/` locally). Add your own Playwright taps/drags if useful. Actually judge the feel: tap-to-drop rhythm, wobble, lean response, imminent-collapse tension, parcel-type readability, reward feedback, restart loop. Compare directly against the reference footage if available — not against a description.
 3. If the build does not beat the bar on the judged dimension, name the single biggest remaining gap and the one concrete change that closes it. Be specific (mechanic/values/layout/art/feedback), not "more polish".
 4. Also report any hard defects: console errors, broken touch, unreadable HUD, dead game states, perf stutter.
 

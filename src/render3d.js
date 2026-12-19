@@ -12,6 +12,13 @@ window.R3D = (function () {
   const clamp = (v, a, b) => v < a ? a : (v > b ? b : v);
   const lerp = (a, b, t) => a + (b - a) * t;
   const TAU = Math.PI * 2;
+  function rr(c, x, y, w, h, r) {
+    c.beginPath();
+    c.moveTo(x + r, y);
+    c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r);
+    c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r);
+    c.closePath();
+  }
 
   const GROUND = 769;          // design y of ground at camOff 0
   const STACK_BASE = 49;       // world y of parcel level 0 bottom = deck top (769 - RACK_Y)
@@ -22,12 +29,18 @@ window.R3D = (function () {
    * levels stay at full scale; the route gauge carries the absolute count. */
   const T4 = 4;                // top levels kept at full parcel scale
   const DCAP = 930;            // farther pullback keeps more of the parcel tower in frame
-  const TOP_TGT = 125;         // screen y the carried-cluster top must clear
+  const TOP_TGT = 170;         // screen y the carried-cluster top must clear (below the HUD band)
   const BASE_TGT = 690;        // screen y anchor for the ground under the rig
   const RIV_FH = 42;           // rival floor height at full scale
   const DISP = { n: -1, F: 0, S: 0, STarget: null, K: 0, sTop: 1, sLow: 1, hCut: 0,
     spine: false, locked: false, gap: 110, head: 165, fallK: 0.6, carryX: 195 };
   let inited = false, ok = false, degraded = 0;
+  function viewW() { return SIM && SIM.view && SIM.view.VW ? SIM.view.VW : 390; }
+  function viewH() { return SIM && SIM.view && SIM.view.VH ? SIM.view.VH : 844; }
+  function viewS() { return SIM && SIM.view && SIM.view.S ? SIM.view.S : 1; }
+  let FLATQ = null;
+  let camSolveKey = '', camSolveHi = 0;
+  function topTargetY() { return Math.max(TOP_TGT, (SIM && SIM.hudTop ? SIM.hudTop : 14) + 156); }
   let renderer = null, scene = null, camera = null;
   let dirLight = null, hemi = null, rim = null;
   let W = 390, H = 844, DPR3 = 1, DS = 1, PX = 176;
@@ -131,21 +144,16 @@ window.R3D = (function () {
     const r = SIM.route;
     return r ? Math.max(0, r.legLen - r.legLeft) : 0;
   }
-  function profH(prof, m) {
-    if (!prof || !prof.length) return 0;
-    let h = 0;
-    for (const q of prof) { const b = Math.min(q.b, m); if (b > q.a) h += (b - q.a) * Math.tan(q.g); }
-    return h;
-  }
+  function profH(prof, m) { return TERRAIN.profH(prof, m); } // shared terrain module
   /* A new leg brings a new profile. So nothing pops (a failed delivery mid-ramp
    * starts a flat new leg at once; at a stop the next leg's first ramp would
    * appear ahead), the old profile keeps scrolling with the distance ridden
    * and the world blends from it to the new one over PP_BLEND s. */
   const PP_BLEND = 0.6;
   let ppCur = null, ppOld = null;   // { prof, pos0, dist0 } and the blend start time
-  function relH(st, x) {           // world height at x for profile state st, relative to x 0
+  function relH(st, x) {           // world height at x for profile state st, relative to x 0 (shared terrain)
     const pos = st.pos0 + (SIM.dist - st.dist0);
-    return 14 * (profH(st.prof, pos + (x + 41) / 14) - profH(st.prof, pos + 41 / 14));
+    return TERRAIN.relH(st.prof, pos, x);
   }
   function ppK() { return ppOld ? clamp((SIM.t - ppOld.t0) / PP_BLEND, 0, 1) : 1; }
   /* the height of the bent world at world x, relative to the road under the rig (x 0) */
@@ -160,7 +168,7 @@ window.R3D = (function () {
   function addBreaks(st) {
     const pos = st.pos0 + (SIM.dist - st.dist0);
     for (const q of st.prof) for (const m of [q.a, q.b]) {
-      const x = (m - pos) * 14 - 41;
+      const x = TERRAIN.worldX(m, pos);
       if (x > -1600 && x < 2600) ppXs.push(x);
     }
   }
@@ -262,7 +270,6 @@ window.R3D = (function () {
   let closeK = 0, countK = 0, headTurn = 0, headDroop = 0; // eased 0..1 stop-camera / head weights
   let customBikeRoot = null, customRiderRoot = null;
   let stackRoot, teleGood, telePerf, tickA, tickB, strapA, strapB, strapF;
-  let spineG = null, spineBody = null, spineTex = null;
   let droneG, droneBody, droneRotors = [], droneClaw, droneRope, droneBeam, droneCarry;
   let droneSlingL, droneSlingR, droneRim = null, droneTint = null, droneTag = null;
   const holePool = [];   // pothole props on the road (loop P3)
@@ -497,6 +504,52 @@ window.R3D = (function () {
     }
     return m;
   }
+  /* one vertex-coloured material + one coloured box per type: body and lid are
+   * a single draw each instead of a 6-material array (12 draws per crate) */
+  let crateVMat = null;
+  const crateGeos = new Map();
+  function crateVertexMat() {
+    if (!crateVMat) {
+      crateVMat = new THREE.MeshLambertMaterial({ vertexColors: true, color: 0xffffff });
+      crateVMat.emissive = new THREE.Color(0x222222);
+    }
+    return crateVMat;
+  }
+  function crateVGeo(type) {
+    let geo = crateGeos.get(type);
+    if (geo) return geo;
+    const d = PDIM[type];
+    geo = new THREE.BoxGeometry(1, 1, 1);
+    const pos = geo.attributes.position, nor = geo.attributes.normal;
+    const arr = new Float32Array(pos.count * 3), c = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      const nx = nor.getX(i), ny = nor.getY(i), nz = nor.getZ(i);
+      c.set(ny > 0.5 ? d.top : nz > 0.5 ? d.front : d.side);
+      arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+    crateGeos.set(type, geo);
+    return geo;
+  }
+  const zebraMats = new Map();
+  function zebraMaterial(k) {
+    const key = Math.round(k.w);
+    let m = zebraMats.get(key);
+    if (!m) {
+      const map = zebraTexture().clone(); map.needsUpdate = true;
+      map.repeat.set(Math.max(1, Math.round(k.w / 9)), 1);
+      m = new THREE.MeshLambertMaterial({ map });
+      zebraMats.set(key, m);
+    }
+    return m;
+  }
+  let frostGlowMat = null;
+  function frostGlowMaterial() {
+    if (!frostGlowMat) frostGlowMat = new THREE.MeshBasicMaterial({
+      color: '#4fc8ff', side: THREE.BackSide, transparent: true, opacity: 0.9, depthWrite: false,
+      blending: THREE.AdditiveBlending });
+    return frostGlowMat;
+  }
   let seamMat = null;
   function seamMatOf() {
     if (!seamMat) seamMat = new THREE.MeshBasicMaterial({ color: CRATE.ink });
@@ -562,23 +615,6 @@ window.R3D = (function () {
     if ('colorSpace' in frostTex) frostTex.colorSpace = THREE.SRGBColorSpace; else frostTex.encoding = THREE.sRGBEncoding;
     return frostTex;
   }
-  /* compressed-spine column texture: cardboard bands with tape + route label */
-  function spineTexture() {
-    const cv = document.createElement('canvas'); cv.width = 64; cv.height = 64;
-    const g = cv.getContext('2d');
-    g.fillStyle = '#e09a44'; g.fillRect(0, 0, 64, 64);
-    const lg = g.createLinearGradient(0, 0, 64, 0);
-    lg.addColorStop(0, 'rgba(255,255,255,0.30)'); lg.addColorStop(0.3, 'rgba(255,255,255,0)');
-    lg.addColorStop(1, 'rgba(60,30,10,0.38)');
-    g.fillStyle = lg; g.fillRect(0, 0, 64, 64);
-    g.fillStyle = 'rgba(255,244,220,0.85)'; g.fillRect(0, 0, 64, 5);
-    g.fillStyle = 'rgba(70,40,15,0.55)'; g.fillRect(24, 12, 15, 8);
-    g.strokeStyle = 'rgba(70,40,15,0.7)'; g.lineWidth = 3; g.strokeRect(1, 1, 62, 62);
-    const t = new THREE.CanvasTexture(cv);
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    if ('colorSpace' in t) t.colorSpace = THREE.SRGBColorSpace; else t.encoding = THREE.sRGBEncoding;
-    return t;
-  }
   /* NEXT tag sprite: rides above the carried parcel during a delivery */
   let nextTagTex = null;
   function nextTagTexture() {
@@ -605,11 +641,11 @@ window.R3D = (function () {
   function buildParcel(type) {
     const g = new THREE.Group();
     const d = PDIM[type], C = CRATE, k = crateGeom(type);
-    const sideM = crateMat(d.side), frontM = crateMat(d.front), topM = crateMat(d.top);
-    const body = new THREE.Mesh(boxGeo, [sideM, sideM, topM, sideM, frontM, sideM]);
+    const vmat = crateVertexMat(), vgeo = crateVGeo(type);
+    const body = new THREE.Mesh(vgeo, vmat);
     body.scale.set(k.w, k.bodyH, k.d); body.position.y = k.bodyY;
     body.castShadow = true; body.receiveShadow = true;
-    const lid = new THREE.Mesh(boxGeo, [sideM, sideM, topM, sideM, frontM, sideM]);
+    const lid = new THREE.Mesh(vgeo, vmat);
     lid.scale.set(k.lidW, C.lidH, k.lidD); lid.position.y = k.lidY;
     lid.castShadow = true; lid.receiveShadow = true;
     /* type reads from face colour + thicker lid — no inkHull soup */
@@ -675,10 +711,7 @@ window.R3D = (function () {
     crack.visible = false; g.add(crack);
     g.userData.crack = crack;
     /* insulated: yellow-black zebra band just under the lid; defused: blue band */
-    const zt = zebraTexture();
-    const band = new THREE.Mesh(boxGeo, new THREE.MeshLambertMaterial({ map: zt }));
-    band.material.map = zt.clone(); band.material.map.needsUpdate = true;
-    band.material.map.repeat.set(Math.round(k.w / 9), 1);
+    const band = new THREE.Mesh(boxGeo, zebraMaterial(k));
     band.scale.set(k.w + 1.6, C.band.h, k.d + 1.6); band.position.y = k.bandY;
     band.visible = false; g.add(band);
     g.userData.band = band;
@@ -692,9 +725,7 @@ window.R3D = (function () {
     const ice = new THREE.Mesh(boxGeo, mat('#cdeeff', 't0.30'));
     ice.scale.set(k.lidW + 5, BOX_H + 5, k.lidD + 5);
     ice.renderOrder = 4;
-    const glow = new THREE.Mesh(boxGeo, new THREE.MeshBasicMaterial({
-      color: '#4fc8ff', side: THREE.BackSide, transparent: true, opacity: 0.9, depthWrite: false,
-      blending: THREE.AdditiveBlending }));
+    const glow = new THREE.Mesh(boxGeo, frostGlowMaterial());
     glow.scale.set(k.lidW + 9, BOX_H + 9, k.lidD + 9);
     glow.renderOrder = 3;
     frost.add(glow, ice);
@@ -795,12 +826,15 @@ window.R3D = (function () {
     if (u.tnt) { tntMats(); u.tnt.material = (it.defused || it.cracked) ? tntDeadMat : tntLiveMat; }
   }
   function setSlot(slot, item) {
-    const key = stateKey(item);
-    if (slot.key === key && slot.g) return;
-    freeSlot(slot);
-    slot.g = buildParcel(item.type);
-    slot.type = item.type; slot.key = key;
-    stackRoot.add(slot.g);
+    /* state changes (frozen/cracked/defused/insulated) are visibility toggles
+     * in dress(), never a full rebuild; only a type change rebuilds */
+    if (!slot.g || slot.type !== item.type) {
+      freeSlot(slot);
+      slot.g = buildParcel(item.type);
+      slot.type = item.type;
+      stackRoot.add(slot.g);
+    }
+    slot.key = stateKey(item);
     dress(slot.g, item);
   }
 
@@ -851,6 +885,7 @@ window.R3D = (function () {
     DPR3 = clamp(window.devicePixelRatio || 1, 1, 2);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.autoUpdate = false; // refreshed every other frame in frame()
 
     scene = new THREE.Scene();
     scene.background = new THREE.Color('#7ec8f0');
@@ -876,7 +911,7 @@ window.R3D = (function () {
     /* high noon angle — short hard stamps glued to prop feet */
     dirLight.position.set(140, 980, 110);
     dirLight.castShadow = true;
-    dirLight.shadow.mapSize.set(2048, 2048);
+    dirLight.shadow.mapSize.set(1024, 1024);
     const sc = dirLight.shadow.camera;
     /* tight ortho around playfield so BasicShadowMap texels land hard under stack/props */
     sc.left = -260; sc.right = 540; sc.top = 480; sc.bottom = -180; sc.near = 40; sc.far = 1800;
@@ -1155,7 +1190,7 @@ window.R3D = (function () {
 
     /* mid skyline: punchy face vs side + 3D facade relief + toy roof details */
     worldG.userData.mids = [];
-    for (const b of MID_B) {
+    for (const b of SIM.world.MID_B) {
       const g = new THREE.Group();
       const n = 2 + Math.floor((b.h - 48) / 18), w = b.w * 5, h = n * STOREY, D = 200;
       const tex = buildingTexture(b, n, w);
@@ -1213,9 +1248,9 @@ window.R3D = (function () {
       worldG.userData.mids.push({ g, x: b.x * 3.4, w });
     }
     /* far skyline: short candy blocks so sun still carves silhouettes */
-    farInst = new THREE.InstancedMesh(boxGeo, new THREE.MeshLambertMaterial({ color: '#ffffff' }), FAR_B.length);
-    for (let i = 0; i < FAR_B.length; i++) {
-      const b = FAR_B[i];
+    farInst = new THREE.InstancedMesh(boxGeo, new THREE.MeshLambertMaterial({ color: '#ffffff' }), SIM.world.FAR_B.length);
+    for (let i = 0; i < SIM.world.FAR_B.length; i++) {
+      const b = SIM.world.FAR_B[i];
       M4.makeScale(b.w, b.h * 1.1, 22);
       M4.setPosition(0, b.h * 0.55, 0);
       farInst.setMatrixAt(i, M4);
@@ -1223,7 +1258,7 @@ window.R3D = (function () {
     farInst.frustumCulled = false;
     farInst.position.z = FAR_Z;
     const FARC = ['#e8a898', '#9ed4b5', '#c5b4e0', '#e8d698', '#e8a898', '#a8d4c0', '#d2bce8', '#e8d8a8', '#9ed4b5', '#e8b4a0', '#c5b4e0'];
-    for (let i = 0; i < FAR_B.length; i++) farInst.setColorAt(i, COL.set(FARC[i % FARC.length]));
+    for (let i = 0; i < SIM.world.FAR_B.length; i++) farInst.setColorAt(i, COL.set(FARC[i % FARC.length]));
     farInst.instanceColor.needsUpdate = true;
     farInst.instanceMatrix.needsUpdate = true;
     bldG.add(farInst);
@@ -1301,8 +1336,8 @@ window.R3D = (function () {
 
     /* street traffic behind the rig (same-way lane, then oncoming) */
     worldG.userData.trafCars = [];
-    for (let i = 0; i < CARS.length; i++) {
-      const c = CARS[i];
+    for (let i = 0; i < SIM.world.CARS.length; i++) {
+      const c = SIM.world.CARS[i];
       const g = buildCar(c.col, c.truck, i);
       g.scale.setScalar(c.truck ? TRUCK_S : CAR_S);
       g.rotation.y = c.dir > 0 ? 0 : Math.PI;
@@ -1646,7 +1681,7 @@ window.R3D = (function () {
   function riderMood(G, prev) {
     const m = G.mood;
     if (m && m.t > 0 && (m.k === 'happy' || m.k === 'sad')) return m.k;
-    const lim = typeof THFALL === 'number' ? THFALL : 0.30;
+    const lim = SIM && typeof SIM.fallAngle === 'number' ? SIM.fallAngle : 0.30;
     const k = prev === 'scared' ? RIDER_SCARED.off : RIDER_SCARED.on;
     if (G.running && Math.abs(G.angle || 0) > lim * k) return 'scared';
     return 'ride';
@@ -1893,7 +1928,6 @@ window.R3D = (function () {
       customHero = true;
       rider = { mood: 'ride', custom: true };
       /* debug handle for live inspection */
-      window.__hero = { bike, rider: rroot, mixer: riderMixer, drive };
       console.info('R3D: custom GLB hero mounted', {
         bikeH: +(bb.max.y - bb.min.y).toFixed(1),
         bikeYaw: HERO.bikeYaw,
@@ -1906,50 +1940,6 @@ window.R3D = (function () {
       console.warn('R3D: custom hero load failed — falling back to procedural', err);
       buildProceduralHero();
     });
-  }
-  /* live prototype tuner: R3D.heroTune({ seatAlong: 0.5, seatUp: 0.45, bikeYaw: Math.PI }) */
-  function heroTune(opts) {
-    if (!opts || !customHero) return HERO;
-    Object.assign(HERO, opts);
-    if (opts.riderPos) HERO.riderPos = opts.riderPos;
-    if (customBikeRoot) {
-      if (opts.bikeYaw != null) customBikeRoot.rotation.y = HERO.bikeYaw;
-      if (opts.bikeScale != null) {
-        customBikeRoot.scale.set(1, 1, 1);
-        customBikeRoot.updateMatrixWorld(true);
-        const b0 = new THREE.Box3().setFromObject(customBikeRoot);
-        const sz = b0.getSize(new THREE.Vector3());
-        const len = Math.max(sz.x, sz.z, 1e-6);
-        customBikeRoot.scale.setScalar(HERO.bikeScale / len);
-      }
-      if (opts.bikeX != null) customBikeRoot.position.x = HERO.bikeX;
-      if (opts.bikeScale != null || opts.bikeYaw != null || opts.bikeX != null || opts.seatAlong != null || opts.seatUp != null || opts.hipLift != null) {
-        customBikeRoot.position.y = 0;
-        groundToLocalY0(customBikeRoot);
-        alignBikeRearToHitch(customBikeRoot);
-        if (customRiderRoot) {
-          customRiderRoot.position.y = 0;
-          groundToLocalY0(customRiderRoot);
-          seatRiderOnBike(customBikeRoot, customRiderRoot);
-        }
-      }
-    }
-    if (customRiderRoot) {
-      if (opts.riderScale != null) customRiderRoot.scale.setScalar(HERO.riderScale);
-      if (opts.riderYaw != null) customRiderRoot.rotation.y = HERO.riderYaw;
-      if (opts.riderScale != null || opts.riderYaw != null) {
-        customRiderRoot.position.y = 0;
-        groundToLocalY0(customRiderRoot);
-        if (customBikeRoot) seatRiderOnBike(customBikeRoot, customRiderRoot);
-      }
-    }
-    if (opts.riderX != null) HERO.riderPos[0] = opts.riderX;
-    if (opts.riderY != null) HERO.riderPos[1] = opts.riderY;
-    if (opts.riderZ != null) HERO.riderPos[2] = opts.riderZ;
-    if (opts.riderX != null || opts.riderY != null || opts.riderZ != null) {
-      riderG.position.set(HERO.riderPos[0], HERO.riderPos[1], HERO.riderPos[2]);
-    }
-    return HERO;
   }
   function buildRig() {
     rigRoot = new THREE.Group(); scene.add(rigRoot);
@@ -2018,16 +2008,6 @@ window.R3D = (function () {
 
     /* stack root at the trailer bed center */
     stackRoot = new THREE.Group(); stackRoot.position.set(0, STACK_BASE, 0); scene.add(stackRoot);
-    /* compressed-spine column: one textured box for the squeezed tower body */
-    spineTex = spineTexture();
-    spineG = new THREE.Group(); stackRoot.add(spineG);
-    spineBody = new THREE.Mesh(boxGeo, [
-      mat('#c9801f'), mat('#c9801f'), mat('#ffc568'), mat('#c9801f'),
-      new THREE.MeshLambertMaterial({ map: spineTex }), mat('#c9801f'),
-    ]);
-    spineBody.castShadow = true; spineBody.receiveShadow = true;
-    spineG.add(spineBody);
-    spineG.visible = false;
     /* landing telegraph */
     teleGood = new THREE.Mesh(boxGeo, mat('#ffb03a', 't0.55')); teleGood.visible = false; scene.add(teleGood);
     telePerf = new THREE.Mesh(boxGeo, mat('#54d977', 't0.85')); telePerf.visible = false; scene.add(telePerf);
@@ -2185,11 +2165,11 @@ window.R3D = (function () {
     const active = r.phase === 'ride' || r.phase === 'brake' || r.phase === 'count' || r.phase === 'choose';
     checkpointG.visible = active;
     if (!active) return;
-    /* The marker approaches from the right, then settles on the far roadside
-     * before the warning. Keeping it behind the rider leaves the stack and
-     * bike readable when the delivery choice appears. */
+    /* Road-fixed stop sign: parked at world x=150 when the bike reaches the
+     * stop, so it scrolls in at the road's exact rate (PPM world units per
+     * metre) and stays planted while braking/counting. */
     const left = Math.max(0, r.legLeft);
-    checkpointG.position.set(150 + Math.max(0, left - 110) * 1.8, 0, -50);
+    checkpointG.position.set(150 + left * TERRAIN.PPM, 0, -50);
     const pulse = 0.5 + 0.5 * Math.sin(SIM.t * 7);
     checkpointG.userData.beacon.scale.setScalar(left < 60 ? 0.9 + pulse * 0.45 : 0.8);
   }
@@ -2249,8 +2229,8 @@ window.R3D = (function () {
   function resize() {
     if (!ok) return;
     W = window.innerWidth; H = window.innerHeight;
-    DS = S;
-    PX = VW / 2 - 14;
+    DS = viewS();
+    PX = viewW() / 2 - 14;
     DPR3 = clamp(window.devicePixelRatio || 1, 1, 2);
     if (lowMode) DPR3 = 1;
     renderer.setPixelRatio(DPR3);
@@ -2283,17 +2263,24 @@ window.R3D = (function () {
     updateEnvironment(dt);
     updateCamera(dt);
     renderer.render(scene, camera);
-    autoQuality(dt);
+    autoQuality();
+    if (renderer.shadowMap.enabled) {
+      shadowFrame = (shadowFrame + 1) & 1;
+      renderer.shadowMap.needsUpdate = shadowFrame === 0;
+    }
   }
 
-  function autoQuality(dt) {
-    if (lowMode || degraded > 3) return;
-    autoQuality.acc = (autoQuality.acc || 0) + dt;
+  let shadowFrame = 0;
+  function autoQuality() {
+    if (lowMode || degraded > 3 || window.__beauty) return;
     autoQuality.n = (autoQuality.n || 0) + 1;
-    if (autoQuality.acc > 4 && autoQuality.n > 30) {
-      const fps = autoQuality.n / autoQuality.acc;
-      autoQuality.acc = 0; autoQuality.n = 0;
-      if (fps < 30 && !window.__beauty) {
+    const now = performance.now();
+    if (!autoQuality.t0) autoQuality.t0 = now;
+    const acc = (now - autoQuality.t0) / 1000;
+    if (acc >= 3 && autoQuality.n > 30) {
+      const fps = autoQuality.n / acc; // real wall-clock fps, not the clamped dt
+      autoQuality.n = 0; autoQuality.t0 = now;
+      if (fps < 45) {
         degraded++;
         if (degraded === 1) {
           lowMode = true; resize();
@@ -2341,9 +2328,6 @@ window.R3D = (function () {
   function syncStack(dt) {
     const n = SIM.stack.length;
     const sm = 1 - Math.exp(-(dt || 0.016) * 11);
-    /* Keep every level as its own parcel. The old spine impostor hid each
-     * parcel's type, value and silhouette once the stack exceeded the camera. */
-    if (spineG) spineG.visible = false;
     let flashAge = 0.35, flashSlot = null, flashItem = null;
     for (let i = 0; i < Math.max(n, stackSlots.length); i++) {
       const slot = slotMesh(i);
@@ -2481,7 +2465,7 @@ window.R3D = (function () {
    * exactly where the dropped crate starts its fall */
   function clawX() {
     const amp = 82 * (0.72 + clamp((SIM.speed - 6) / 10, 0, 1) * 0.35);
-    return VW / 2 + Math.sin(SIM.swingPhase) * amp;
+    return viewW() / 2 + Math.sin(SIM.swingPhase) * amp;
   }
   /* the drone hovers relative to the DISPLAYED tower top (never the sim top)
    * so the carried parcel stays in frame at full parcel scale */
@@ -2500,7 +2484,7 @@ window.R3D = (function () {
     }
     droneG.visible = true;
     let dx = clawX();
-    if (SIM.incoming > 0) dx = lerp(VW + 80, clawX(), 1 - clamp(SIM.incoming, 0, 1));
+    if (SIM.incoming > 0) dx = lerp(viewW() + 80, clawX(), 1 - clamp(SIM.incoming, 0, 1));
     DISP.carryX = dx;
     const hv = droneHover();
     droneG.position.set(WX(dx), hv.baseH, 55);
@@ -2655,15 +2639,15 @@ window.R3D = (function () {
       const d = SIM.debris[i];
       if (i >= debrisPool.length) debrisPool.push({ type: null, key: '', g: null });
       const s = debrisPool[i];
-      if (!s.g) { s.g = buildParcel('standard'); scene.add(s.g); }
-      const key = stateKey(d);
-      if (s.key !== key) {
+      if (!s.g) { s.g = buildParcel('standard'); s.type = 'standard'; scene.add(s.g); }
+      if (s.type !== d.type) {
         scene.remove(s.g);
         s.g = buildParcel(d.type);
+        s.type = d.type;
         scene.add(s.g);
-        s.key = key;
-        dress(s.g, d);
       }
+      s.key = stateKey(d);
+      dress(s.g, d);
       s.g.visible = true;
       s.g.position.set(WX(d.x), dispW(GROUND + SIM.camOff - d.y), 24);
       rotSlope(s.g.position);              // crates come off the tower in the rig's frame
@@ -2682,6 +2666,7 @@ window.R3D = (function () {
     const siz = particles.geometry.attributes.psize.array;
     const alp = particles.geometry.attributes.palpha.array;
     let k = 0;
+    const POOL = SIM.pool || [];
     for (let i = 0; i < POOL.length; i++) {
       const p = POOL[i];
       if (!p.on) { alp[i] = 0; siz[i] = 0; continue; }
@@ -2695,10 +2680,13 @@ window.R3D = (function () {
       alp[i] = a;
       k++;
     }
-    particles.geometry.attributes.position.needsUpdate = true;
-    particles.geometry.attributes.pcolor.needsUpdate = true;
-    particles.geometry.attributes.psize.needsUpdate = true;
-    particles.geometry.attributes.palpha.needsUpdate = true;
+    if (k > 0 || syncParticles.was) {
+      particles.geometry.attributes.position.needsUpdate = true;
+      particles.geometry.attributes.pcolor.needsUpdate = true;
+      particles.geometry.attributes.psize.needsUpdate = true;
+      particles.geometry.attributes.palpha.needsUpdate = true;
+    }
+    syncParticles.was = k > 0;
   }
 
   /* --------------------------- environment ---------------------------- */
@@ -2763,8 +2751,8 @@ window.R3D = (function () {
       planetMesh.rotation.y += dt * 0.02;
       planetRing.rotation.z += dt * 0.01;
     }
-    for (const s of SHOOTS) {
-      const sg = shootPool[SHOOTS.indexOf(s)];
+    for (const s of SIM.world.SHOOTS) {
+      const sg = shootPool[SIM.world.SHOOTS.indexOf(s)];
       if (!sg) continue;
       sg.visible = s.on && st > 0.3;
       if (sg.visible) {
@@ -2776,36 +2764,36 @@ window.R3D = (function () {
       }
     }
     for (let i = 0; i < asteroidMeshes.length; i++) {
-      const a = ASTS[i], m = asteroidMeshes[i];
+      const a = SIM.world.ASTS[i], m = asteroidMeshes[i];
       m.visible = st > 0.3;
       if (m.visible) {
         m.position.set(WX(a.x) * 1.4, 769 - a.y - Math.sin(SIM.t * 0.5 + a.rot) * 9, -760);
         m.rotation.set(a.rot, a.rot * 0.7, a.rot * 1.3);
       }
     }
-    ufoG.visible = UFO.on && st > 0.55;
-    if (ufoG.visible) ufoG.position.set(WX(UFO.x) + 40, 769 - UFO.y - Math.sin(SIM.t * 2.2) * 7, -680);
+    ufoG.visible = SIM.world.UFO.on && st > 0.55;
+    if (ufoG.visible) ufoG.position.set(WX(SIM.world.UFO.x) + 40, 769 - SIM.world.UFO.y - Math.sin(SIM.t * 2.2) * 7, -680);
     for (let i = 0; i < satMeshes.length; i++) {
-      const sa = SATS[i], g = satMeshes[i];
+      const sa = SIM.world.SATS[i], g = satMeshes[i];
       g.visible = st > 0.3;
-      if (g.visible) g.position.set(WX(sa.u * (VW + 80) - 40) + 40, 769 - sa.y, -1100);
+      if (g.visible) g.position.set(WX(sa.u * (viewW() + 80) - 40) + 40, 769 - sa.y, -1100);
     }
     const stFade = clamp((st - 0.12) / 0.25, 0, 1);
     stationG.visible = stFade > 0.02;
     if (stationG.visible) {
-      stationG.position.set(WX(STATION.x) + 40, 560 + Math.sin(SIM.t * 0.7) * 5, -520);
+      stationG.position.set(WX(SIM.world.STATION.x) + 40, 560 + Math.sin(SIM.t * 0.7) * 5, -520);
       stationG.scale.setScalar(1);
     }
 
     /* plane / blimp / birds */
     const pl = worldG.userData.plane;
-    pl.visible = PLANE.on && st < 0.8;
-    if (pl.visible) { pl.position.set(WX(PLANE.x) + 40, 769 - PLANE.y, -520); pl.rotation.z = 0; }
+    pl.visible = SIM.world.PLANE.on && st < 0.8;
+    if (pl.visible) { pl.position.set(WX(SIM.world.PLANE.x) + 40, 769 - SIM.world.PLANE.y, -520); pl.rotation.z = 0; }
     const bl = worldG.userData.blimp;
-    bl.visible = BLIMP.on && st < 0.7;
-    if (bl.visible) bl.position.set(WX(BLIMP.x) + 40, 769 - BLIMP.y, -480);
+    bl.visible = SIM.world.BLIMP.on && st < 0.7;
+    if (bl.visible) bl.position.set(WX(SIM.world.BLIMP.x) + 40, 769 - SIM.world.BLIMP.y, -480);
     for (let i = 0; i < worldG.userData.birds.length; i++) {
-      const b = birds[i], g = worldG.userData.birds[i];
+      const b = SIM.world.birds[i], g = worldG.userData.birds[i];
       g.visible = b.on && st < 0.6;
       if (g.visible) {
         g.position.set(WX(b.x) + 20, 769 - b.y, -330);
@@ -2828,7 +2816,7 @@ window.R3D = (function () {
     /* scrolling scenery — every grounded object shares the road's rate, so
      * the whole street moves as one world; parallax comes from perspective */
     const d = SIM.dist * 14;
-    const FLATQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
+    if (!FLATQ) FLATQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
     let bi = 0;
     const putBlob = (x, z, sx, sz) => {
       if (bi >= 220) return;
@@ -2858,7 +2846,7 @@ window.R3D = (function () {
     /* stride grows with the figure, so walk speed scales too (no foot slide) */
     const pedK = PED_S / 1.12;
     for (let i = 0; i < worldG.userData.peds.length; i++) {
-      const p = PEDS[i % PEDS.length], g = worldG.userData.peds[i];
+      const p = SIM.world.PEDS[i % SIM.world.PEDS.length], g = worldG.userData.peds[i];
       g.position.x = wrap(p.x + i * 97 + SIM.t * p.sp * pedK - d, 1980) - 780;
       const step = SIM.t * 7 + p.ph;
       g.userData.legs[0].rotation.z = Math.sin(step) * 0.45;
@@ -2871,8 +2859,8 @@ window.R3D = (function () {
       it.g.position.x = wrap(it.x - d, 6970) - 2600;
       putBlob(it.g.position.x, MID_Z, it.w * 0.6, 130);
     }
-    for (let i = 0; i < FAR_B.length; i++) {
-      const b = FAR_B[i], H = 500 + b.h * 8;
+    for (let i = 0; i < SIM.world.FAR_B.length; i++) {
+      const b = SIM.world.FAR_B[i], H = 500 + b.h * 8;
       M4.makeScale(b.w * 6, H, 120);
       const fx = wrap(b.x * 3.2 - d, 8096) - 3000;
       M4.setPosition(fx, H / 2, 0);
@@ -2895,8 +2883,8 @@ window.R3D = (function () {
     }
     /* street traffic behind the rig: same-way lane, then oncoming */
     const trafCars = worldG.userData.trafCars;
-    for (let i = 0; i < CARS.length; i++) {
-      const c = CARS[i];
+    for (let i = 0; i < SIM.world.CARS.length; i++) {
+      const c = SIM.world.CARS[i];
       const px = wrap(c.x - d * (c.dir > 0 ? 0.72 : 1.28), 2600) - 1100;
       const z = c.dir > 0 ? -290 : -420;
       trafCars[i].position.set(px, 0, z);
@@ -2991,13 +2979,13 @@ window.R3D = (function () {
     };
     cloudPuffs.material.emissiveIntensity = 0.6 * (1 - st * 0.7);
     if (clA > 0.02) {
-      for (const c of clouds) {
+      for (const c of SIM.world.clouds) {
         c.x -= (c.sp + SIM.speed * 1.2) * 1.38 * dt;
-        if (c.x < -140) { c.x = VW + 120; c.y = 60 + Math.random() * 280; }
+        if (c.x < -140) { c.x = viewW() + 120; c.y = 60 + Math.random() * 280; }
         /* the locked camera never rides up: keep the cloud band inside the
          * upper frame at every stack height */
         const cy = clamp(769 - (c.y + camUp() * 0.12), 250, 720);
-        const cx = c.x - VW / 2 + 60;
+        const cx = c.x - viewW() / 2 + 60;
         cloud(cx, cy, c.s);
       }
     }
@@ -3117,7 +3105,10 @@ window.R3D = (function () {
     if (closeApplied) { camera.position.copy(camNormal); closeApplied = false; }
     const n = SIM.stack.length;
     const norm = clamp((SIM.speed - 6) / 8, 0, 1);
-    const drift = Math.sin(SIM.t * 0.5) * 10 * (0.4 + norm * 0.6);
+    const motion = !(SIM.settings && SIM.settings.motion === false);
+    const shakeK = SIM.settings && typeof SIM.settings.shake === 'number' ? SIM.settings.shake : 1;
+    const TOP = topTargetY();
+    const drift = motion ? Math.sin(SIM.t * 0.5) * 10 * (0.4 + norm * 0.6) : 0;
     let topX = 0;
     for (let i = 0; i < n; i++) topX += SIM.stack[i].offset;
     const dTop = DISP.S;
@@ -3127,38 +3118,46 @@ window.R3D = (function () {
     const lookY = cy + topH * 0.16 + 10 + pitchBias;
     const lx = 70 + drift;
     let lo = 620, hi = DCAP;
-    const savedX = camera.position.x, savedY = camera.position.y, savedZ = camera.position.z;
-    const savedFov = camera.fov;
-    if (Math.abs(camera.fov - 50) > 0.01) { camera.fov = 50; camera.updateProjectionMatrix(); }
-    for (let i = 0; i < 15; i++) {
-      const d = (lo + hi) * 0.5;
-      camera.position.set(lx - d * 0.14, cy, d * 0.94);
-      camera.lookAt(lx, lookY, 0);
-      camera.updateMatrixWorld(true);
-      rotSlope(V3.set(topX, topExt, 0)).project(camera);
-      const ty = ((1 - (V3.y + 1) / 2)) * H / DS;
-      V3.set(0, 0, 0).project(camera);
-      const by = ((1 - (V3.y + 1) / 2)) * H / DS;
-      if (ty < TOP_TGT || by > BASE_TGT) lo = d; else hi = d;
+    /* cache the binary solve when the framing inputs are effectively unchanged */
+    const solveKey = [n, topX.toFixed(1), topExt.toFixed(1), lookY.toFixed(1), lx.toFixed(1), H, DS, rigFit.a.toFixed(3), rigFit.y.toFixed(1)].join('|');
+    if (solveKey === camSolveKey && camSolveHi >= lo && camSolveHi <= hi) hi = camSolveHi;
+    else {
+      const savedX = camera.position.x, savedY = camera.position.y, savedZ = camera.position.z;
+      const savedFov = camera.fov;
+      if (Math.abs(camera.fov - 50) > 0.01) { camera.fov = 50; camera.updateProjectionMatrix(); }
+      for (let i = 0; i < 10; i++) {
+        const d = (lo + hi) * 0.5;
+        camera.position.set(lx - d * 0.14, cy, d * 0.94);
+        camera.lookAt(lx, lookY, 0);
+        camera.updateMatrixWorld(true);
+        rotSlope(V3.set(topX, topExt, 0)).project(camera);
+        const ty = ((1 - (V3.y + 1) / 2)) * H / DS;
+        V3.set(0, 0, 0).project(camera);
+        const by = ((1 - (V3.y + 1) / 2)) * H / DS;
+        if (ty < TOP || by > BASE_TGT) lo = d; else hi = d;
+      }
+      camera.position.set(savedX, savedY, savedZ);
+      if (Math.abs(camera.fov - savedFov) > 0.01) { camera.fov = savedFov; camera.updateProjectionMatrix(); }
+      camSolveKey = solveKey; camSolveHi = hi;
     }
-    camera.position.set(savedX, savedY, savedZ);
-    if (Math.abs(camera.fov - savedFov) > 0.01) { camera.fov = savedFov; camera.updateProjectionMatrix(); }
     camera.lookAt(look);
     DISP.locked = hi >= DCAP - 0.5;
     const d = hi * 1.02 * (1 - SIM.zoomPunch * 0.35);
     lookT.set(lx, lookY, 0);
     look.lerp(lookT, 1 - Math.exp(-6 * dt));
     V1.set(look.x - d * 0.14, cy, d * 0.94);
-    if (SIM.shakeT > 0) {
-      const m = SIM.shakeMag * clamp(SIM.shakeT / 0.3, 0, 1) * 2.2;
-      V1.x += rnd(-m, m); V1.y += rnd(-m, m) * 0.6;
+    if (SIM.shakeT > 0 && motion && shakeK > 0) {
+      /* summed sines: same feel every frame rate, no per-frame static noise */
+      const m = SIM.shakeMag * clamp(SIM.shakeT / 0.3, 0, 1) * 2.2 * shakeK;
+      V1.x += (Math.sin(SIM.t * 71.3) + 0.5 * Math.sin(SIM.t * 113.7)) * 0.6 * m;
+      V1.y += (Math.sin(SIM.t * 83.1 + 1.3) + 0.5 * Math.sin(SIM.t * 127.9)) * 0.35 * m;
     }
     camera.position.lerp(V1, 1 - Math.exp(-9 * dt));
     camera.lookAt(look);
     if (!camera.userData) camera.userData = {};
     camera.userData.look = look;
     /* punch: brief zoom-in on perfect landings */
-    punchFov = 50 * (1 - SIM.zoomPunch * 0.5);
+    punchFov = motion ? 50 * (1 - SIM.zoomPunch * 0.5) : 50;
     if (Math.abs(camera.fov - punchFov) > 0.01) { camera.fov = punchFov; camera.updateProjectionMatrix(); }
     /* compression controller: measure the cluster top at the solved camera.
      * Overflow shrinks the displayed top (compression), slack grows it back
@@ -3172,9 +3171,9 @@ window.R3D = (function () {
     let st;
     if (!DISP.locked || DISP.S >= n * PH - 0.01) {
       st = n * PH;                                     // fits: keep identity
-    } else if (tyNow < TOP_TGT - 3) {
-      st = DISP.S - (TOP_TGT - tyNow) / pxPerUnit;     // overflow: compress
-    } else if (tyNow > TOP_TGT + 24) {
+    } else if (tyNow < TOP - 3) {
+      st = DISP.S - (TOP - tyNow) / pxPerUnit;     // overflow: compress
+    } else if (tyNow > TOP + 24) {
       st = Math.min(n * PH, DISP.S + 26 / pxPerUnit);  // slack: relax a touch
     } else st = DISP.S;
     /* the stop close-up moves the camera on purpose: hold the tower's
@@ -3199,12 +3198,12 @@ window.R3D = (function () {
      * (top speed, from 80% of the leg), eased in and out so it never jumps.
      * Applied after the compression and base-pin measurements above, so the
      * tower framing is always measured at the normal FOV. */
-    const fastT = clamp(((SIM.rampP || 0) - 0.8) / 0.1, 0, 1);
+    const fastT = motion ? clamp(((SIM.rampP || 0) - 0.8) / 0.1, 0, 1) : 0;
     fastFov = lerp(fastFov, fastT, 1 - Math.exp(-3 * (dt || 0.016)));
     if (fastFov > 0.002) { camera.fov = punchFov + 3 * fastFov; camera.updateProjectionMatrix(); }
     stopCamera(dt || 0.016);
     // on a slope the camera turns half of it: the ramp reads, the screen does not tilt fully
-    if (Math.abs(slopeVis()) > 1e-4) camera.rotateZ(slopeVis() * 0.5);
+    if (motion && Math.abs(slopeVis()) > 1e-4) camera.rotateZ(slopeVis() * 0.5);
   }
   /* one shared white box lights the crate just counted (fades in ~0.35 s) */
   let countFlash = null;
@@ -3237,6 +3236,7 @@ window.R3D = (function () {
     return out.set(0, 56, 0).applyMatrix4(riderG.matrixWorld);
   }
   function stopCamera(dt) {
+    if (SIM.settings && SIM.settings.motion === false) { closeK = 0; countK = 0; return; }
     const r = SIM.route;
     const wantCount = r && r.phase === 'count' ? 1 : 0;
     countK = lerp(countK, wantCount, 1 - Math.exp(-4 * dt));
@@ -3269,25 +3269,34 @@ window.R3D = (function () {
    * it droops for a moment. +Z is the face direction in the Head bone's space
    * (the GLB's headfront marker sits at +Z). */
   const QA = new THREE.Quaternion(), QB = new THREE.Quaternion(), QP = new THREE.Quaternion();
-  const VF = new THREE.Vector3(), VC = new THREE.Vector3(), VH = new THREE.Vector3(), AXY = new THREE.Vector3(0, 1, 0), AXX = new THREE.Vector3(1, 0, 0);
+  const VF = new THREE.Vector3(), VC = new THREE.Vector3(), HEADV = new THREE.Vector3(), AXY = new THREE.Vector3(0, 1, 0), AXX = new THREE.Vector3(1, 0, 0);
+  let headMood = 'ride', headHappy = 0, headScared = 0;
   function turnHead(dt) {
     if (!customHero || !riderHead || !riderHead.parent) return;
     headTurn = lerp(headTurn, closeK > 0.05 ? 1 : 0, 1 - Math.exp(-5 * dt));
-    const sad = SIM.mood && SIM.mood.k === 'sad' && SIM.mood.t > 0 ? 1 : 0;
+    const mood = riderMood(SIM, headMood);
+    const sad = mood === 'sad' ? 1 : 0;
+    const happy = mood === 'happy' ? 1 : 0;
+    const scared = mood === 'scared' ? 1 : 0;
     headDroop = lerp(headDroop, sad, 1 - Math.exp(-6 * dt));
-    if (headTurn < 0.002 && headDroop < 0.002) return;
+    headHappy = lerp(headHappy, happy, 1 - Math.exp(-7 * dt));
+    headScared = lerp(headScared, scared, 1 - Math.exp(-7 * dt));
+    headMood = mood;
+    if (headTurn < 0.002 && headDroop < 0.002 && headHappy < 0.002 && headScared < 0.002) return;
     riderHead.updateMatrixWorld(true);
     riderHead.getWorldQuaternion(QA);
-    riderHead.getWorldPosition(VH);
+    riderHead.getWorldPosition(HEADV);
     riderHead.parent.getWorldQuaternion(QP);
     if (headTurn >= 0.002) {
       VF.set(0, 0, 1).applyQuaternion(QA);
-      VC.copy(camera.position).sub(VH);
+      VC.copy(camera.position).sub(HEADV);
       const yaw = clamp(Math.atan2(VF.z * VC.x - VF.x * VC.z, VF.x * VC.x + VF.z * VC.z), -1.1, 1.1) * headTurn;
       QB.setFromAxisAngle(AXY, yaw);
       QA.premultiply(QB);
     }
-    /* droop: nod down about the head's own side axis */
+    /* GLB mood cues: a happy nod, a scared side-to-side glance, a sad droop */
+    if (headHappy >= 0.002) QA.multiply(QB.setFromAxisAngle(AXX, -0.18 * headHappy + Math.sin(SIM.t * 9) * 0.05 * headHappy));
+    if (headScared >= 0.002) QA.multiply(QB.setFromAxisAngle(AXY, Math.sin(SIM.t * 12) * 0.14 * headScared));
     if (headDroop >= 0.002) QA.multiply(QB.setFromAxisAngle(AXX, 0.38 * headDroop));
     riderHead.quaternion.copy(QP.invert().multiply(QA));
   }
@@ -3299,7 +3308,7 @@ window.R3D = (function () {
     V3.project(camera);
     const x = ((V3.x + 1) / 2) * W / DS;
     const y = ((1 - (V3.y + 1) / 2)) * H / DS;
-    return { x, y, vis: V3.z < 1 && V3.z > -1 && x > -80 && x < VW + 80 && y > -60 && y < VH + 60 };
+    return { x, y, vis: V3.z < 1 && V3.z > -1 && x > -80 && x < viewW() + 80 && y > -60 && y < viewH() + 60 };
   }
   function stackTopScreen() {
     return project(tiltX(SIM.stack.length), STACK_BASE + stackMapY(SIM.stack.length * PH), 0);
@@ -3330,9 +3339,7 @@ window.R3D = (function () {
           K: DISP.K, spine: DISP.spine, locked: DISP.locked, gap: Math.round(DISP.gap),
           simTopY: (() => { const st = stackTopScreen(); return Math.round(st.y); })(),
         },
-        slots: { vis: stackSlots.filter(s => s.g && s.g.visible).length,
-          spine: spineG ? spineG.visible : false,
-          spineH: spineG ? Math.round(spineBody.scale.y * 10) / 10 : 0 },
+        slots: { vis: stackSlots.filter(s => s.g && s.g.visible).length },
         rival: (() => { const rg = rivalGeom(); return { topH: Math.round(rg.topH), baseH: Math.round(rg.baseH), fh: Math.round(rg.fh * 10) / 10, eff: rg.eff }; })(),
         /* frost clump shells: stack-space AABBs of every visible ice block */
         clumps: clumpShells.filter(s => s.visible).map(s => ({
@@ -3369,7 +3376,7 @@ window.R3D = (function () {
   return {
     init, resize, frame, project, stackTopScreen, rivalTopScreen, carryScreen, info,
     rivalZ: RIV_Z, stackBase: STACK_BASE, ground: GROUND,
-    forceQuality, streetReady, heroTune,
+    forceQuality, streetReady,
     disp: DISP, dispW, mapY: stackMapY,
     get ok() { return ok; },
   };

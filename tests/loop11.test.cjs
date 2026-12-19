@@ -77,7 +77,7 @@ test('a bird is called birdLead s ahead, aimed at the top, and pushes the tower 
 
 test('a tower that shrank below the bird after it held its height is missed', () => {
   const g = sky(10, 13, [2]);
-  g.step(1.7, quiet(g)); // past the commit (0.4 s before the crossing)
+  g.step(1.9, quiet(g)); // past the commit (0.12 s before the crossing)
   assert.ok(g.G.bird);
   g.G.stack.length = 6;
   g.step(0.5, quiet(g));
@@ -229,7 +229,7 @@ test('covering a TNT with a new crate in time saves it: the bird hits the cover'
 
 test('too late to cover: once the bird holds its height the TNT still goes off', () => {
   const g = sky(8, 13, [1.5], 'explosive');
-  g.step(1.25, quiet(g)); // inside the last 0.4 s
+  g.step(1.4, quiet(g)); // inside the last 0.12 s
   g.G.stack.push(crate('standard'));
   g.step(0.5, () => { quiet(g)(); g.G.detachCd = 99; });
   assert.strictEqual(g.G.route.stop, 14, 'delivery failed');
