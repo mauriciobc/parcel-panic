@@ -133,7 +133,8 @@ test('a real sideways drag (40 px) leans and does not drop', () => {
 test('one name: page title, logo, README, package and best-score key', () => {
   const html = fs.readFileSync(path.join(ROOT, 'src', 'index.html'), 'utf8');
   assert.ok(/<title>Parcel Panic<\/title>/.test(html));
-  assert.ok(/class="l1">PARCEL</.test(html) && /class="l2">PANIC</.test(html));
+  const logo = html.match(/<img class="logo" src="([^"]+)" alt="Parcel Panic"/);
+  assert.ok(logo && fs.existsSync(path.join(ROOT, 'src', logo[1])), 'accessible logo shipped with the game');
   assert.ok(!/TOWER|Tower Run/.test(html));
   assert.ok(/^# Parcel Panic/.test(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8')));
   assert.strictEqual(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).name, 'parcel-panic');
@@ -145,7 +146,8 @@ test('one name: page title, logo, README, package and best-score key', () => {
 
 test('title screen teaches the toss gesture', () => {
   const html = fs.readFileSync(path.join(ROOT, 'src', 'index.html'), 'utf8');
-  assert.ok(/SWIPE &darr;/.test(html));
+  const title = html.slice(html.indexOf('id="titleOverlay"'), html.indexOf('id="overOverlay"'));
+  assert.match(title, /swipe (↓|&darr;).*toss/i);
 });
 
 test('a lesson cut by the end of the run is not marked seen', () => {

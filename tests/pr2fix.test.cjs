@@ -1,5 +1,5 @@
 /* PR #2 (city pass) review fixes: the altitude gauge matches the new biome
- * ramp, the green sky tint fades with the city instead of snapping, the sun
+ * ramp, the haze fades with the city instead of snapping, the sun
  * rises with the camera so tall stacks keep their shadow, and the TNT
  * detonator stays low enough to hide under the crate stacked on top.
  * Run: node tests/pr2fix.test.cjs */
@@ -30,16 +30,24 @@ test('altitude gauge bands start where the biome really changes', () => {
   assert.ok(depthAt(Math.floor(tierN(0.2)) - 1) < 0.2, 'a few crates below the cloud band is still city');
 });
 
-test('green horizon tint fades with the city, no hard switch', () => {
+test('haze fades continuously and leaves the playable lane clear', () => {
   assert.ok(!/if\s*\(\s*cityA\s*>\s*0\.75\s*\)/.test(R3D), 'no hard cityA threshold');
-  const m = R3D.match(/const grassA = clamp\(\(cityA - 0\.75\) \/ 0\.25, 0, 1\);/);
-  assert.ok(m, 'tint weight ramps with cityA');
-  assert.ok(/background\.lerp\([^;]*0\.42 \* grassA\)/.test(R3D) && /fog\.color\.lerp\([^;]*0\.5 \* grassA\)/.test(R3D), 'both lerps scaled by the ramp');
+  const near = R3D.match(/scene\.fog\.near = ([^;]+);/)[1];
+  const far = R3D.match(/scene\.fog\.far = ([^;]+);/)[1];
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const dist = 750, st = 0;
+  let last = Infinity;
+  for (let i = 0; i <= 100; i++) {
+    const cityA = i / 100, start = eval(near), end = eval(far);
+    assert.ok(start > dist && end > start);
+    assert.ok(end < last && (!i || last - end < 50), 'gradual fade');
+    last = end;
+  }
 });
 
-test('sun keeps its noon angle and rises with the camera', () => {
+test('sun keeps its angle and rises with the camera', () => {
   assert.ok(/const sunUp = Math\.max\(0, look\.y - SUN_LOOK_Y\)/.test(R3D), 'offset from the camera look height');
-  assert.ok(/dirLight\.position\.set\(look\.x \+ 140, 980 \+ sunUp, 110\)/.test(R3D), 'light rises');
+  assert.ok(/dirLight\.position\.set\(look\.x [+-] \d+, 980 \+ sunUp, \d+\)/.test(R3D), 'light rises');
   assert.ok(/dirLight\.target\.position\.set\(look\.x, 20 \+ sunUp, 40\)/.test(R3D), 'target rises by the same amount (same angle)');
 });
 

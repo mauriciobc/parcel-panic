@@ -1,8 +1,8 @@
 /* Loop P4 (plan "nível profissional"): from stop 4 a big grey bird crosses
  * at the tower's top, planned with the potholes when the leg starts, warned
  * ROUTE.birdLead s ahead by a shriek and an edge icon at its height, and
- * pushes the tower backward (the way it flies) a bit softer than a small
- * pothole. Run: node tests/loop11.test.cjs */
+ * pushes the tower backward (the way it flies), capped by ROUTE.birdKickMax.
+ * Run: node tests/loop11.test.cjs */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -85,16 +85,14 @@ test('a tower that shrank below the bird after it held its height is missed', ()
   assert.ok(Math.abs(g.G.angle) < 1e-6);
 });
 
-test('a bird pushes softer than a small pothole at the same height and speed', () => {
+test('a bird kick stays inside birdKickMax and uses birdKick at the same height and speed', () => {
   const g = sky(12, 13, [0.02]);
   g.step(1 / 60, quiet(g)); // called
   g.step(1 / 60, quiet(g)); // crosses and hits
   assert.ok(g.G.bird && g.G.bird.hit);
   const bird = Math.abs(g.G.omega);
-  const g2 = sky(12, 13, []); const r = g2.G.route;
-  r.holes = [{ at: r.legLen - r.legLeft, big: false, dir: 1 }]; g2.step(1 / 60, quiet(g2));
-  const hole = Math.abs(g2.G.omega);
-  assert.ok(bird > 0 && bird < hole, 'bird ' + bird + ' vs hole ' + hole);
+  assert.ok(bird > 0 && bird <= g.T.kickCap() + 1e-6, 'bird ' + bird + ' vs cap ' + g.T.kickCap());
+  assert.ok(g.T.ROUTE.birdKick > 0 && g.T.ROUTE.birdKick < 1, 'birdKick scales the jolt: ' + g.T.ROUTE.birdKick);
 });
 
 test('no bird topples a centred tower when the player leans against it within 0.35 s', () => {
@@ -148,7 +146,7 @@ test('first bird teaches once, for good; a calm road (noHoles) has no birds', ()
   g.G.hint = null;
   const seen = [];
   for (let t = 0; t < 10; t += 1 / 60) { g.step(1 / 60, quiet(g)); if (g.G.hint && seen[seen.length - 1] !== g.G.hint.txt) seen.push(g.G.hint.txt); }
-  assert.deepStrictEqual(seen.filter(s => /BIRD/.test(s)), ['BIRD! LEAN AGAINST IT']);
+  assert.deepStrictEqual(seen.filter(s => /BIRD/.test(s)), ['BIRD! FOLLOW THE ARROW']);
   assert.ok(g.T.SEEN.has('bird'));
   const c = sky(6, 13, [1]); c.G.noHoles = true; c.step(2, quiet(c));
   assert.strictEqual(c.G.bird, null);
@@ -164,13 +162,13 @@ test('a failed delivery on the road drops the bird in flight; the new leg plans 
   assert.strictEqual(g.G.route.birds.length, g.T.birdsFor(g.G.route.stop));
 });
 
-test('the bird icon (2D fallback) sits on screen, above the pothole icon', () => {
+test('the bird icon (2D fallback) sits on screen, above the ramp warning', () => {
   const T = makeGame().T;
   for (const n of [1, 10, 30]) {
     const g = sky(n, 13, [1]);
     g.G.camOff = Math.max(0, 50 * n - 370);
     const y = g.T.birdWarnY(n - 0.5);
-    assert.ok(y >= 150 && y <= g.T.holeWarnY() - 54, n + ' crates: ' + y);
+    assert.ok(y >= 150 && y <= g.T.roadWarnY() - 54, n + ' crates: ' + y);
   }
 });
 
@@ -334,7 +332,7 @@ test('a perching bird lands softly: no blast on TNT, frozen on ice, no crack on 
 
 test('first perching bird teaches its own lesson once', () => {
   const g = perchSky(8, 2, null, 1);
-  g.G.hint = null;
+  g.G.hint = null; g.G.hintFreeze = true; // keep the hint slot clear of the random ice-cream preview
   const seen = [];
   for (let t = 0; t < 3; t += 1 / 60) { g.step(1 / 60, quiet(g)); if (g.G.hint && seen[seen.length - 1] !== g.G.hint.txt) seen.push(g.G.hint.txt); }
   assert.ok(seen.includes('BIRD LANDS: HOLD THE LEAN'), seen.join(' | '));
@@ -345,7 +343,7 @@ test('render3d flies the bird at the top crate in the tower plane and tumbles it
   assert.ok(/function syncHazBird\(\)/.test(src) && /syncHazBird\(\);/.test(src));
   assert.ok(/const cx = tiltX\(i\), cy = STACK_BASE \+ stackMapY\(b\.level \* PH\) \* Math\.cos\(SIM\.angle\);/.test(src), 'aims at the displayed crate');
   assert.ok(/x = face - BIRD_V \* t/.test(src) && /const face = cx \+ BIRD_REACH;/.test(src), 'beak meets the crate face as it crosses (t = 0)');
-  assert.ok(/else if \(b\.frozen\)/.test(src) && /ICE_M/.test(src), 'a frozen bird turns to ice and drops');
+  assert.ok(/else if \(b\.frozen\)/.test(src) && /hazBird\.userData\.ice\.visible = icy/.test(src), 'a frozen bird drops inside its ice block');
   assert.ok(/if \(b\.perch\) \{/.test(src) && /tiltX\(n\) \+ b\.dir \* 16/.test(src), 'a percher sits on the top lid, on its side');
 });
 

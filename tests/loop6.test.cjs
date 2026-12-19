@@ -72,7 +72,7 @@ test('numbers follow your last tower: crates +15% +2 (10 to 40), fragile 13% (2 
     for (let i = 0; i < 400; i++) { const r = g.T.makeRequest(stop, null); if (r.kind === kind) return r.n; }
     throw new Error(kind + ' never picked at stop ' + stop);
   };
-  assert.strictEqual(n('crates', 1), 14, 'no tower delivered yet: 10 × 1.15 + 2');
+  assert.strictEqual(n('crates', 1), 17, 'no tower delivered yet: 13 × 1.15 + 2');
   g.G.route.lastTower = 23; assert.strictEqual(n('crates', 3), 28, 'last tower 23 → 26 + 2');
   g.G.route.lastTower = 4; assert.strictEqual(n('crates', 3), 10, 'never under 10');
   g.G.route.lastTower = 60; assert.strictEqual(n('crates', 3), 40, 'never over 40');
@@ -179,11 +179,13 @@ test('the DELIVER button shows the request bonus: preview equals payout, met or 
 test('the chip under the sign draws the request with progress, then a check when met', () => {
   const g = setup(['standard', 'standard', 'standard'], { kind: 'crates', n: 5 });
   let t = g.drawn();
+  assert.ok(t.includes('×1.5'));
   assert.ok(t.includes('5+ CRATES · 3/5'), t.join('|'));
   g.G.stack.push(crate('standard'), crate('standard'));
   t = g.drawn();
   assert.ok(t.includes('5+ CRATES · ✓'), t.join('|'));
   g.G.route.request = { kind: 'noTNT', n: 0 };
+  assert.ok(g.drawn().includes('×2'));
   g.G.stack.push(crate('explosive'));
   assert.ok(g.drawn().includes('NO TNT · ✗ 1'));
   g.G.route.request = { kind: 'fragile', n: 2 };
@@ -209,15 +211,13 @@ test('the request chip fits the screen and clears the sign, NEXT and the ring, f
   }
 });
 
-test('banners sit between the request chip, the PASS! chip, with or without a feed', () => {
+test('banners leave the drone clear and fit between the bike and bottom controls', () => {
   const g = setup();
-  const pill = (y, size) => ({ top: y - size * 0.9, bot: y + size * 0.9 }); // as drawBanners draws them
-  const reqBottom = g.T.REQ_Y + 22, passTop = g.T.GAUGE.y - 24;
-  for (const feed of [true, false]) {
-    const B = g.T.bannerYs(feed), f = pill(B.feed, 20), h = pill(B.hint, 17);
-    assert.ok(f.top > reqBottom, 'feed under the request chip');
-    assert.ok(h.top > reqBottom && h.bot < passTop, 'hint between the request chip and PASS! (' + feed + ')');
-    if (feed) assert.ok(h.top > f.bot, 'hint under the feed');
+  for (const hint of [true, false]) {
+    const B = g.T.bannerYs(hint);
+    assert.ok(B.feed - 15 > 690, 'clear of the rear wheel');
+    assert.ok(B.hint + 13 < g.T.VH - 56, 'clear of the badge and toss control');
+    if (hint) assert.ok(B.hint - 13 > B.feed + 15, 'separate rows');
   }
 });
 

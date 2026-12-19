@@ -64,6 +64,17 @@ function loadR3D() {
     tnt: () => ({ live: tntLiveMat, dead: tntDeadMat }),
     buildRider, poseRider, riderMood, RIDER, EDGE_LINE, WALK_BASE, buildRig,
     rig() { if (!scene) scene = new THREE.Scene(); buildRig(); return { bikeBody, riderG, rider }; },
+    iceStack() {
+      updateDisp(5); // settle the camera's height easing before measuring the shell
+      syncStack(1);
+      return clumpShells.filter(s => s.visible);
+    },
+    sight(offset) {
+      if (!droneG) buildDrone();
+      DISP.carryX = PX + offset;
+      syncTelegraph();
+      return { aimMarker, droneBeam, telePerf };
+    },
     walkMaterial, syncRig, RIDER_SCARED, turnHead, syncCheckpoint,
     checkpointProbe() {
       if (!scene) scene = new THREE.Scene();
