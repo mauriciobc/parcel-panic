@@ -44,7 +44,7 @@ await page.screenshot({ path: `${OUT}/f1-clump-steady.png` });
 
 // assertion: every frozen slot center sits inside a shell AABB, checked in the
 // split-scale DISPLAY space the shells actually wrap (identity at low stacks)
-const STACK_BASE = 79, PH = 50;
+const STACK_BASE = 49, PH = 50;
 const dbg = await page.evaluate(() => window.R3D.info().dbg);
 const disp = dbg.disp || null;
 const M = s => !disp || disp.S >= disp.F - 0.01 ? s
