@@ -30,6 +30,12 @@ test('altitude gauge bands start where the biome really changes', () => {
   assert.ok(depthAt(Math.floor(tierN(0.2)) - 1) < 0.2, 'a few crates below the cloud band is still city');
 });
 
+test('both distant skylines have valid depths behind the shopfronts', () => {
+  const { mid, far, horizon } = loadR3D().skyline();
+  assert.ok([mid, far, horizon].every(Number.isFinite));
+  assert.ok(horizon < far && far < mid && mid < 0);
+});
+
 test('haze fades continuously and leaves the playable lane clear', () => {
   assert.ok(!/if\s*\(\s*cityA\s*>\s*0\.75\s*\)/.test(R3D), 'no hard cityA threshold');
   const near = R3D.match(/scene\.fog\.near = ([^;]+);/)[1];

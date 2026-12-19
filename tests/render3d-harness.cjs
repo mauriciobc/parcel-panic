@@ -53,17 +53,25 @@ function loadR3D() {
     setup() {
       SIM = { t: 0 };
       V1 = new THREE.Vector3(); V2 = new THREE.Vector3(); V3 = new THREE.Vector3();
-      WHITEC = new THREE.Color(1, 1, 1); COL2 = new THREE.Color(); COL = new THREE.Color();
+      COL2 = new THREE.Color(); COL = new THREE.Color();
       M4 = new THREE.Matrix4(); Q4 = new THREE.Quaternion();
       sphGeo = new THREE.SphereGeometry(1, 10, 8);
       cylGeo = new THREE.CylinderGeometry(1, 1, 1, 9);
       boxGeo = new THREE.BoxGeometry(1, 1, 1);
       torusGeo = new THREE.TorusGeometry(1, 0.24, 9, 22);
+      coneGeo = new THREE.ConeGeometry(1, 1, 12);
+      rockGeo = new THREE.DodecahedronGeometry(1, 0);
     },
     buildParcel, dress, poseBunch, animBunch, crateGeom, blinkTNT, tntMats, PDIM, CRATE, BOX_H, BUNCH_TOP, BUNCH_SPREAD,
     tnt: () => ({ live: tntLiveMat, dead: tntDeadMat }),
     buildRider, poseRider, riderMood, RIDER, EDGE_LINE, WALK_BASE, buildRig,
     rig() { if (!scene) scene = new THREE.Scene(); buildRig(); return { bikeBody, riderG, rider }; },
+    skyline() {
+      scene = new THREE.Scene();
+      SIM.world = { MID_B: [], FAR_B: [{ x: 0, w: 58, h: 42 }], CARS: [], clouds: [] };
+      buildWorld();
+      return { mid: MID_Z, far: farInst.position.z, horizon: far2Inst.position.z };
+    },
     iceStack() {
       updateDisp(5); // settle the camera's height easing before measuring the shell
       syncStack(1);
