@@ -245,7 +245,7 @@ test('a delivery sets the happy mood; it wears off by itself', () => {
 test('the happy reaction lasts long enough to see and ends before the next leg starts', () => {
   const g = setup();
   assert.ok(g.T.RIDER_MOOD.happy >= 1, 'visible for a second or more');
-  assert.ok(g.T.RIDER_MOOD.happy < g.T.ROUTE.doneT, 'both hands back on the bars before the bike pulls away');
+  assert.ok(g.T.RIDER_MOOD.happy < g.T.ROUTE.closeT, 'both hands back on the bars before the bike pulls away');
 });
 
 test('the third failed delivery (game over) also shows the sad rider', () => {

@@ -531,8 +531,10 @@ function burst(x, y, n, fn, raw) {
 const POPS = [];
 for (let i = 0; i < 18; i++) POPS.push({ on: false, x: 0, y: 0, txt: '', col: '#fff', life: 0, max: 1, size: 20, z: 24 });
 let popIdx = 0;
+let POP_HIDE = false;   // popups made while set keep their text but are not drawn
 function popup(x, y, txt, col, size, raw, z) {
   const p = POPS[popIdx]; popIdx = (popIdx + 1) % POPS.length;
+  p.hide = POP_HIDE;
   p.on = true; p.x = x; p.y = y; p.txt = txt; p.col = col; p.life = 0.9; p.max = 0.9; p.size = size || 20;
   p.raw = !!raw; p.z = z === undefined ? 24 : z;
   G.lastPop = txt;
@@ -718,7 +720,7 @@ const RIVAL_NAMES = ['KOSTEY', 'MAYA', 'BRUNO', 'ZAZA', 'OTTO', 'LU'];
 function resetRun() {
   G.running = true; G.over = false; G.overReason = '';
   G.angle = 0; G.omega = 0; G.leanIn = 0;
-  G.speed = ROUTE.speedBase * ROUTE.rampStart; G.speedOverride = null; G.dist = 0; G.rampP = 0;
+  G.speed = ROUTE.speedBase * ROUTE.rampStart; G.speedOverride = null; G.dist = 0; G.rampP = 0; G.closeOut = 0;
   G.scoreF = 0; G.bonus = 0; G.combo = 0;
   G.swingPhase = rnd(0, TAU); G.parcel = null; G.reload = 0.2; G.incoming = 1;
   G.hold = nextParcel(); G.preview = nextParcel();
@@ -795,6 +797,7 @@ function clawVX() {
 function drop() {
   if (!G.running || G.over) return;
   if (G.route && G.route.phase !== 'ride') return; // braking / counting at a stop
+  if (G.closeOut > 0.25) return;                     // the camera is still coming back from the close-up
   if (!G.parcel || G.incoming > 0) return;
   const x = clawX(), y = droneBaseY() + 96;
   G.debris.push({
@@ -847,8 +850,10 @@ const ROUTE = {
   minCrates: 3,                  // fewer on arrival = failed delivery
   brakeT: 1.3,                   // s to stop at the customer
   countStep: 0.3,                // s per crate counted ...
-  countMax: 3.5,                 // ... but the whole count never takes longer than this
-  doneT: 1.6,                    // s the total stays before the next leg
+  countMax: 4.0,                 // ... speeding up so the whole count never takes longer than this
+  closeT: 2.2,                   // s of the close-up on the smiling rider after a delivery (the total stays on screen)
+  closeOut: 0.6,                 // s the camera takes to ease back out; no drop until it is mostly back
+  skipAfter: 0.35,               // s into the count or close-up before a tap may skip it
   chooseT: 3.0,                  // s to pick deliver or continue; no tap = deliver
   chooseGrace: 0.25,             // s a fresh choice ignores taps (a late drop tap is not a pick)
   carryStep: 1.5,                // carry multiplier per stop the tower was carried past ...
@@ -933,7 +938,32 @@ function requestText() {
 }
 function reqMult() { return G.route && G.route.request && requestStatus(G.route.request).met ? reqBonus(G.route.request) : 1; }
 const CUSTOMERS = ['ANA', 'RUI', 'DONA LIA', 'SR. JOÃO', 'BIA', 'THEO', 'NINA', 'CAIO', 'LOLA', 'DUDA', 'TIO BETO', 'MEL'];
-function countStep(n) { return Math.min(ROUTE.countStep, ROUTE.countMax / Math.max(1, n)); }
+/* seconds to count crate i of n: 0.3 s each while the count (with the last
+ * crate's beat before the total) fits in countMax; a taller tower starts at
+ * the same pace and speeds up (0.3/(1+a·i)) so the whole count still fits */
+const COUNT_ACCEL = {};   // n -> a, solved once per tower height
+function countAccelFor(n) {
+  if (COUNT_ACCEL[n] !== undefined) return COUNT_ACCEL[n];
+  // every crate's beat plus the last crate's beat again before the total
+  const total = a => { let s = ROUTE.countStep / (1 + a * (n - 1)); for (let k = 0; k < n; k++) s += ROUTE.countStep / (1 + a * k); return s; };
+  let lo = 0, hi = 50;
+  for (let it = 0; it < 60; it++) { const mid = (lo + hi) / 2; if (total(mid) > ROUTE.countMax) lo = mid; else hi = mid; }
+  return (COUNT_ACCEL[n] = hi);
+}
+function countStepAt(i, n) {
+  n = Math.max(1, n);
+  if ((n + 1) * ROUTE.countStep <= ROUTE.countMax) return ROUTE.countStep;
+  return ROUTE.countStep / (1 + countAccelFor(n) * i); // first crate 0.3 s, then quicker, all in countMax
+}
+function countStep(n) { return countStepAt(0, n); }
+/* a tap during the count jumps to the total; during the close-up it moves on */
+function skipStop() {
+  const r = G.route;
+  if (!r || G.over) return false;
+  if (r.phase === 'count' && r.since >= ROUTE.skipAfter) { r.skip = true; return true; }
+  if (r.phase === 'done' && r.since >= ROUTE.skipAfter) { r.t = 99; return true; }
+  return false;
+}
 /* the stop's top speed; inside a leg the bike ramps up to it (legSpeedAt) */
 function legSpeed() {
   return Math.min(ROUTE.speedMax, ROUTE.speedBase + (G.route.stop - 1) * ROUTE.speedPerStop);
@@ -1045,7 +1075,7 @@ function chooseDelivery(kind, auto) {
     showFeed('CARRYING ' + G.stack.length + ' CRATES · ×' + fmtMult(carryMult(r.carry)), '#ffb347', 2.2);
     AUDIO.rearm(); buzz(25);
   } else {
-    r.phase = 'count'; r.t = 0; r.countI = 0; r.sum = 0; r.plainSum = 0;
+    r.phase = 'count'; r.t = 0; r.since = 0; r.countI = 0; r.sum = 0; r.plainSum = 0; r.skip = false; r.closeUp = false;
     if (!auto) AUDIO.click();
   }
   return true;
@@ -1082,7 +1112,7 @@ const inRect = (q, x, y) => x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y +
 
 function updateRoute(dt) {
   const r = G.route;
-  r.t += dt;
+  r.t += dt; r.since = (r.since || 0) + dt;   // since: time in this phase (r.t is reused by the count)
   r.reqPulse = Math.max(0, (r.reqPulse || 0) - dt / 1.2);
   if (r.phase === 'ride') {
     r.legLeft -= G.speed * dt;
@@ -1105,18 +1135,22 @@ function updateRoute(dt) {
     if (sec > r.tick && r.t < ROUTE.chooseT) { r.tick = sec; AUDIO.click(); }
     if (r.t >= ROUTE.chooseT) chooseDelivery('deliver', true);
   } else if (r.phase === 'count') {
-    // crates come down one by one, bottom to top, each with its value
-    const step = countStep(G.stack.length);
-    while (r.t >= step && r.countI < G.stack.length) {
+    // crates light up one by one, bottom to top, each with its value; the
+    // pace quickens on tall towers and a tap (skip) counts the rest at once
+    const n = G.stack.length;
+    let step = r.skip ? 0 : countStepAt(r.countI, n);
+    while (r.t >= step && r.countI < n) {
       r.t -= step;
       const i = r.countI++, it = G.stack[i];
       const base = crateWorth(it), v = Math.round(deliveryWorth(it));
-      r.sum += v; r.plainSum += Math.round(base); it.counted = true;
+      r.sum += v; r.plainSum += Math.round(base); it.counted = true; it.countAt = G.t;
+      step = r.skip ? 0 : countStepAt(r.countI, n);
+      if (r.skip) continue; // skipping: no pop or tally per crate, one tally with the total
       const y = RACK_Y + G.camOff - (i + 0.5) * PARCEL_H;
       popup(crateX(i) + 46, y, '+' + v, it.cracked ? '#ffcf9e' : it.carry ? '#ffc07a' : '#ffffff', 17);
       AUDIO.tally(i, G.stack.length);
     }
-    if (r.countI >= G.stack.length && r.t >= step) {
+    if (r.countI >= n && (r.skip || r.t >= countStepAt(n - 1, n))) { // the last crate's beat, then the total
       const hm = heightMult(G.stack.length), met = requestStatus(r.request).met, rm = met ? reqBonus(r.request) : 1;
       r.total = Math.round(r.sum * hm * rm);
       r.lastMet = met;
@@ -1126,20 +1160,28 @@ function updateRoute(dt) {
       G.bonus += r.total; G.scorePulse = 1;
       r.delivered++;
       const top = RACK_Y + G.camOff - G.stack.length * PARCEL_H - 50;
+      // the result lines go on a fixed panel for the close-up (drawClosePanel);
+      // the popups keep the record but are not drawn over the moving camera
+      POP_HIDE = true;
+      r.panel = [{ t: 'DELIVERED +' + r.total, c: '#4ee3a5', s: 26 }];
       popup(VW / 2, top, 'DELIVERED +' + r.total, '#4ee3a5', 26);
       G.mood = { k: 'happy', t: RIDER_MOOD.happy };
+      r.closeUp = true; // render3d: camera moves in on the rider, who turns to it and smiles
       let line = top + 28;
-      if (hm > 1) { popup(VW / 2, line, r.sum + ' × ' + hm.toFixed(1) + ' HEIGHT', '#bfe0ff', 16); line += 26; }
+      const sub = (txt, col) => { popup(VW / 2, line, txt, col, 16); r.panel.push({ t: txt, c: col, s: 16 }); line += 26; };
+      if (hm > 1) sub(r.sum + ' × ' + hm.toFixed(1) + ' HEIGHT', '#bfe0ff');
       // what carrying really added, after the height and request multipliers
       const extra = r.total - Math.round(r.plainSum * hm * rm);
-      if (extra > 0) { popup(VW / 2, line, 'CARRY BONUS +' + extra, '#ffc07a', 16); line += 26; }
-      popup(VW / 2, line, met ? 'REQUEST MET × ' + rm : 'REQUEST MISSED', met ? '#7dffb6' : '#c4cbd8', 16);
+      if (extra > 0) sub('CARRY BONUS +' + extra, '#ffc07a');
+      sub(met ? 'REQUEST MET × ' + rm : 'REQUEST MISSED', met ? '#7dffb6' : '#c4cbd8');
+      POP_HIDE = false;
+      if (r.skip) AUDIO.tally(n - 1, n);
       checkMilestone(top - 34);
       AUDIO.fanfare(); buzz([20, 40, 20]);
-      r.phase = 'done'; r.t = 0;
+      r.phase = 'done'; r.t = 0; r.since = 0;
     }
   } else if (r.phase === 'done') {
-    if (r.t >= ROUTE.doneT) { newTower(); newLeg(); }
+    if (r.t >= ROUTE.closeT) { r.closeUp = false; r.panel = null; G.closeOut = ROUTE.closeOut; newTower(); newLeg(); }
   }
 }
 
@@ -1528,6 +1570,7 @@ function update(dt) {
       else G.speed = lerp(G.speed, legSpeedAt(p), 1 - Math.exp(-1.5 * dt)); // pulls away, then ramps up
     }
     if (ph !== 'ride') G.rampP = 0;
+    G.closeOut = Math.max(0, (G.closeOut || 0) - dt);
     G.dist += G.speed * dt;
     G.scoreF += G.speed * dt * 0.5;
     if (!G.over) updateRoute(dt);
@@ -1795,7 +1838,7 @@ function update(dt) {
 function drawPopups() {
   cx2.textAlign = 'center'; cx2.textBaseline = 'middle';
   for (const p of POPS) {
-    if (!p.on) continue;
+    if (!p.on || p.hide) continue;
     const a = clamp(p.life / p.max, 0, 1);
     const age = p.max - p.life;
     const sc = age < 0.16 ? 0.5 + (age / 0.16) * 0.65 : 1.15 - Math.min(1, (age - 0.16) / 0.14) * 0.15;
@@ -1866,6 +1909,27 @@ function heart(x, y, r) {
   cx2.bezierCurveTo(x - r * 1.6, y - r * 0.2, x - r * 0.7, y - r * 1.5, x, y - r * 0.5);
   cx2.bezierCurveTo(x + r * 0.7, y - r * 1.5, x + r * 1.6, y - r * 0.2, x, y + r);
   cx2.fill();
+}
+/* the delivery result, fixed on screen while the camera is on the rider */
+function drawClosePanel() {
+  const r = G.route;
+  if (!r || r.phase !== 'done' || !r.panel) return;
+  const a = clamp(r.since / 0.25, 0, 1), sc = 0.85 + 0.15 * a;
+  const h = 20 + r.panel.reduce((sum, l) => sum + l.s + 10, 0), w = 270;
+  const x = VW / 2 - w / 2, y = Math.round(VH * 0.3);
+  cx2.save();
+  cx2.globalAlpha = a;
+  cx2.translate(VW / 2, y + h / 2); cx2.scale(sc, sc); cx2.translate(-VW / 2, -(y + h / 2));
+  roundChip(x, y, w, h, 16, 'rgba(12,40,30,0.82)', 'rgba(255,212,71,0.85)', 2);
+  cx2.textAlign = 'center'; cx2.textBaseline = 'middle';
+  let ly = y + 10;
+  for (const l of r.panel) {
+    cx2.font = '900 ' + l.s + 'px system-ui, sans-serif';
+    cx2.fillStyle = l.c;
+    cx2.fillText(l.t, VW / 2, ly + l.s / 2 + 2, w - 24);
+    ly += l.s + 10;
+  }
+  cx2.restore();
 }
 function roundChip(x, y, w, h, r, fill, stroke, lw) {
   cx2.fillStyle = fill; rr(cx2, x, y, w, h, r); cx2.fill();
@@ -2277,6 +2341,9 @@ cv.addEventListener('pointerdown', e => {
     return;
   }
   if (!G.running) { tryStartFromTap(); pointer.down = false; return; }
+  if (G.route && (G.route.phase === 'count' || G.route.phase === 'done')) {
+    skipStop(); pointer.down = false; return; // a tap at the stop hurries the count / close-up along
+  }
   if (G.route && G.route.phase === 'choose') {
     const L = chooseLayout(VW, VH);
     const k = inRect(L.deliver, x, y) ? 'deliver' : inRect(L.cont, x, y) ? 'continue' : null;
@@ -2314,6 +2381,9 @@ window.addEventListener('keydown', e => {
   if (e.repeat) return;
   if (G.running && G.route && G.route.phase === 'choose' && (e.code === 'Space' || e.code === 'Enter' || e.code === 'ArrowUp')) {
     e.preventDefault(); chooseDelivery(e.code === 'ArrowUp' ? 'continue' : 'deliver'); return;
+  }
+  if (G.running && G.route && (G.route.phase === 'count' || G.route.phase === 'done') && (e.code === 'Space' || e.code === 'Enter')) {
+    e.preventDefault(); skipStop(); return;
   }
   if (e.code === 'Space') { e.preventDefault(); if (!G.running) tryStartFromTap(); else drop(); }
   else if (e.code === 'ArrowLeft') keyLean = -1;
@@ -2443,7 +2513,7 @@ function frame(now) {
     drawPassFX();
   }
   drawTints();
-  if (G.running) drawHUD();
+  if (G.running) { drawHUD(); drawClosePanel(); }
   else drawMute();
 
   requestAnimationFrame(frame);
