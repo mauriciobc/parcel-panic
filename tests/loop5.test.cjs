@@ -67,14 +67,14 @@ test('continue keeps the whole tower, moves to the next stop and resets the toss
   const g = setup(FIVE);
   const tower = g.G.stack.slice();
   const r = g.G.route;
-  const stop0 = r.stop;
+  const stop0 = r.stop, len0 = r.legLen;
   toChoice(g);
   g.G.refuseLeft = 0;
   g.step(0.3, calm(g));
   assert.strictEqual(g.T.chooseDelivery('continue'), true);
   assert.strictEqual(r.phase, 'ride');
   assert.strictEqual(r.stop, stop0 + 1);
-  assert.strictEqual(r.legLen, 300 + stop0 * 50);
+  assert.ok(r.legLen > len0, 'the next leg is longer: ' + r.legLen + ' after ' + len0);
   assert.strictEqual(r.carry, 1);
   assert.strictEqual(g.G.stack.length, 5);
   tower.forEach((c, i) => assert.strictEqual(g.G.stack[i], c, 'same crate ' + i));
@@ -202,26 +202,78 @@ test('the rival race carries on with a carried tower (it is the same tower)', ()
 });
 
 test('bots that carry once score more per delivery but risk more', () => {
-  // smoke test only: a careful bot that always carries once still survives 120 s
+  // smoke test only: a careful bot that always carries once still survives
+  // two legs and a delivery (150 s: legs are a full minute since loop P1)
   const { bot } = require('./harness.cjs');
   const g = makeGame({ seed: 3 }); g.api.start();
   const b = bot(g, 0.95, { seed: 3, carry: 1 });
-  g.step(120, () => b());
+  g.step(150, () => b());
   assert.ok(g.G.route.carried >= 1, 'it carried: ' + g.G.route.carried);
   assert.ok(g.G.route.delivered >= 1, 'it delivered: ' + g.G.route.delivered);
 });
 
-test('legs grow +50 m per stop but never past about 60 s of riding (owner, Dec 17)', () => {
+test('legs fit the time budget: 60 s to stop 5, then +3 s per stop up to 75 s (owner, Dec 17 and Dec 19)', () => {
   const g = makeGame({ seed: 1 }); g.api.start();
+  const T = g.T;
+  assert.deepStrictEqual([1, 5, 6, 8, 10, 20].map(s => T.legBudget(s)), [60, 60, 63, 69, 75, 75]);
   let grew = 0;
   for (let i = 0; i < 30; i++) {
-    const r = g.G.route, secs = r.legLen / g.T.legSpeed();
-    assert.ok(secs <= 60.01, 'stop ' + r.stop + ' lasts ' + secs.toFixed(1) + ' s');
-    if (i < 8) assert.strictEqual(r.legLen, 300 + i * 50, 'early legs keep +50 m');
-    const len = r.legLen; g.T.newLeg(); if (g.G.route.legLen > len) grew++;
-    assert.ok(g.G.route.legLen >= len, 'never shrinks');
+    const r = g.G.route, secs = T.legRideTime(r.legLen, 0), budget = T.legBudget(r.stop);
+    assert.ok(secs <= budget + 0.05, 'stop ' + r.stop + ' rides ' + secs.toFixed(1) + ' s of ' + budget);
+    const base = T.ROUTE.firstLeg + (r.stop - 1) * T.ROUTE.legStep;
+    // as long as the budget allows: 10 m more would not fit, unless +50/stop caps it
+    if (r.legLen < base) assert.ok(T.legRideTime(r.legLen + 10, 0) > budget, 'stop ' + r.stop + ' uses its budget');
+    const len = r.legLen; g.G.speed = 0; T.newLeg(); if (g.G.route.legLen > len) grew++;
+    // farther every stop while the top speed and the budget still grow (to
+    // stop 13); then the leg holds at the 75 s / 14 m/s length
+    if (g.G.route.stop <= 13) assert.ok(g.G.route.legLen > len, 'stop ' + g.G.route.stop + ' is farther');
+    else assert.strictEqual(g.G.route.legLen, len, 'stop ' + g.G.route.stop + ' holds');
   }
-  assert.ok(grew >= 10);
+  assert.ok(grew >= 12, 'grew ' + grew + ' times');
+});
+
+test('a leg started mid-ride (failed delivery on the road) is as long as one from a stop', () => {
+  const g = makeGame({ seed: 4 }); g.api.start();
+  const T = g.T;
+  for (const stop of [1, 5, 12, 20]) {
+    g.G.route.stop = stop; g.G.speed = 0; T.newLeg(); const fromStop = g.G.route.legLen;
+    g.G.route.stop = stop; g.G.speed = 14; T.newLeg(); const midRide = g.G.route.legLen;
+    assert.strictEqual(midRide, fromStop, 'stop ' + (stop + 1));
+  }
+});
+
+test('a failed delivery on the road does not brake the bike: the new leg keeps its pace', () => {
+  const g = makeGame({ seed: 6 }); g.api.start();
+  const T = g.T, calm = () => { g.G.bumpTimer = 99; g.G.bumpWarn = 0; g.G.angle = 0; g.G.omega = 0; };
+  for (const stop of [4, 12]) {
+    g.G.route.stop = stop; g.G.speed = 0; T.newLeg();           // stop 5 / 13, at full speed
+    const top = T.legSpeed(); g.G.speed = top;
+    T.failDelivery('test');                                     // mid-ride: new tower, new leg
+    assert.strictEqual(g.G.route.phase, 'ride');
+    let low = g.G.speed;
+    for (let i = 0; i < 120; i++) { g.step(1 / 30, calm); low = Math.min(low, g.G.speed); }
+    assert.ok(low >= 0.99 * top, 'stop ' + g.G.route.stop + ': speed dipped to ' + low.toFixed(2) + ' from ' + top.toFixed(2));
+  }
+  g.G.route.stop = 2; g.G.speed = 0; T.newLeg();
+  assert.strictEqual(g.G.route.rampFrom, T.ROUTE.rampStart, 'from a stop the ramp starts at 55%');
+});
+
+test('the speed ramps from 55% at the pull-away to the top speed at 80% of the leg', () => {
+  const g = makeGame({ seed: 2 }); g.api.start();
+  const T = g.T, top = T.legSpeed();
+  assert.ok(Math.abs(T.legSpeedAt(0) - 0.55 * top) < 1e-9);
+  assert.ok(Math.abs(T.legSpeedAt(0.8) - top) < 1e-9 && Math.abs(T.legSpeedAt(1) - top) < 1e-9);
+  for (let p = 0; p < 0.8; p += 0.05) assert.ok(T.legSpeedAt(p + 0.05) >= T.legSpeedAt(p), 'never slows on the way');
+  // in play: slow early, at the top speed near the stop
+  const r = g.G.route, calm = () => { g.G.bumpTimer = 99; g.G.bumpWarn = 0; g.G.angle = 0; g.G.omega = 0; };
+  g.step(3, calm);
+  assert.ok(g.G.speed < 0.7 * top, 'early: ' + g.G.speed.toFixed(2));
+  assert.ok(g.G.rampP > 0 && g.G.rampP < 0.3, 'ramp share early: ' + g.G.rampP);
+  while (r.legLeft > r.legLen * 0.1 && r.phase === 'ride') g.step(0.5, calm);
+  assert.ok(g.G.speed > 0.95 * top, 'near the stop: ' + g.G.speed.toFixed(2) + ' of ' + top);
+  assert.ok(g.G.rampP >= 0.85, 'last stretch: the view may widen');
+  r.legLeft = 0.01; g.step(0.2, calm);
+  assert.strictEqual(r.phase, 'brake'); assert.strictEqual(g.G.rampP, 0, 'no widening once braking');
 });
 
 test('the STACK chip hides during the choice (it shares the band) and comes back after', () => {
