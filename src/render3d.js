@@ -90,6 +90,8 @@ window.R3D = (function () {
   let rider = null;
   let bikeG, bikeBody, riderG, wheels = [], trailerG, trailerDeck, trailerWheels = [];
   let riderMixer = null, customHero = false;
+  let riderHead = null;          // GLB head bone: turns to the camera in the close-up
+  let closeK = 0, countK = 0, headTurn = 0, headDroop = 0; // eased 0..1 stop-camera / head weights
   let customBikeRoot = null, customRiderRoot = null;
   let stackRoot, teleGood, telePerf, tickA, tickB, strapA, strapB, strapF;
   let spineG = null, spineBody = null, spineTex = null;
@@ -1663,6 +1665,8 @@ window.R3D = (function () {
         console.warn('R3D: Drive clip missing — rider bind pose only');
       }
       groundToLocalY0(rroot);
+      riderHead = null;
+      rroot.traverse(o => { if (!riderHead && o.isBone && /head$/i.test(o.name)) riderHead = o; });
       const seat = seatRiderOnBike(bike, rroot);
       customRiderRoot = rroot;
       customHero = true;
@@ -2100,6 +2104,7 @@ window.R3D = (function () {
     riderG.position.x = rx - leanIn * 3;
     riderG.position.y = ry;
     if (riderMixer) riderMixer.update(dt || 0.016);
+    turnHead(dt || 0.016);
     if (rider && !rider.custom) poseRider(rider, riderMood(SIM, rider.mood), dt || 0.016, t);
     /* trailer tilts with the stack; suspension compresses a touch under load
      * (capped so the bed never drops below the stack base) */
@@ -2115,6 +2120,7 @@ window.R3D = (function () {
     /* Keep every level as its own parcel. The old spine impostor hid each
      * parcel's type, value and silhouette once the stack exceeded the camera. */
     if (spineG) spineG.visible = false;
+    let flashAge = 0.35, flashSlot = null, flashItem = null;
     for (let i = 0; i < Math.max(n, stackSlots.length); i++) {
       const slot = slotMesh(i);
       if (i >= n) { if (slot && slot.g) freeSlot(slot); continue; }
@@ -2141,11 +2147,19 @@ window.R3D = (function () {
       /* impact squash bulges the sides and sinks the crate onto its base */
       if (sq > 0.01) { g.scale.set(1 + 0.14 * sq, (1 - 0.12 * sq) * slot.f, 1 + 0.14 * sq); by -= 0.12 * sq * (BOX_H / 2) * slot.f; }
       else g.scale.set(1, slot.f, 1);
+      /* counted at the stop: a quick pop and a white flash as its value shows */
+      if (item.countAt !== undefined && SIM.route && (SIM.route.phase === 'count' || SIM.route.phase === 'done')) {
+        const age = Math.max(0, SIM.t - item.countAt);
+        const pop = 0.16 * Math.exp(-age * 7);
+        if (pop > 0.002) g.scale.multiplyScalar(1 + pop);
+        if (age < flashAge) { flashAge = age; flashSlot = slot; flashItem = item; }
+      }
       g.position.set(bx, by, 0);
       g.rotation.z = -SIM.angle;
       /* balloon bunch: on top it floats up; once a crate sits on it, it swings out beside the tower */
       if (g.userData.bunch) animBunch(g, i < n - 1, dt, item.bob || 0);
     }
+    syncCountFlash(flashSlot, flashItem, flashAge);
     /* straps wrap the actual stack: two rings + a front tie down to the bed */
     if (n >= 1) {
       let maxOff = 0, maxW = 34;
@@ -2815,6 +2829,9 @@ window.R3D = (function () {
   let fastFov = 0;             // eased 0..1 share of the speed-ramp FOV widening
   let pitchBias = 0;           // keeps the rig base pinned near y=688 at lock
   function updateCamera(dt) {
+    /* the stop close-up blends from the normal framing each frame: put the
+     * normal pose back before it is solved again (no feedback through the lerp) */
+    if (closeApplied) { camera.position.copy(camNormal); closeApplied = false; }
     const n = SIM.stack.length;
     const norm = clamp((SIM.speed - 6) / 8, 0, 1);
     const drift = Math.sin(SIM.t * 0.5) * 10 * (0.4 + norm * 0.6);
@@ -2877,11 +2894,14 @@ window.R3D = (function () {
     } else if (tyNow > TOP_TGT + 24) {
       st = Math.min(n * PH, DISP.S + 26 / pxPerUnit);  // slack: relax a touch
     } else st = DISP.S;
-    DISP.STarget = clamp(st, 0, Math.max(0, n * PH));
+    /* the stop close-up moves the camera on purpose: hold the tower's
+     * compression and the base pin while it plays */
+    const closing = closeK > 0.02;
+    if (!closing) DISP.STarget = clamp(st, 0, Math.max(0, n * PH));
     /* base pin: keep the rig base near y=688 at lock */
     V3.set(0, 0, 0).project(camera);
     const byNow = ((1 - (V3.y + 1) / 2)) * H / DS;
-    if (DISP.locked) {
+    if (closing) { /* hold pitchBias */ } else if (DISP.locked) {
       if (Math.abs(byNow - 688) > 8) pitchBias += clamp((688 - byNow) * 0.05, -40, 40);
     } else pitchBias *= Math.exp(-3 * dt);
     pitchBias = clamp(pitchBias, -520, 220);
@@ -2899,6 +2919,92 @@ window.R3D = (function () {
     const fastT = clamp(((SIM.rampP || 0) - 0.8) / 0.1, 0, 1);
     fastFov = lerp(fastFov, fastT, 1 - Math.exp(-3 * (dt || 0.016)));
     if (fastFov > 0.002) { camera.fov = punchFov + 3 * fastFov; camera.updateProjectionMatrix(); }
+    stopCamera(dt || 0.016);
+  }
+  /* one shared white box lights the crate just counted (fades in ~0.35 s) */
+  let countFlash = null;
+  function syncCountFlash(slot, item, age) {
+    if (!countFlash) {
+      countFlash = new THREE.Mesh(boxGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
+      countFlash.visible = false; stackRoot.add(countFlash);
+    }
+    if (!slot || !slot.g) { countFlash.visible = false; return; }
+    const P = PDIM[item.type] || PDIM.standard, g = slot.g;
+    countFlash.visible = true;
+    countFlash.position.copy(g.position);
+    countFlash.rotation.copy(g.rotation);
+    countFlash.scale.set((P.w + 4) * g.scale.x, (BOX_H + 4) * g.scale.y, (P.d + 4) * g.scale.z);
+    countFlash.material.opacity = 0.55 * (1 - age / 0.35);
+  }
+  /* ---------------------- stop camera: count + close-up ----------------------
+   * count: the view leans toward the crate being counted (bottom to top).
+   * close-up (after a delivery): the camera moves in on the rider in ~1.2 s,
+   * the rider turns to it (turnHead) and his textured grin faces the player;
+   * it eases back out as the next leg pulls away. Applied after the normal
+   * framing, so the tower compression and base pin never see it (held above). */
+  const CLOSE_OFF = new THREE.Vector3(120, 26, 175);   // from the head: front-right, a touch above
+  const headW = new THREE.Vector3(), headS = new THREE.Vector3(), closeLook = new THREE.Vector3(), closePos = new THREE.Vector3();
+  const camNormal = new THREE.Vector3();
+  let closeApplied = false;
+  function riderHeadWorld(out) {
+    if (customHero && riderHead) return riderHead.getWorldPosition(out);
+    riderG.updateMatrixWorld(true);
+    return out.set(0, 56, 0).applyMatrix4(riderG.matrixWorld);
+  }
+  function stopCamera(dt) {
+    const r = SIM.route;
+    const wantCount = r && r.phase === 'count' ? 1 : 0;
+    countK = lerp(countK, wantCount, 1 - Math.exp(-4 * dt));
+    /* close-up weight by the clock: in over 1.2 s after a delivery, back out
+     * over ROUTE.closeOut (0.6 s) as the next leg pulls away */
+    const prevK = closeK;
+    if (r && r.phase === 'done' && r.closeUp) closeK = clamp((r.since || 0) / 1.2, 0, 1);
+    else closeK = clamp((SIM.closeOut || 0) / 0.6, 0, 1);
+    if (closeK < 0.001 && countK < 0.001) return;
+    camNormal.copy(camera.position); closeApplied = true;
+    closeLook.copy(look);
+    if (countK > 0.001 && SIM.stack.length) {
+      const i = clamp((r.countI || 1) - 1, 0, SIM.stack.length - 1);
+      const y = STACK_BASE + stackMapY((i + 0.5) * PH) * Math.cos(SIM.angle);
+      closeLook.y += (y - closeLook.y) * 0.35 * countK;
+    }
+    if (closeK > 0.001) {
+      /* follow a smoothed head point: the Drive clip keeps the head bobbing */
+      riderHeadWorld(headW);
+      if (prevK < 0.001) headS.copy(headW); else headS.lerp(headW, 1 - Math.exp(-4 * dt));
+      const e = closeK * closeK * (3 - 2 * closeK);
+      closePos.copy(headS).add(CLOSE_OFF);
+      camera.position.lerp(closePos, e);
+      closeLook.lerp(headS, e);
+    }
+    camera.lookAt(closeLook);
+  }
+  /* GLB rider: in the close-up the head turns toward the camera (on top of the
+   * Drive clip, which rewrites the bones every frame); after a failed delivery
+   * it droops for a moment. +Z is the face direction in the Head bone's space
+   * (the GLB's headfront marker sits at +Z). */
+  const QA = new THREE.Quaternion(), QB = new THREE.Quaternion(), QP = new THREE.Quaternion();
+  const VF = new THREE.Vector3(), VC = new THREE.Vector3(), VH = new THREE.Vector3(), AXY = new THREE.Vector3(0, 1, 0), AXX = new THREE.Vector3(1, 0, 0);
+  function turnHead(dt) {
+    if (!customHero || !riderHead || !riderHead.parent) return;
+    headTurn = lerp(headTurn, closeK > 0.05 ? 1 : 0, 1 - Math.exp(-5 * dt));
+    const sad = SIM.mood && SIM.mood.k === 'sad' && SIM.mood.t > 0 ? 1 : 0;
+    headDroop = lerp(headDroop, sad, 1 - Math.exp(-6 * dt));
+    if (headTurn < 0.002 && headDroop < 0.002) return;
+    riderHead.updateMatrixWorld(true);
+    riderHead.getWorldQuaternion(QA);
+    riderHead.getWorldPosition(VH);
+    riderHead.parent.getWorldQuaternion(QP);
+    if (headTurn >= 0.002) {
+      VF.set(0, 0, 1).applyQuaternion(QA);
+      VC.copy(camera.position).sub(VH);
+      const yaw = clamp(Math.atan2(VF.z * VC.x - VF.x * VC.z, VF.x * VC.x + VF.z * VC.z), -1.1, 1.1) * headTurn;
+      QB.setFromAxisAngle(AXY, yaw);
+      QA.premultiply(QB);
+    }
+    /* droop: nod down about the head's own side axis */
+    if (headDroop >= 0.002) QA.multiply(QB.setFromAxisAngle(AXX, 0.38 * headDroop));
+    riderHead.quaternion.copy(QP.invert().multiply(QA));
   }
 
   /* -------------------------- public API ------------------------------ */

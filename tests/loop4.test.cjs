@@ -212,13 +212,13 @@ test('only perfect drops score on landing; good and poor landings bank nothing',
   assert.strictEqual(land(0.95), 0, 'poor banks nothing');
 });
 
-test('the count never takes more than ~3.5 s, even for a 40-crate tower', () => {
+test('the count never takes more than ~4 s, even for a 40-crate tower (loop P2: 4 s, speeding up)', () => {
   const g = setup(Array.from({ length: 40 }, () => 'standard'));
   arriveNow(g);
   assert.ok(untilPhase(g, 'count'));
   let t = 0;
   while (g.G.route.phase === 'count' && t < 20) { g.step(1 / 30); t += 1 / 30; }
-  assert.ok(t <= 3.9, 'count took ' + t.toFixed(2) + ' s');
+  assert.ok(t <= 4.1, 'count took ' + t.toFixed(2) + ' s');
   assert.strictEqual(g.G.route.total, Math.round(400 * 2));
 });
 
