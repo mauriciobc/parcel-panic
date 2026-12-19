@@ -100,6 +100,10 @@ window.R3D = (function () {
   const holePool = [];   // pothole props on the road (loop P3)
   const HOLE_HIT_X = -41; // the trailer wheels (x -24 and -58) carry the tower: the jolt lands there
   let holeDip = 0;        // the bike dips as a hole passes under its own wheels
+  let hazBird = null;     // the bird that crosses the tower (loop P4)
+  const BIRD_V = 210;     // world units/s toward the tower: off screen when it is called
+  let ICE_M = null;       // a frozen bird turns to ice
+  const BIRD_REACH = 34 + 31; // crate half-width (PARCEL_W 64 + lid) + beak length: centre when the beak touches
   let rivalFloors = [], rivalTenants = [], rivalCrane = {}, rivalPlatform, rivalShadow, rivalBlock, rivalCable;
   let checkpointG = null;
   let sunMesh, moonMesh, planetMesh, planetRing, auroraPlanes = [], nebulaSprites = [], stationG;
@@ -1184,6 +1188,29 @@ window.R3D = (function () {
       g.position.z = -330; scene.add(g);
       worldG.userData.birds.push(g);
     }
+    /* the hazard bird (loop P4): much bigger than the sky birds, grey with an
+     * orange beak, flying in the tower's plane (z 0) at the top crate's height */
+    {
+      const g = new THREE.Group();
+      const grey = mat('#8f99a6'), light = mat('#c9d2dc'), beakM = mat('#ff9a2a'), eyeM = mat('#1b1f26');
+      ICE_M = mat('#bfefff');
+      const body = new THREE.Mesh(sphGeo, grey); body.scale.set(17, 9.5, 9.5); g.add(body);
+      const belly = new THREE.Mesh(sphGeo, light); belly.scale.set(12, 6, 8); belly.position.set(1, -3.5, 0); g.add(belly);
+      const head = new THREE.Mesh(sphGeo, grey); head.scale.set(7.5, 7.5, 7.5); head.position.set(-17, 4.5, 0); g.add(head);
+      const beak = new THREE.Mesh(boxGeo, beakM); beak.scale.set(8, 2.6, 3.6); beak.position.set(-27, 3.5, 0); beak.rotation.z = 0.12; g.add(beak);
+      for (const ez of [-4.2, 4.2]) { const e = new THREE.Mesh(sphGeo, eyeM); e.scale.setScalar(1.5); e.position.set(-21, 6.5, ez); g.add(e); }
+      const tail = new THREE.Mesh(boxGeo, grey); tail.scale.set(9, 2, 9); tail.position.set(17, 1.5, 0); tail.rotation.z = 0.3; g.add(tail);
+      const wings = [];
+      for (const sz of [-1, 1]) {
+        const piv = new THREE.Group(); piv.position.set(0, 4, sz * 6);
+        const w = new THREE.Mesh(boxGeo, light); w.scale.set(16, 1.8, 26); w.position.set(1, 0, sz * 13);
+        piv.add(w); g.add(piv); wings.push(piv);
+      }
+      g.userData.wings = wings;
+      g.traverse(o => { if (o.isMesh) o.userData.mat0 = o.material; });
+      g.visible = false; scene.add(g);
+      hazBird = g;
+    }
     /* cloud puffs: one instanced mesh for every soft blob in the scene */
     cloudPuffs = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 20, 14),
       new THREE.MeshLambertMaterial({ color: '#ffffff', emissive: '#bcd2e8', emissiveIntensity: 0.6, fog: false }), 70);
@@ -2077,6 +2104,7 @@ window.R3D = (function () {
     syncParticles();
     syncTelegraph();
     syncHoles();
+    syncHazBird();
     updateEnvironment(dt);
     updateCamera(dt);
     renderer.render(scene, camera);
@@ -2852,6 +2880,46 @@ window.R3D = (function () {
       for (let i = 0; i < past.length && k < holePool.length; i++) placeHole(holePool[k++], past[i], pos);
     }
     for (; k < holePool.length; k++) holePool[k].visible = false;
+  }
+
+  /* the hazard bird: it closes on the tower at BIRD_V, crosses the top crate
+   * at its planned time, then either tumbles back up and away after a hit or
+   * flies on to the left after a miss */
+  function syncHazBird() {
+    if (!hazBird) return;
+    const b = SIM.bird, r = SIM.route;
+    const on = !!(b && r && SIM.running && !SIM.over && r.phase === 'ride');
+    hazBird.visible = on;
+    if (!on) return;
+    const t = r.t - b.tc;                          // < 0 before the crossing
+    const i = Math.min(SIM.stack.length, Math.floor(b.level));
+    const cx = tiltX(i), cy = STACK_BASE + stackMapY(b.level * PH) * Math.cos(SIM.angle);
+    const face = cx + BIRD_REACH;                  // beak on the crate's front face at the crossing
+    let x, y, z = 8, roll = 0, rotY = 0;
+    if (b.perch) {
+      /* a percher glides in onto the top crate's lid, sits on the side it
+       * weighs on (b.dir), and flies off up and back when it leaves */
+      const n = SIM.stack.length;
+      const sx = tiltX(n) + b.dir * 16, sy = STACK_BASE + stackMapY(n * PH) * Math.cos(SIM.angle) + 9;
+      if (t < 0) { x = sx - BIRD_V * 0.6 * t; y = sy - 70 * t; }
+      else if (b.frozen) { x = sx + 30; y = sy - 260 * t * t; z = 70; roll = 0.3; }
+      else if (b.perched || b.leftAt === undefined) { x = sx; y = sy; rotY = b.dir > 0 ? Math.PI : 0; roll = SIM.angle; }
+      else { const l = r.t - b.leftAt; x = sx - 150 * l; y = sy + 130 * l; }
+    }
+    else if (t < 0 || !b.hit) { x = face - BIRD_V * t; y = cy + Math.sin(SIM.t * 5) * 3; }
+    else if (b.frozen) { x = face; y = cy - 260 * t * t; z = 70; roll = 0.3; } // an ice block drops in front of the tower
+    else { x = face + 90 * t; y = cy + 160 * t - 120 * t * t; roll = t * 9; }   // knocked back up and away
+    const icy = !!(b.frozen && t >= 0);
+    if (hazBird.userData.icy !== icy) {
+      hazBird.userData.icy = icy;
+      hazBird.traverse(o => { if (o.isMesh) { o.material = icy ? ICE_M : o.userData.mat0 || o.material; } });
+    }
+    hazBird.position.set(x, y, z);   // world = stackRoot space shifted by STACK_BASE
+    hazBird.rotation.set(0, rotY, roll);
+    const sitting = b.perched;                     // wings folded, a flap now and then
+    const fl = icy ? 0.2 : sitting ? (Math.sin(SIM.t * 3) > 0.92 ? Math.sin(SIM.t * 40) * 0.5 : -0.9)
+      : Math.sin(SIM.t * (b.hit && t >= 0 ? 30 : 16)) * 0.7;
+    hazBird.userData.wings[0].rotation.x = fl; hazBird.userData.wings[1].rotation.x = -fl;
   }
 
   /* ----------------------------- camera ------------------------------- */

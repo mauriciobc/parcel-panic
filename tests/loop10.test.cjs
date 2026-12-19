@@ -39,7 +39,7 @@ test('a leg plans holes: none in the first 2 s or last 60 m, at least 1.2 s apar
   for (const stop of [1, 3, 5, 8, 13, 20]) {
     const g = atStop(stop);
     for (let k = 0; k < 30; k++) {
-      const len = g.G.route.legLen, hs = T.planHoles(len, 0, T.ROUTE.rampStart, stop, rand);
+      const len = g.G.route.legLen, hs = g.T.planHoles(len, 0, T.ROUTE.rampStart, stop, rand);
       for (let i = 0; i < hs.length; i++) {
         assert.ok(hs[i].t >= T.ROUTE.holeFirst - 1e-9, 'first ' + hs[i].t);
         assert.ok(hs[i].at <= len - T.ROUTE.holeClear, 'last 60 m: ' + hs[i].at + ' of ' + len);
@@ -54,8 +54,8 @@ test('holes come more often at higher stops, like the old bumps', () => {
   const T = makeGame().T, per = stop => {
     const g = atStop(stop); let n = 0, secs = 0;
     for (let k = 0; k < 40; k++) {
-      const len = g.G.route.legLen, hs = T.planHoles(len, 0, T.ROUTE.rampStart, stop, rand);
-      n += hs.length; secs += T.legRideTime(len, 0);
+      const len = g.G.route.legLen, hs = g.T.planHoles(len, 0, T.ROUTE.rampStart, stop, rand);
+      n += hs.length; secs += g.T.legRideTime(len, 0);
     }
     return n / secs;
   };
@@ -70,11 +70,11 @@ test('only small holes before stop 5; big ones from stop 5, at most 40%', () => 
   assert.ok(T.bigHoleP(5) > 0);
   for (let s = 5; s < 30; s++) assert.ok(T.bigHoleP(s) <= 0.4 && T.bigHoleP(s + 1) >= T.bigHoleP(s));
   const g = atStop(4); let big = 0;
-  for (let k = 0; k < 40; k++) big += T.planHoles(500, 0, 0.55, 4, rand).filter(h => h.big).length;
+  for (let k = 0; k < 40; k++) big += g.T.planHoles(500, 0, 0.55, 4, rand).filter(h => h.big).length;
   assert.strictEqual(big, 0);
   big = 0; let all = 0;
   const g9 = atStop(9);
-  for (let k = 0; k < 40; k++) { const hs = T.planHoles(700, 0, 0.55, 9, rand); all += hs.length; big += hs.filter(h => h.big).length; }
+  for (let k = 0; k < 40; k++) { const hs = g9.T.planHoles(700, 0, 0.55, 9, rand); all += hs.length; big += hs.filter(h => h.big).length; }
   assert.ok(big > 0 && big < all, big + '/' + all);
 });
 
