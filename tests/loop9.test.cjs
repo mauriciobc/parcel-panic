@@ -12,7 +12,7 @@ function test(name, fn) {
   catch (e) { console.log('FAIL', name); console.log(e.stack); process.exitCode = 1; }
 }
 const crate = t => ({ type: t, value: 10, offset: 0, frozen: false, squash: 0, bob: 0 });
-const calm = g => () => { g.G.bumpTimer = 99; g.G.bumpWarn = 0; g.G.angle = 0; g.G.omega = 0; };
+const calm = g => () => { g.G.noHoles = true; g.G.holeWarn = 0; g.G.angle = 0; g.G.omega = 0; };
 function atCount(n) {
   const g = makeGame({ seed: 9 }); g.api.start(); g.step(0.3, calm(g));
   g.G.stack = Array.from({ length: n }, () => crate('standard'));
