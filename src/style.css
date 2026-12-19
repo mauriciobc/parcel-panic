@@ -1,6 +1,8 @@
 html, body {
   margin: 0; padding: 0;
   width: 100%; height: 100%;
+  width: 100vw; height: 100vh;
+  width: 100dvw; height: 100dvh;
   overflow: hidden;
   background: #86b7e6;
   overscroll-behavior: none;
@@ -9,6 +11,7 @@ html, body {
   position: fixed; inset: 0;
   display: block;
   width: 100vw; height: 100vh;
+  width: 100dvw; height: 100dvh;
 }
 #gl { z-index: 0; }
 #game {
@@ -45,6 +48,11 @@ button:focus-visible, input:focus-visible { outline: 3px solid #fff; outline-off
   touch-action: manipulation; cursor: pointer;
 }
 body.playing #pauseBtn, body:not(.playing) #muteBtn { display: flex; }
+#fullBtn { left: calc(max(12px, env(safe-area-inset-left)) + 52px); }
+body.fs-on:not(.playing) #fullBtn { display: flex; }
+#fullBtn[aria-pressed="true"] .fs-enter, #fullBtn[aria-pressed="false"] .fs-exit { display: none; }
+body:not(.fs-on) .fs-row { display: none; }
+.fs-row .linkbtn { margin: 4px 0 0; }
 #muteBtn[aria-pressed="true"] .waves, #muteBtn[aria-pressed="false"] .silent { display: none; }
 .linkbtn {
   display: inline-block; margin: 0 auto 12px; padding: 7px 14px;
@@ -65,7 +73,7 @@ body.playing #pauseBtn, body:not(.playing) #muteBtn { display: flex; }
 
 .panel {
   box-sizing: border-box;
-  width: min(calc(100vw - 24px), 408px);
+  width: min(calc(100vw - 24px), calc(100dvw - 24px), 408px);
   text-align: center;
   color: #fff;
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;

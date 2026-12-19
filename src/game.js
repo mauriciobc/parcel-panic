@@ -54,9 +54,24 @@ function readSafeInsets() {
     return out;
   } catch (e) { return { t: 0, r: 0, b: 0, l: 0 }; }
 }
+/* Visible CSS pixels: prefer the visual viewport so mobile browser chrome
+ * (dynamic address bars) cannot leave the canvas taller than the screen. */
+function viewSize() {
+  const vv = window.visualViewport;
+  const w = (vv && vv.width > 0) ? vv.width : window.innerWidth;
+  const h = (vv && vv.height > 0) ? vv.height : window.innerHeight;
+  return { w: Math.max(1, w), h: Math.max(1, h) };
+}
+function canvasPoint(e) {
+  const r = cv.getBoundingClientRect ? cv.getBoundingClientRect() : null;
+  const rw = r && r.width > 0 ? r.width : viewSize().w;
+  const rh = r && r.height > 0 ? r.height : viewSize().h;
+  const left = r ? r.left : 0, top = r ? r.top : 0;
+  return { x: ((e.clientX - left) / rw) * VW, y: ((e.clientY - top) / rh) * VH };
+}
 function resize() {
   DPR = clamp(window.devicePixelRatio || 1, 1, 2.5);
-  const w = window.innerWidth, h = window.innerHeight;
+  const { w, h } = viewSize();
   cv.width = Math.round(w * DPR);
   cv.height = Math.round(h * DPR);
   /* scale by height so the 844-unit design floor is always fully visible (no lower
@@ -82,6 +97,11 @@ function rotateBlocked() {
   return window.matchMedia?.('(orientation: landscape) and (pointer: coarse)').matches;
 }
 window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', resize);
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', resize);
+  window.visualViewport.addEventListener('scroll', resize);
+}
 
 /* cached gradients (rebuilt on resize) — cuts per-frame allocation churn */
 let GRADS = {};
@@ -2979,7 +2999,7 @@ cv.addEventListener('pointerdown', e => {
   e.preventDefault();
   if (pointer.down || menuOpen || G.paused) return; // only the primary finger drives the game
   firstGesture();
-  const x = e.clientX / S, y = e.clientY / S;
+  const p = canvasPoint(e), x = p.x, y = p.y;
   pointer.down = true; pointer.id = e.pointerId === undefined ? 0 : e.pointerId;
   pointer.x0 = pointer.x = x; pointer.y0 = pointer.y = y; pointer.t0 = performance.now(); pointer.dragged = false;
   if (e.pointerId !== undefined && cv.setPointerCapture) { try { cv.setPointerCapture(e.pointerId); } catch (err) { /* optional */ } }
@@ -2997,7 +3017,7 @@ cv.addEventListener('pointerdown', e => {
 cv.addEventListener('pointermove', e => {
   if (!pointer.down) return;
   if (e.pointerId !== undefined && pointer.id !== null && e.pointerId !== pointer.id) return;
-  const x = e.clientX / S, y = e.clientY / S;
+  const p = canvasPoint(e), x = p.x, y = p.y;
   const dx = x - pointer.x0, dy = y - pointer.y0;
   pointer.x = x; pointer.y = y;
   if (!pointer.dragged && dy > GESTURE.tapSlop && dy > Math.abs(dx) * GESTURE.swipeRatio) { dragLean = 0; return; } // a downward swipe never leans
@@ -3010,7 +3030,7 @@ function pointerEnd(e) {
   if (!pointer.down) return;
   if (e && e.pointerId !== undefined && pointer.id !== null && e.pointerId !== pointer.id) return;
   const dt = performance.now() - pointer.t0;
-  if (e && e.clientY !== undefined) { pointer.x = e.clientX / S; pointer.y = e.clientY / S; }
+  if (e && e.clientY !== undefined) { const p = canvasPoint(e); pointer.x = p.x; pointer.y = p.y; }
   const dx = pointer.x - pointer.x0, dy = pointer.y - pointer.y0;
   const wasDragged = pointer.dragged;
   releasePointer();
@@ -3096,6 +3116,8 @@ document.addEventListener('visibilitychange', () => {
 const menuOverlay = document.getElementById('menuOverlay');
 const pauseBtn = document.getElementById('pauseBtn');
 const muteBtn = document.getElementById('muteBtn');
+const fullBtn = document.getElementById('fullBtn');
+const fullMenuBtn = document.getElementById('fullMenuBtn');
 const titleMenuBtn = document.getElementById('titleMenuBtn');
 const overMenuBtn = document.getElementById('overMenuBtn');
 const resumeBtn = document.getElementById('resumeBtn');
@@ -3128,6 +3150,7 @@ function openMenu() {
   if (t) t.textContent = G.paused ? 'PAUSED' : 'HELP & SETTINGS';
   resumeBtn.textContent = G.paused ? 'RESUME' : 'BACK';
   titleOverlay.inert = overOverlay.inert = pauseBtn.inert = muteBtn.inert = true;
+  if (fullBtn) fullBtn.inert = true;
   applySettingsUI();
   if (menuOverlay) show(menuOverlay);
   resumeBtn.focus?.({ preventScroll: true });
@@ -3137,6 +3160,7 @@ function closeMenu() {
   menuOpen = false;
   G.paused = false;
   titleOverlay.inert = overOverlay.inert = pauseBtn.inert = muteBtn.inert = false;
+  if (fullBtn) fullBtn.inert = false;
   if (menuOverlay) hide(menuOverlay);
   if (!G.running) (G.over ? overMenuBtn : titleMenuBtn).focus?.();
 }
@@ -3174,6 +3198,71 @@ bindSetting('setSfx', 'input', v => AUDIO.setVolume('sfx', Number(v) / 100));
 bindSetting('setMute', 'change', v => AUDIO.setMuted(!!v));
 muteBtn.addEventListener('click', () => { firstGesture(); AUDIO.setMuted(!AUDIO.muted); });
 if (pauseBtn) pauseBtn.addEventListener('click', e => { if (e && e.stopPropagation) e.stopPropagation(); openMenu(); });
+
+/* Fullscreen API with vendor prefixes. iOS Safari cannot fullscreen a page,
+ * so the button stays hidden instead of throwing. */
+function fsRoot() { return document.documentElement || document.body; }
+function fsElement() {
+  return document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement || null;
+}
+function fsSupported() {
+  try {
+    const el = fsRoot();
+    if (!el) return false;
+    const req = el.requestFullscreen || el.webkitRequestFullscreen || el.webkitRequestFullScreen || el.msRequestFullscreen;
+    if (typeof req !== 'function') return false;
+    if (document.fullscreenEnabled === false || document.webkitFullscreenEnabled === false) return false;
+    return true;
+  } catch (e) { return false; }
+}
+function syncFullscreenBtn() {
+  const on = !!fsElement();
+  if (document.body && document.body.classList) document.body.classList.toggle('fs-on', fsSupported());
+  if (fullBtn) {
+    fullBtn.setAttribute('aria-pressed', String(on));
+    fullBtn.setAttribute('aria-label', on ? 'Exit fullscreen' : 'Enter fullscreen');
+  }
+  if (fullMenuBtn) {
+    fullMenuBtn.setAttribute('aria-pressed', String(on));
+    fullMenuBtn.textContent = on ? 'EXIT FULLSCREEN' : 'FULLSCREEN';
+  }
+}
+function toggleFullscreen() {
+  if (!fsSupported()) return;
+  try {
+    if (fsElement()) {
+      const exit = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
+      if (typeof exit === 'function') {
+        const p = exit.call(document);
+        if (p && typeof p.then === 'function') p.then(() => syncFullscreenBtn()).catch(() => {});
+        else syncFullscreenBtn();
+      }
+    } else {
+      const el = fsRoot();
+      const req = el.requestFullscreen || el.webkitRequestFullscreen || el.webkitRequestFullScreen || el.msRequestFullscreen;
+      const p = req.call(el);
+      if (p && typeof p.then === 'function') p.then(() => syncFullscreenBtn()).catch(() => {});
+      else syncFullscreenBtn();
+    }
+  } catch (e) { /* unsupported or gesture blocked */ }
+}
+function onFullscreenChange() {
+  syncFullscreenBtn();
+  resize();
+}
+for (const btn of [fullBtn, fullMenuBtn]) {
+  if (!btn) continue;
+  btn.addEventListener('pointerdown', e => { if (e && e.stopPropagation) e.stopPropagation(); });
+  btn.addEventListener('click', e => {
+    if (e && e.stopPropagation) e.stopPropagation();
+    firstGesture();
+    toggleFullscreen();
+  });
+}
+document.addEventListener('fullscreenchange', onFullscreenChange);
+document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+document.addEventListener('MSFullscreenChange', onFullscreenChange);
+syncFullscreenBtn();
 if (resumeBtn) resumeBtn.addEventListener('click', e => { if (e && e.stopPropagation) e.stopPropagation(); closeMenu(); });
 for (const btn of [titleMenuBtn, overMenuBtn]) {
   if (!btn) continue;
