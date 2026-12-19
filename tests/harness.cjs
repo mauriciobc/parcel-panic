@@ -13,10 +13,12 @@ const path = require('path');
 const vm = require('vm');
 
 const SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'game.js'), 'utf8');
+const TERRAIN_SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'terrain.js'), 'utf8');
 const EXPORTS = [
   'G', 'TYPES', 'update', 'drop', 'attach', 'detachTop', 'clawX', 'stackTopX', 'aimX', 'levelX', 'crateX', 'refuse', 'groundBlast', 'SEEN', 'STORE', 'crateWorth', 'CRACK', 'fallAngle', 'syncSynergy', 'ROUTE', 'newLeg', 'newTower', 'failDelivery', 'heightMult', 'legSpeed', 'legSpeedAt', 'legBudget', 'legRideTime', 'rampFrac', 'planHoles', 'hitHole', 'planBirds', 'birdsFor', 'slopeAt', 'slopeSpeed', 'roadH', 'makeProfile', 'slopeMaxDeg', 'nextRamp', 'timeRamps', 'drawSlopeWarn', 'kickCap', 'birdWarnY', 'liveTNT', 'birdTarget', 'holeRate', 'bigHoleP', 'drawHoleWarn', 'holeWarnY', 'typeWeight', 'explode', 'hudLayout', 'countStep', 'resetRival', 'SIGN_Y', 'REQ_Y', 'drawHUD', 'makeRequest', 'requestStatus', 'requestLabel', 'requestText', 'reqMult', 'REQUEST', 'carryLabel', 'chooseDelivery', 'carryMult', 'chooseLayout', 'hud', 'canCarry', 'deliverPreview', 'continuePreview', 'showStackChip', 'deliveryWorth', 'VW', 'VH', 'S', 'GAUGE', 'bannerYs', 'deliverSub', 'continueSub', 'INSTAB', 'instability', 'freeToss', 'drawBanners', 'showFeed', 'showHint', 'drawRoute', 'teachTypes', 'reqBonus', 'TEACH', 'TALL_HINT_U', 'springK', 'placementTilt', 'COMBO', 'comboMult', 'comboProg', 'BADGES', 'BADGE', 'award', 'badgesOnDelivery', 'badgeListHTML', 'tierFor', 'gameOver', 'crackCrate', 'drawBadgeToast', 'badgeToastRect', 'badgeToastHidden', 'inBadgeList', 'resetRun', 'RACK_Y', 'PARCEL_H', 'PARCEL_W', 'aimX', 'drawParcelBody', 'CRATE2D', 'NEXT_PV', 'cx2',
   'resetRun', 'startRun', 'gameOver', 'api', 'THFALL', 'THHARD', 'PARCEL_W',
   'PARCEL_H', 'RACK_Y', 'POPS', 'POOL', 'spawnP', 'pointer', 'nextParcel', 'RIDER_MOOD', 'countStepAt', 'skipStop', 'AUDIO',
+  'SETTINGS', 'popup', 'prepHazards', 'stepBalance', 'PHYS_DT', 'openMenu', 'closeMenu', 'syncSR', 'readSafeInsets',
 ];
 
 function mulberry32(a) {
@@ -74,7 +76,7 @@ function makeGame(opts) {
   let clock = 0;
   const store = new Map(Object.entries(o.storage || {}));
   const R3D = {
-    ok: false, disp: null, init() {}, frame() {}, resize() {},
+    ok: false, disp: null, init() {}, frame() {}, resize() {}, rivalZ: -560,
     dispW: h => h, project: () => ({ x: 0, y: 0, s: 1 }),
     rivalTopScreen: () => ({ x: 0, y: 0 }), stackTopScreen: () => ({ x: 0, y: 0 }),
     carryScreen: () => ({ x: 0, y: 0 }),
@@ -122,6 +124,7 @@ function makeGame(opts) {
   }
   const ctx = vm.createContext(sandbox);
   vm.runInContext('Math.random = (' + mulberry32.toString() + ')(' + ((o.seed || 1) >>> 0) + ');', ctx);
+  vm.runInContext(TERRAIN_SRC, ctx, { filename: 'terrain.js' });
   vm.runInContext(SRC + '\n;globalThis.__T = {' +
     EXPORTS.map(n => `${n}: (typeof ${n} !== 'undefined' ? ${n} : undefined)`).join(',') +
     '};', ctx, { filename: 'game.js' });
@@ -145,6 +148,8 @@ function makeGame(opts) {
       cv.dispatch(type, { clientX: x, clientY: y, preventDefault() {} });
     },
     advanceClock(ms) { clock += ms; },
+    resize(w, h) { sandbox.innerWidth = w; sandbox.innerHeight = h; (winListeners.resize || []).forEach(f => f({})); },
+    win(type, e) { (winListeners[type] || []).forEach(f => f(e)); },
     doc(type, e) { (docListeners[type] || []).forEach(f => f(e)); },
     popups() { return T.POPS.filter(p => p.on).map(p => p.txt); },
     /* run drawHUD once and return every string it drew */

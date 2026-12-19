@@ -214,7 +214,9 @@ test('render3d bends the world with a shader height and turns the rig and half t
   assert.ok(/for \(const root of \[worldG, rivalG, rivalShadow, checkpointG\]\)/.test(src), 'only the world is bent');
   assert.ok(/for \(const o of \[rigRoot, stackRoot,[^\]]*droneG, droneBeam, hazBird\]\)/.test(src), 'the rig turns as one');
   assert.ok(/camera\.rotateZ\(slopeVis\(\) \* 0\.5\)/.test(src), 'camera turns half the slope');
-  assert.ok(/return 14 \* \(profH\(st\.prof, pos \+ \(x \+ 41\) \/ 14\) - profH\(st\.prof, pos \+ 41 \/ 14\)\);/.test(src), 'same metres-to-x map as the holes');
+  assert.ok(/return TERRAIN\.relH\(st\.prof, pos, x\);/.test(src), 'same metres-to-x map as the holes (shared terrain module)');
+  const terr = fs.readFileSync(path.join(__dirname, '..', 'src', 'terrain.js'), 'utf8');
+  assert.ok(/const PPM = 14/.test(terr) && /const XOFF = 41/.test(terr), 'terrain mapping lives in one module');
   assert.ok(/rigFit\.a = Math\.atan2\(hf - hb, 174\);/.test(src), 'the rig sits on the road between its wheels, no lag');
   assert.ok(/o\.customDepthMaterial = ppDepth;/.test(src), 'bent shadows');
   assert.ok(/rotSlope\(s\.g\.position\);/.test(src), 'falling crates in the rig frame');

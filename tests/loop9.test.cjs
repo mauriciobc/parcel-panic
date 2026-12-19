@@ -111,9 +111,10 @@ test('the result stays on a fixed panel during the close-up; drops wait for the 
   const nd = g.G.debris.length; g.T.drop();
   assert.strictEqual(g.G.debris.length, nd, 'no drop while the camera comes back');
   g.step(0.4, calm(g));
+  assert.strictEqual(g.G.debris.length, nd + 1, 'the buffered tap fires once the camera is back');
   g.G.parcel = { type: 'standard', value: 10 }; g.G.incoming = 0;
   g.T.drop();
-  assert.strictEqual(g.G.debris.length, nd + 1, 'drops again once it is back');
+  assert.strictEqual(g.G.debris.length, nd + 2, 'drops normally again');
 });
 
 test('continue has no count and no close-up', () => {

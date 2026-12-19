@@ -11,6 +11,9 @@
 <body>
 <canvas id="gl"></canvas>
 <canvas id="game"></canvas>
+<button id="pauseBtn" class="hudbtn" type="button" aria-label="Pause, help and settings">❚❚</button>
+<div id="srStatus" class="sr-only" role="status" aria-live="polite"></div>
+<div id="rotate">ROTATE TO PORTRAIT</div>
 
 <div id="titleOverlay" class="overlay">
   <div class="panel">
@@ -28,6 +31,7 @@
       <div><b>REQUEST</b> under the sign: meet it for &times;1.5</div>
       <div class="keys"><b>SPACE</b> drop &nbsp;&middot;&nbsp; <b>&larr;/&rarr;</b> lean &nbsp;&middot;&nbsp; <b>&darr;</b> toss &nbsp;&middot;&nbsp; <b>M</b> mute</div>
     </div>
+    <button class="linkbtn" id="titleMenuBtn" type="button">HELP &amp; SETTINGS</button>
     <div class="cta" id="startCta">TAP TO RIDE</div>
   </div>
 </div>
@@ -39,10 +43,40 @@
     <div class="bigscore" id="overScore">0</div>
     <div class="best" id="overBest">BEST 0</div>
     <div class="badges" id="overBadges"></div>
+    <button class="linkbtn" id="overMenuBtn" type="button">HELP &amp; SETTINGS</button>
     <div class="cta" id="retryCta">TAP TO RIDE AGAIN</div>
   </div>
 </div>
 
+<div id="menuOverlay" class="overlay modal hidden" role="dialog" aria-modal="true" aria-labelledby="menuTitle">
+  <div class="panel menuPanel">
+    <div class="overhead" id="menuTitle">PAUSED</div>
+    <div class="rules">
+      <div><b>PARCELS</b> TAP releases the parcel; perfect drops score and build the combo (×1–×3).</div>
+      <div><b>STANDARD 10</b> · <b>FRAGILE 20</b> cracks past half a crate or on a lean; a cracked crate pays half.</div>
+      <div><b>ICE CREAM 15</b> fuses a same-type run + itself (+30); frozen clumps defuse TNT and insulate fragile.</div>
+      <div><b>BALLOON 30</b> lightens the tower; <b>TNT 50</b> pays big but wipes the stack if it falls or tips off.</div>
+      <div><b>POTHOLE ▲</b> lean against the arrow. <b>BIRD</b> pushes the top; cover TNT fast, ice freezes it.</div>
+      <div><b>RAMP</b> climbing pulls back, descending tips forward; the icon shows the arrow to lean against.</div>
+      <div><b>DRAG ←→</b> lean · <b>SPACE/ENTER</b> drop or skip · <b>↓</b> toss · <b>M</b> mute · <b>P</b> pause</div>
+    </div>
+    <div class="settings">
+      <div class="setrow"><label for="setShake">SHAKE</label><input id="setShake" type="range" min="0" max="100" step="10" value="100" aria-label="Screen shake percent"></div>
+      <div class="setrow toggles">
+        <label><input id="setFlash" type="checkbox" checked> FLASHES</label>
+        <label><input id="setMotion" type="checkbox" checked> CAMERA MOTION</label>
+        <label><input id="setHaptics" type="checkbox" checked> HAPTICS</label>
+      </div>
+      <div class="setrow"><label for="setMaster">VOLUME</label><input id="setMaster" type="range" min="0" max="100" step="5" value="85" aria-label="Master volume"></div>
+      <div class="setrow"><label for="setMusic">MUSIC</label><input id="setMusic" type="range" min="0" max="100" step="5" value="75" aria-label="Music volume"></div>
+      <div class="setrow"><label for="setSfx">SFX</label><input id="setSfx" type="range" min="0" max="100" step="5" value="90" aria-label="Effects volume"></div>
+      <div class="setrow toggles"><label><input id="setMute" type="checkbox"> MUTE ALL</label></div>
+    </div>
+    <button class="cta" id="resumeBtn" type="button">RESUME</button>
+  </div>
+</div>
+
+<script src="terrain.js"></script>
 <script src="vendor/three.min.js"></script>
 <script src="vendor/GLTFLoader.js"></script>
 <script src="render3d.js"></script>

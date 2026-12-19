@@ -25,15 +25,55 @@ const TAU = Math.PI * 2;
 /* ============================== canvas ============================= */
 const cv = document.getElementById('game');
 const cx2 = cv.getContext('2d');
-let DPR = 1, VW = 390, VH = 844, S = 1;   // design height fixed 844, width adapts
+/* cached text widths: drawHUD/drawBanners call these every frame for the same strings */
+const textW = (() => {
+  const cache = new Map();
+  return s => {
+    const key = String(cx2.font) + '|' + s;
+    let w = cache.get(key);
+    if (w === undefined) {
+      w = cx2.measureText(s).width;
+      if (cache.size > 400) cache.clear();
+      cache.set(key, w);
+    }
+    return w;
+  };
+})();
+let DPR = 1, VW = 390, VH = 844, S = 1;   // design height adapts to keep the whole HUD on screen
+let SAFE_T = 0, SAFE_B = 0, SAFE_L = 12, SAFE_R = 12, HUD_TOP = 14, HUD_ROW2 = 66;
+function readSafeInsets() {
+  try {
+    if (typeof window.getComputedStyle !== 'function' || !document.body) return { t: 0, r: 0, b: 0, l: 0 };
+    const p = document.createElement('div');
+    p.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);';
+    document.body.appendChild(p);
+    const cs = window.getComputedStyle(p);
+    const out = { t: parseFloat(cs.paddingTop) || 0, r: parseFloat(cs.paddingRight) || 0,
+      b: parseFloat(cs.paddingBottom) || 0, l: parseFloat(cs.paddingLeft) || 0 };
+    if (p.parentNode) p.parentNode.removeChild(p);
+    return out;
+  } catch (e) { return { t: 0, r: 0, b: 0, l: 0 }; }
+}
 function resize() {
   DPR = clamp(window.devicePixelRatio || 1, 1, 2.5);
   const w = window.innerWidth, h = window.innerHeight;
   cv.width = Math.round(w * DPR);
   cv.height = Math.round(h * DPR);
-  S = clamp(h / 844, 0.72, 1.6);
+  /* scale by height so the 844-unit design floor is always fully visible (no lower
+   * clamp that used to crop the bottom HUD on short/landscape screens); VH is the
+   * real height the chosen scale gives */
+  S = clamp(h / 844, 0.2, 1.6);
   VW = w / S;
-  VH = 844;
+  VH = h / S;
+  const ins = readSafeInsets();
+  SAFE_T = ins.t / S; SAFE_B = ins.b / S;
+  SAFE_L = 12 + ins.l / S; SAFE_R = 12 + ins.r / S;
+  HUD_TOP = 14 + SAFE_T; HUD_ROW2 = 66 + SAFE_T;
+  G.hudTop = HUD_TOP;
+  G.view.VW = VW; G.view.VH = VH; G.view.S = S; G.view.DPR = DPR;
+  SIGN_Y = 102 + SAFE_T; REQ_Y = SIGN_Y + SIGN_H + 4;
+  GAUGE.x = SAFE_L + 2;
+  muteRect.x = SAFE_L; muteRect.y = HUD_TOP + 46;
   invalidateGrads();
   if (window.R3D) R3D.resize();
 }
@@ -47,7 +87,6 @@ function grad(name, build) {
   return g;
 }
 function invalidateGrads() { GRADS = {}; }
-resize();
 
 /* ============================ parcel types ========================= */
 /* look = draw(ctx, s) at local origin, parcel centered, s=scale */
@@ -60,7 +99,25 @@ const TYPES = {
 };
 const TYPE_KEYS = Object.keys(TYPES);
 /* localStorage keys (the game was called Tower Run before) */
-const STORE = { best: 'parcelpanic.best', seen: 'parcelpanic.seen', badges: 'parcelpanic.badges' };
+const STORE = { best: 'parcelpanic.best', seen: 'parcelpanic.seen', badges: 'parcelpanic.badges', settings: 'parcelpanic.settings' };
+/* user-facing accessibility, audio and motion preferences (persisted) */
+const SETTINGS = { shake: 1, flash: true, motion: true, haptics: true, master: 0.85, music: 0.75, sfx: 0.9, muted: false };
+function loadSettings() {
+  try {
+    const o = JSON.parse(localStorage.getItem(STORE.settings) || '{}');
+    if (o && typeof o === 'object') {
+      if (Number.isFinite(o.shake)) SETTINGS.shake = clamp(Number(o.shake), 0, 1);
+      if (typeof o.flash === 'boolean') SETTINGS.flash = o.flash;
+      if (typeof o.motion === 'boolean') SETTINGS.motion = o.motion;
+      if (typeof o.haptics === 'boolean') SETTINGS.haptics = o.haptics;
+      for (const k of ['master', 'music', 'sfx']) if (Number.isFinite(o[k])) SETTINGS[k] = clamp(Number(o[k]), 0, 1);
+      if (typeof o.muted === 'boolean') SETTINGS.muted = o.muted;
+    }
+  } catch (e) { /* private mode / old data */ }
+}
+function saveSettings() {
+  try { localStorage.setItem(STORE.settings, JSON.stringify(SETTINGS)); } catch (e) { /* private mode */ }
+}
 /* teach each type once, ever: a short line the first time it is on the claw */
 const TEACH = {
   /* 25 characters max: the pill must clear the multiplier ring */
@@ -87,6 +144,10 @@ function markSeen(t) {
 function teachTypes() {
   const p = G.parcel;
   if (!p || G.incoming > 0 || G.hint) return;
+  // only an impact in the next instant blocks a fresh lesson (it would be cut before it could be read)
+  const hazardSoon = (G.holeWarn > 0 && G.holeWarn <= 0.3) ||
+    (G.bird && !G.bird.crossed && G.route && G.bird.tc - G.route.t <= 0.3);
+  if (hazardSoon) return;
   // the tower gets wobblier as it grows (loop 6b): teach waiting for it to settle, once
   if (!SEEN.has('tall') && instability(G.stack.length) >= TALL_HINT_U) {
     showHint(TEACH.tall.txt, TEACH.tall.col, 3.2); G.hint.teach = 'tall'; AUDIO.pop(); return;
@@ -222,16 +283,25 @@ function drawBunch2D(c, kx, ky) {
 
 /* ============================== audio ============================== */
 const AUDIO = {
-  ctx: null, master: null, engineGain: null, engineOsc: null, muted: false, noiseBuf: null,
+  ctx: null, master: null, limiter: null, sfxBus: null, musicBus: null, engineBus: null,
+  engineGain: null, engineOsc: null, muted: false, noiseBuf: null, voices: 0,
   init() {
     if (this.ctx) return;
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
       this.ctx = new AC();
+      /* master -> soft limiter -> output; category buses keep peaks in check */
       this.master = this.ctx.createGain();
-      this.master.gain.value = this.muted ? 0 : 0.9;
-      this.master.connect(this.ctx.destination);
+      this.master.gain.value = this.muted ? 0 : SETTINGS.master;
+      const comp = this.ctx.createDynamicsCompressor();
+      comp.threshold.value = -8; comp.knee.value = 12; comp.ratio.value = 8;
+      comp.attack.value = 0.003; comp.release.value = 0.25;
+      this.limiter = comp;
+      this.master.connect(comp); comp.connect(this.ctx.destination);
+      this.sfxBus = this.ctx.createGain(); this.sfxBus.gain.value = SETTINGS.sfx; this.sfxBus.connect(this.master);
+      this.musicBus = this.ctx.createGain(); this.musicBus.gain.value = SETTINGS.music; this.musicBus.connect(this.master);
+      this.engineBus = this.ctx.createGain(); this.engineBus.gain.value = SETTINGS.sfx; this.engineBus.connect(this.master);
       // engine: saw + lowpass, gain driven per-frame
       const osc = this.ctx.createOscillator();
       osc.type = 'sawtooth'; osc.frequency.value = 70;
@@ -240,14 +310,14 @@ const AUDIO = {
       const lfo = this.ctx.createOscillator(); lfo.frequency.value = 9;
       const lfoG = this.ctx.createGain(); lfoG.gain.value = 0.35;
       lfo.connect(lfoG); lfoG.connect(g.gain);
-      osc.connect(lp); lp.connect(g); g.connect(this.master);
+      osc.connect(lp); lp.connect(g); g.connect(this.engineBus);
       osc.start(); lfo.start();
       this.engineOsc = osc; this.engineGain = g;
       // echo bus for sparkle sounds
       const dl = this.ctx.createDelay(1); dl.delayTime.value = 0.16;
       const fb = this.ctx.createGain(); fb.gain.value = 0.3;
       const wet = this.ctx.createGain(); wet.gain.value = 0.16;
-      dl.connect(fb); fb.connect(dl); dl.connect(wet); wet.connect(this.master);
+      dl.connect(fb); fb.connect(dl); dl.connect(wet); wet.connect(this.sfxBus);
       this.echoIn = dl;
       // noise buffer
       const len = this.ctx.sampleRate;
@@ -258,28 +328,56 @@ const AUDIO = {
     } catch (e) { this.ctx = null; }
   },
   resume() { if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {}); },
-  setMuted(m) { this.muted = m; if (this.master) this.master.gain.value = m ? 0 : 0.9; },
+  applyVolumes() {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.master.gain.setTargetAtTime(this.muted ? 0 : SETTINGS.master, t, 0.03);
+    this.sfxBus.gain.setTargetAtTime(SETTINGS.sfx, t, 0.03);
+    this.musicBus.gain.setTargetAtTime(SETTINGS.music, t, 0.03);
+    this.engineBus.gain.setTargetAtTime(SETTINGS.sfx, t, 0.03);
+  },
+  setVolume(kind, v) {
+    if (kind === 'master' || kind === 'music' || kind === 'sfx') SETTINGS[kind] = clamp(Number(v) || 0, 0, 1);
+    this.applyVolumes(); saveSettings();
+  },
+  setMuted(m) { this.muted = !!m; SETTINGS.muted = this.muted; this.applyVolumes(); saveSettings(); },
+  duckMusic(level, seconds) {
+    if (!this.ctx || !this.musicBus) return;
+    const t = this.ctx.currentTime;
+    this.musicBus.gain.cancelScheduledValues(t);
+    this.musicBus.gain.setTargetAtTime(SETTINGS.music * level, t, 0.02);
+    this.musicBus.gain.setTargetAtTime(SETTINGS.music, t + (seconds || 0.4), 0.18);
+  },
   env(g, t0, a, peak, dec) { g.gain.setValueAtTime(0.0001, t0); g.gain.linearRampToValueAtTime(peak, t0 + a); g.gain.exponentialRampToValueAtTime(0.0001, t0 + a + dec); },
   tone(type, f0, f1, dur, peak, delay, echo) {
     if (!this.ctx) return;
+    if (this.voices >= 28) return; // polyphony cap
+    this.voices++;
     const t0 = this.ctx.currentTime + (delay || 0);
     const o = this.ctx.createOscillator(), g = this.ctx.createGain();
     o.type = type; o.frequency.setValueAtTime(f0, t0);
     if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(f1, 1), t0 + dur);
     this.env(g, t0, 0.008, peak, dur);
-    o.connect(g); g.connect(this.master);
+    o.connect(g); g.connect(this.sfxBus);
     if (echo && this.echoIn) g.connect(this.echoIn);
+    o.onended = () => { this.voices = Math.max(0, this.voices - 1); };
     o.start(t0); o.stop(t0 + dur + 0.05);
   },
   noise(dur, peak, filterF, delay) {
     if (!this.ctx || !this.noiseBuf) return;
+    if (this.voices >= 28) return;
+    this.voices++;
     const t0 = this.ctx.currentTime + (delay || 0);
     const s = this.ctx.createBufferSource(); s.buffer = this.noiseBuf;
-    const f = this.ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = filterF;
+    const f = this.ctx.createBiquadFilter(); f.type = 'lowpass';
+    f.frequency.value = filterF * rnd(0.88, 1.12);
     const g = this.ctx.createGain();
     this.env(g, t0, 0.005, peak, dur);
-    s.connect(f); f.connect(g); g.connect(this.master);
-    s.start(t0); s.stop(t0 + dur + 0.05);
+    s.connect(f); f.connect(g); g.connect(this.sfxBus);
+    // vary repeated hits: start at a random offset in the noise bed
+    const offset = Math.random() * Math.max(0, this.noiseBuf.duration - dur - 0.05);
+    s.onended = () => { this.voices = Math.max(0, this.voices - 1); };
+    s.start(t0, offset, dur + 0.05);
   },
   engine(norm, running) {
     if (!this.ctx) return;
@@ -307,7 +405,7 @@ const AUDIO = {
   },
   fall() { this.tone('sine', 800, 160, 0.5, 0.22); this.noise(0.16, 0.3, 700, 0.45); },
   shatter() { this.noise(0.2, 0.3, 3500); this.tone('triangle', 1800, 900, 0.1, 0.15); },
-  boom() { this.noise(0.5, 0.7, 300); this.tone('sine', 90, 30, 0.6, 0.8); this.tone('square', 200, 40, 0.25, 0.3); },
+  boom() { this.duckMusic(0.45, 0.55); this.noise(0.5, 0.7, 300); this.tone('sine', 90, 30, 0.6, 0.8); this.tone('square', 200, 40, 0.25, 0.3); },
   freezeSfx() { this.tone('triangle', 1200, 1600, 0.12, 0.15, 0, true); this.tone('triangle', 1600, 2100, 0.14, 0.13, 0.06, true); },
   defuse() { this.tone('triangle', 1500, 700, 0.25, 0.2, 0, true); this.noise(0.15, 0.12, 4200, 0.05); },
   rearm() { this.tone('square', 240, 240, 0.09, 0.22); this.tone('square', 190, 190, 0.12, 0.22, 0.12); },
@@ -345,7 +443,7 @@ const MUSIC = {
     this.started = true;
     this.gain = AUDIO.ctx.createGain();
     this.gain.gain.value = 0;
-    this.gain.connect(AUDIO.master);
+    this.gain.connect(AUDIO.musicBus || AUDIO.master);
     this.nextT = AUDIO.ctx.currentTime + 0.2;
   },
   tick(intensity, running) {
@@ -419,13 +517,14 @@ const MUSIC = {
   },
 };
 function buzz(pattern) {
+  if (!SETTINGS.haptics) return;
   try { if (navigator.vibrate) navigator.vibrate(pattern); } catch (e) { /* no haptics */ }
 }
 
 /* ============================== state ============================== */
 const PARCEL_W = 64, PARCEL_H = 50;
 const RACK_Y = 720;            // design-space rack top = trailer deck top (769 - 720 = 49 world, R3D STACK_BASE)
-const PXM = 14;                // world pixels per meter
+const PXM = TERRAIN.PPM;       // world pixels per meter (shared terrain mapping)
 const THFALL = 0.30;           // tilt (rad) where the top parcel detaches
 const THHARD = 0.55;           // instant collapse
 /* landing combo (loop 7a, owner Dec 18: "Sim, diminuir o combo"): the
@@ -492,9 +591,10 @@ function hitHole(h, n, u) {
  * cut hint comes back at a later hole. */
 function holeHint() {
   const r = G.route, h = r && r.phase === 'ride' ? r.holes[0] : null;
-  if (!h || G.holeWarn > ROUTE.holeLead || G.hint) return; // never cuts a hint on screen
+  if (!h || G.holeWarn > ROUTE.holeLead) return;
   const k = h.big && !SEEN.has('bighole') ? 'bighole' : !SEEN.has('hole') ? 'hole' : null;
   if (!k) return;
+  if (G.hint) return; // never cuts a lesson on screen
   if (k === 'bighole') showHint('BIG POTHOLE! CRACKS FRAGILE', '#ff9a6a', 2.6);
   else showHint('POTHOLE! LEAN AGAINST IT', '#ffd447', 2.6);
   G.hint.teach = k;
@@ -594,12 +694,13 @@ function hitBird(b, n, u) {
  * like the crate lessons (comes back if cut short) */
 function birdHint() {
   const b = G.bird;
-  if (!b || b.crossed || G.hint) return;
+  if (!b || b.crossed) return;
+  if (G.hint) return; // never cuts a lesson on screen
   if (b.perch && !SEEN.has('birdperch')) {
     showHint('BIRD LANDS: HOLD THE LEAN', '#cfe3f5', 2.4);
     G.hint.teach = 'birdperch';
   } else if (liveTNT(birdTarget(b)) && !SEEN.has('birdtnt')) { // the dangerous case teaches its own way out
-    showHint('BIRD ON TNT! COVER IT', '#ff8a7a', 2.4);
+        showHint('BIRD ON TNT! DROP NOW!', '#ff8a7a', 2.4);
     G.hint.teach = 'birdtnt';
   } else if (!SEEN.has('bird')) {
     showHint('BIRD! LEAN AGAINST IT', '#cfe3f5', 2.4);
@@ -638,6 +739,10 @@ const G = {
   swingPhase: 0, parcel: null, droneX: 0, droneT: 0, incoming: 0, reload: 0,
   hold: null, preview: null,
   leanHold: null,          // lean(v) hook: held lean until lean(0) clears it
+  dropBuf: 0,              // s a recent tap waits for the next parcel/phase (input buffer)
+  leanKeep: 0,             // s the released lean holds before decaying (lean then tap)
+  paused: false,           // settings / help overlay pauses the simulation
+  failReason: '',          // last delivery failure cause, shown on game over
   hintDefuse: false, hintFreeze: false, lastPop: '',
   feed: null, hint: null,  // HUD banner slots (race feed / teach hints)
   stack: [],             // {type,value,offset,frozen,squash,bob}
@@ -649,6 +754,10 @@ const G = {
   noHoles: false,          // automation hook: a calm road, no potholes and no birds (tests)
   noSlopes: false,         // automation hook: a flat road (tests)
   slope: 0,                // rad, smoothed slope under the trailer (loop P5): > 0 climbing
+  settings: SETTINGS,      // renderer reads motion/shake preferences from here
+  hudTop: 14,              // design px where the top HUD starts (updated by resize)
+  view: { VW: 390, VH: 844, S: 1, DPR: 1 }, // live design viewport for the renderer
+  fallAngle: THFALL,
   t: 0, fps: 60, milestone: 500,
   nextForced: null,
   // v2: spectacle + escalation
@@ -680,6 +789,18 @@ let popIdx = 0;
 let POP_HIDE = false;   // popups made while set keep their text but are not drawn
 function popup(x, y, txt, col, size, raw, z) {
   const p = POPS[popIdx]; popIdx = (popIdx + 1) % POPS.length;
+  /* stack overlapping world popups instead of drawing them on top of each
+   * other (FUSED + MULTIPLIER + PERFECT can fire on one drop) */
+  if (!POP_HIDE && !raw) {
+    const sz = size || 20, zz = z === undefined ? 24 : z;
+    for (let iter = 0; iter < 6; iter++) {
+      const hit = POPS.find(q => q !== p && q.on && !q.hide && !q.raw && (q.z === undefined ? 24 : q.z) === zz &&
+        Math.abs(q.x - x) < 92 && Math.abs(q.y - y) < sz * 0.9 + q.size * 0.85);
+      if (!hit) break;
+      const step = sz * 0.9 + hit.size * 0.85;
+      y += y < 230 ? step : -step; // near the top HUD, stack downward instead
+    }
+  }
   p.hide = POP_HIDE;
   p.on = true; p.x = x; p.y = y; p.txt = txt; p.col = col; p.life = 0.9; p.max = 0.9; p.size = size || 20;
   p.raw = !!raw; p.z = z === undefined ? 24 : z;
@@ -704,13 +825,9 @@ const hud = { score: -1, scoreTxt: '0', speed: -1, speedTxt: '', dist: -1, distT
 /* ============================ background =========================== */
 const clouds = [];
 for (let i = 0; i < 9; i++) clouds.push({ x: Math.random() * 900, y: 60 + Math.random() * 260, s: 0.55 + Math.random() * 0.9, sp: 4 + Math.random() * 7 });
-const stars = [];
-for (let i = 0; i < 56; i++) stars.push({ x: Math.random(), y: Math.random() * 0.75, r: 0.8 + Math.random() * 1.7, tw: 1 + Math.random() * 3, ph: Math.random() * TAU });
 const birds = [];
 for (let i = 0; i < 3; i++) birds.push({ t: Math.random() * 10, on: false, x: 0, y: 0, vx: 0 });
 let birdTimer = 4;
-const props = []; // roadside props: 0 lamp, 1 bush, 2 hydrant
-for (let i = 0; i < 6; i++) props.push({ x: i * 260 + rnd(0, 90), k: (Math.random() * 3) | 0 });
 
 /* deterministic city scenery */
 const FAR_B = [];  // hazy silhouette layer — G8 short backdrop blocks
@@ -753,10 +870,6 @@ for (let i = 0; i < 4; i++) ASTS.push({
 const UFO = { on: false, x: 0, y: 0, t: 11 };
 const STATION = { x: 220, y: 208 };
 
-/* sky palettes: city -> cloud sea -> space */
-const SKY_CITY = [[86, 164, 235], [141, 206, 246], [205, 238, 255]];
-const SKY_CLOUD = [[36, 110, 205], [90, 158, 226], [168, 214, 246]];
-const SKY_SPACE = [[6, 9, 34], [19, 15, 58], [43, 27, 88]];
 
 /* ============================ merit badges ========================= */
 /* Loop 7 (spec "Merit badges"): each one is earned inside one run (no grind)
@@ -864,8 +977,8 @@ function badgeListHTML() {
 /* ============================ run control ========================== */
 const RIVAL_NAMES = ['KOSTEY', 'MAYA', 'BRUNO', 'ZAZA', 'OTTO', 'LU'];
 function resetRun() {
-  G.running = true; G.over = false; G.overReason = '';
-  G.angle = 0; G.omega = 0; G.leanIn = 0;
+  G.running = true; G.over = false; G.overReason = ''; G.failReason = '';
+  G.angle = 0; G.omega = 0; G.leanIn = 0; G.dropBuf = 0; G.leanKeep = 0; G.paused = false;
   G.speed = ROUTE.speedBase * ROUTE.rampStart; G.speedOverride = null; G.dist = 0; G.rampP = 0; G.closeOut = 0;
   G.scoreF = 0; G.bonus = 0; G.combo = 0;
   G.swingPhase = rnd(0, TAU); G.parcel = null; G.reload = 0.2; G.incoming = 1;
@@ -873,7 +986,7 @@ function resetRun() {
   G.stack = [{ type: 'standard', value: 10, offset: 0, frozen: false, squash: 0, bob: 0 }];
   G.debris.length = 0; G.camOff = 0; G.shakeT = 0; G.freezeClumps = 0; G.detachCd = 0;
   G.holeWarn = 0; G.bumpKick = 0; G.holeBig = false; G.holeBehindBig = false; G.holeSoon = 0; G.holeDir = 0; G.bird = null; G.slope = 0;
-  G.milestone = 500; G.nextForced = null; G.refuseLeft = REFUSE_MAX;
+  G.milestone = 500; G.nextForced = null; G.refuseLeft = REFUSE_MAX; physAcc = 0;
   G.route = { stop: 0, rep: ROUTE.rep, legLen: 0, legLeft: 0, customer: '', phase: 'ride', t: 0,
     countI: 0, sum: 0, total: 0, failed: false, delivered: 0, carry: 0, carried: 0,
     request: null, requestsMet: 0, metStreak: 0, lastMet: false, reqPulse: 0, lastTower: 0, holes: [], passed: [], birds: [], prof: [] };
@@ -894,7 +1007,7 @@ function resetRival() {
   G.rival = {
     name: RIVAL_NAMES[(Math.random() * RIVAL_NAMES.length) | 0],
     count: 3, timer: 2.4, bias: 0, biasTarget: rnd(-1.5, 0.6), biasT: 6,
-    adding: false, addAnim: 0, passed: false, ph: rnd(0, TAU),
+    adding: false, addAnim: 0, passed: false, cashed: false, ph: rnd(0, TAU),
     tenants: [{ ph: 0, col: '#f2b98c' }, { ph: 2.1, col: '#8fd07c' }, { ph: 4.2, col: '#7fc4ff' }],
   };
 }
@@ -902,17 +1015,25 @@ function startRun() {
   resetRun();
   hide(overOverlay);
   hide(titleOverlay);
+  hide(menuOverlay);
+  menuOpen = false;
+  G.paused = false;
+  document.body.classList.add('playing');
+  syncSR(true);
 }
 function gameOver(reason) {
   if (G.over) return;
-  G.over = true; G.running = false; G.overReason = reason; G.rampP = 0;
+  G.over = true; G.running = false; G.overReason = reason; G.rampP = 0; G.paused = false;
+  document.body.classList.remove('playing');
+  if (menuOverlay) hide(menuOverlay);
+  menuOpen = false;
   G.overAt = performance.now(); // taps right after the loss must not skip the score screen
   G.best = Math.max(G.best, Math.floor(G.scoreF + G.bonus));
   try { localStorage.setItem(STORE.best, String(G.best)); } catch (e) { /* private mode */ }
   AUDIO.gameover(); buzz(220);
   overReason.textContent = reason;
   overScore.textContent = String(Math.floor(G.scoreF + G.bonus));
-  overBest.textContent = 'BEST ' + G.best;
+  overBest.textContent = 'BEST ' + G.best + ' · STOP ' + (G.route ? G.route.stop : 1) + ' · ' + Math.floor(G.dist) + ' M';
   const ob = document.getElementById('overBadges');
   if (ob) ob.innerHTML = badgeListHTML();
   overOverlay.classList.remove('hidden');
@@ -940,11 +1061,11 @@ function clawVX() {
   return Math.cos(G.swingPhase) * amp * (2.2 + G.speed * 0.08);
 }
 
-function drop() {
-  if (!G.running || G.over) return;
-  if (G.route && G.route.phase !== 'ride') return; // braking / counting at a stop
-  if (G.closeOut > 0.25) return;                     // the camera is still coming back from the close-up
-  if (!G.parcel || G.incoming > 0) return;
+function canDropNow() {
+  return !!(G.running && !G.over && G.route && G.route.phase === 'ride' &&
+    (G.closeOut || 0) <= 0.25 && G.parcel && G.incoming <= 0);
+}
+function fireDrop() {
   const x = clawX(), y = droneBaseY() + 96;
   G.debris.push({
     // falls straight down: it lands under the point of release (spin is cosmetic)
@@ -954,6 +1075,17 @@ function drop() {
   G.parcel = null;
   G.reload = 0.45;
   AUDIO.click(); AUDIO.whoosh();
+  return true;
+}
+function drop() {
+  if (!G.running || G.over) return false;
+  if (canDropNow()) return fireDrop();
+  // a press during the handout/reload/close-out is remembered briefly instead of eaten
+  if (G.route && G.route.phase === 'ride') {
+    const wait = Math.max(0.16, (G.closeOut || 0) > 0.25 ? (G.closeOut || 0) - 0.25 + 0.02 : 0);
+    G.dropBuf = Math.max(G.dropBuf, wait);
+  }
+  return false;
 }
 
 /* refuse: a swipe down throws the claw's crate away, 3 per leg (base fix 3) */
@@ -1025,7 +1157,7 @@ const ROUTE = {
   birdHoleGap: 0.8,              // s: never this close to a pothole's jolt
   birdGap: 3.5, birdFirst: 3.5,  // s: one on screen at a time; none in a leg's first seconds
   birdKick: 0.8,                 // x the small pothole's jolt at the same speed and height
-  birdCommit: 0.4,               // s: it follows the top until this close, then holds its height
+  birdCommit: 0.12,              // s: follows the top almost to the crate, leaving time to cover a TNT
   birdMinCrates: 4,              // a lower tower is not worth a dive: the bird does not come
   // perching birds (owner, Dec 19: "Incluir o que pousa"): from stop 6 some
   // birds land on the top crate for birdPerchT s and weigh on one side
@@ -1172,17 +1304,10 @@ function slopeAt(m, len, prof) {
   for (const q of prof) if (m >= q.a && m < q.b) return q.g;
   return 0;
 }
-/* road height (m) at m metres into the leg: the ramps climbed so far */
+/* road height (m) at m metres into the leg: shared with render3d's terrain */
 function roadH(m, len, prof) {
   prof = prof === undefined ? (G.route && G.route.prof) : prof;
-  if (!prof) return 0;
-  const lo = ROUTE.slopeFlat0, hi = len - ROUTE.slopeClear;
-  let h = 0;
-  for (const q of prof) {
-    const a = Math.max(q.a, lo), b = Math.min(q.b, hi, m);
-    if (b > a) h += (b - a) * Math.tan(q.g);
-  }
-  return h;
+  return TERRAIN.roadH(m, len, prof, ROUTE.slopeFlat0, ROUTE.slopeClear);
 }
 /* speed on a slope: up to -15% climbing an 8 deg ramp, +10% going down one */
 function slopeSpeed(g) {
@@ -1269,23 +1394,26 @@ function planBirds(holes, len, v0, from, stop, rand) {
   // needs a longer quiet stretch; if none is found it comes as a plain bird)
   const kinds = [];
   for (let i = 0; i < want; i++) kinds.push(stop >= ROUTE.birdPerchFrom && rand() < ROUTE.birdPerchP);
-  for (let tries = 0; out.length < want && tries < 160; tries++) {
-    const perch = kinds[out.length];
+  let slotTries = 0;
+  for (let tries = 0; out.length < want && tries < 240; tries++) {
+    let perch = kinds[out.length];
+    if (perch && slotTries >= 24) { kinds[out.length] = false; perch = false; slotTries = 0; } // no quiet stretch: plain bird
     const c = ROUTE.birdFirst + rand() * (t - stay(perch) - ROUTE.birdFirst); // gone before the last 60 m
-    if (c < ROUTE.birdFirst || c + stay(perch) > t) continue;
+    if (c < ROUTE.birdFirst || c + stay(perch) > t) { slotTries++; continue; }
     // a perching bird's weight on top of a steep ramp's pull is too much: it sits on gentle road only
     if (perch && G.route && (G.route.prof || []).some(q => Math.abs(q.g) >= ROUTE.slopePerchMax * Math.PI / 180 &&
-        q.t !== undefined && c - 0.5 < (q.tb === undefined ? Infinity : q.tb) && c + ROUTE.birdPerchT + 0.5 > q.t)) continue;
+        q.t !== undefined && c - 0.5 < (q.tb === undefined ? Infinity : q.tb) && c + ROUTE.birdPerchT + 0.5 > q.t)) { slotTries++; continue; }
     // never near a pothole's jolt: a plain bird looks for a gap between holes;
     // a percher needs a longer one, so it clears the holes in its stretch
     const quietTo = c + (perch ? ROUTE.birdPerchT : 0);
     const near = h => h.t > c - ROUTE.birdHoleGap && h.t < quietTo + ROUTE.birdHoleGap;
-    if (!perch && holes.some(near)) continue;
+    if (!perch && holes.some(near)) { slotTries++; continue; }
     // one on screen at a time: the next is called only after this one left
     if (out.some(b => (b.t < c ? c - b.t < Math.max(ROUTE.birdGap, stay(b.perch) + ROUTE.birdLead + 0.3)
-                               : b.t - c < Math.max(ROUTE.birdGap, stay(perch) + ROUTE.birdLead + 0.3)))) continue;
+                               : b.t - c < Math.max(ROUTE.birdGap, stay(perch) + ROUTE.birdLead + 0.3)))) { slotTries++; continue; }
     if (perch) for (let i = holes.length - 1; i >= 0; i--) if (near(holes[i])) holes.splice(i, 1);
     out.push({ t: c, perch });
+    slotTries = 0;
   }
   return out.sort((a, b) => a.t - b.t);
 }
@@ -1370,14 +1498,18 @@ function arrive() {
   showFeed('ARRIVING: ' + r.customer, '#ffd447', 1.6);
 }
 /* how long the rider's reaction lasts (s): thumbs up on a delivery, dejected on a failure */
-const RIDER_MOOD = { happy: 1.5, sad: 2.2 };   // happy < ROUTE.doneT: both hands back on the bars before the next leg
+const RIDER_MOOD = { happy: ROUTE.closeT, sad: 2.2 };   // the reaction holds through the whole close-up, then clears as the leg starts
 function failDelivery(reason) {
   const r = G.route;
   if (!r || r.failed || G.over) return;
   r.failed = true; // one failure per frame at most
   r.rep--; r.metStreak = 0;
+  G.failReason = reason || '';
   G.mood = { k: 'sad', t: RIDER_MOOD.sad };
-  if (r.rep <= 0) { gameOver('3 FAILED DELIVERIES · ' + r.delivered + ' DELIVERED'); return; }
+  if (r.rep <= 0) {
+    gameOver('3 FAILED DELIVERIES · ' + r.delivered + ' DELIVERED · ' + (reason || 'FAILED') + ' · STOP ' + r.stop);
+    return;
+  }
   showFeed('DELIVERY FAILED · ' + r.rep + ' LEFT', '#ff8f7a', 2.4);
   G.flashT = 0.2; G.flashCol = '#ffb3a0';
   AUDIO.rearm();
@@ -1418,7 +1550,7 @@ function continuePreview() { // the same crates one stop later, before that stop
  * STACK chip hides while they show (DELIVER says the count). The timer runs
  * along the bottom of DELIVER: no tap = deliver. */
 function chooseLayout(vw, vh) {
-  const gap = 12, w = Math.min(170, (vw - 24 - gap) / 2), h = 64, y = vh - 92;
+  const gap = 12, w = Math.min(170, (vw - SAFE_L - SAFE_R - gap) / 2), h = 64, y = vh - SAFE_B - 92;
   const x0 = vw / 2 - w - gap / 2;
   const deliver = { x: x0, y, w, h };
   return { deliver, cont: { x: x0 + w + gap, y, w, h }, bar: { x: x0 + 8, y: y + h - 11, w: w - 16, h: 6 } };
@@ -1563,10 +1695,16 @@ function attach(d) {
     }
   }
   // scoring: chained multiplier, combo kept alive by decent landings
+  // The claw swings faster at high speed; widen the pixel window with the claw
+  // so the perfect timing window stays constant in time (~160 ms) for every stop.
   const acc = Math.abs(off) / (PARCEL_W * 0.5);
+  const clawAmpNow = 82 * (0.72 + clamp((G.speed - 6) / 10, 0, 1) * 0.35);
+  const vRef = 82 * 0.72 * (2.2 + 6 * 0.08);
+  const speedWin = clamp((clawAmpNow * (2.2 + G.speed * 0.08)) / vRef, 1, 1.85);
+  const perfAcc = PERF_ACC * speedWin;
   const prevMult = comboMult(G.combo);
   let pts, quality;
-  if (acc < PERF_ACC) {
+  if (acc < perfAcc) {
     quality = 1; G.combo++;
     G.perfRun = (G.perfRun || 0) + 1; badgesOnPerfect(G.perfRun);
     item.offset *= 0.5; // auto-center assist
@@ -1754,7 +1892,6 @@ function explode(x, y) {
 
 /* ============================ rival tower =========================== */
 const RIV_FH = 42;              // rival floor height
-const RIV_W = 96;               // 1.5x parcel width
 const RIV_Z = window.R3D ? R3D.rivalZ : -560;
 function rivalCX() { return 228 + (VW / 2 - 14); }   // matches R3D rival world x
 /* The rival tower top rides just above the player's DISPLAYED top so the
@@ -1777,6 +1914,8 @@ function rivalEff() { return G.rival.count + (G.rival.adding ? 1 : 0); }
 function updateRival(dt, pn) {
   const r = G.rival;
   if (!G.running || G.over || !r) return;
+  // the race waits while the player is locked into a stop (brake / choice / count / close-up)
+  if (G.route && G.route.phase !== 'ride') return;
   r.ph += dt * (2.0 + G.speed * 0.06);
   if (r.adding) {
     r.addAnim -= dt / 0.85;
@@ -1805,15 +1944,18 @@ function updateRival(dt, pn) {
   const eff = rivalEff();
   if (pn > eff && !r.passed) {
     r.passed = true;
-    G.bonus += 200;
-    checkMilestone();
-    G.passFlash = 1;
-    G.flashT = 0.18; G.flashCol = '#ffe9a0';
-    G.zoomPunch = Math.max(G.zoomPunch, 0.05);
-    showFeed('PASSED ' + r.name + ' +200', '#ffd447', 2.4);
-    const ty = rivalTopY(G.camOff);
-    burst(rivalCX(), ty, 18, () => spawnP(rivalCX() + rnd(-40, 40), ty + rnd(-14, 10), rnd(-110, 110), rnd(-170, -40), 0.8, rnd(2.5, 4.5), ['#ffd447', '#4ee3a5', '#7fc4ff', '#ff9d6a'][(Math.random() * 4) | 0], 90, 1, rnd(-8, 8), true, RIV_Z), true);
-    AUDIO.fanfare(); buzz([20, 50, 20, 50, 40]);
+    if (!r.cashed) {
+      r.cashed = true; // the +200 is once per tower, never farmed by dropping and restacking
+      G.bonus += 200;
+      checkMilestone();
+      G.passFlash = 1;
+      if (SETTINGS.flash) { G.flashT = 0.18; G.flashCol = '#ffe9a0'; }
+      G.zoomPunch = Math.max(G.zoomPunch, 0.05);
+      showFeed('PASSED ' + r.name + ' +200', '#ffd447', 2.4);
+      const ty = rivalTopY(G.camOff);
+      burst(rivalCX(), ty, 18, () => spawnP(rivalCX() + rnd(-40, 40), ty + rnd(-14, 10), rnd(-110, 110), rnd(-170, -40), 0.8, rnd(2.5, 4.5), ['#ffd447', '#4ee3a5', '#7fc4ff', '#ff9d6a'][(Math.random() * 4) | 0], 90, 1, rnd(-8, 8), true, RIV_Z), true);
+      AUDIO.fanfare(); buzz([20, 50, 20, 50, 40]);
+    } else showFeed('AHEAD OF ' + r.name, '#ffd447', 1.6);
   } else if (pn + 1 < eff && r.passed) {
     r.passed = false;
     popup(rivalCX(), rivalTopY(G.camOff) - 36, r.name + ' AHEAD!', '#ff9d94', 17, true, RIV_Z);
@@ -1870,7 +2012,111 @@ function updateSkyLife(dt, depth) {
   }
 }
 
+const PHYS_DT = 1 / 120;
+let physAcc = 0;
+/* hazard triggers and their edge indicators run once per rendered frame, while
+ * the balance integration below always runs in fixed 120 Hz substeps */
+function prepHazards() {
+  const rr = G.route;
+  if (!rr) return;
+  if (rr.phase !== 'ride') {
+    G.holeWarn = 0; G.holeSoon = 0; G.holeBig = false; G.holeBehindBig = false; G.holeDir = 0; G.bird = null;
+    return;
+  }
+  const n = G.stack.length, u = instability(n);
+  if (G.noHoles) rr.holes.length = 0;
+  const pos = rr.legLen - rr.legLeft;
+  while (rr.holes.length && rr.holes[0].at <= pos) {
+    const h0 = rr.holes.shift();
+    hitHole(h0, n, u);
+    rr.passed.push(h0); // still drawn as it scrolls off behind the trailer
+  }
+  while (rr.passed.length && (rr.passed.length > 3 || pos - rr.passed[0].at > 40)) rr.passed.shift();
+  const h = rr.holes[0];
+  // seconds until the wheel reaches a hole: from the planned time (the ride
+  // follows the plan, so this holds while the bike still pulls away after a
+  // stop); distance / speed only under a debug speedOverride or for a hole
+  // placed by hand without a planned time (tests)
+  const sp = Math.max(0.5, G.speed);
+  const eta = q => G.speedOverride !== null || q.t === undefined ? (q.at - pos) / sp : Math.max(0.001, q.t - rr.t);
+  G.holeWarn = h ? eta(h) : 0;
+  // holes inside the warning window: the icon stays up while any is, so a
+  // hole close behind another still gets the full warning
+  let soon = 0, behindBig = false;
+  for (const q of rr.holes) { if (eta(q) > ROUTE.holeLead) break; if (soon++) behindBig = behindBig || q.big; }
+  G.holeSoon = soon; G.holeBig = !!(h && h.big); G.holeBehindBig = behindBig; G.holeDir = h ? h.dir : 0;
+  updateBird(rr, n, u);
+}
+function stepBalance(h) {
+  const n = G.stack.length, u = instability(n);
+  // gravity torque, shifted by placement imbalance (bias): sloppy stacking tips the equilibrium
+  let gTorq = 1.5 + Math.min(n, 10) * 0.07 + INSTAB.torque * u;
+  const balloons = G.stack.reduce((a, s) => a + (s.type === 'balloon' ? 1 : 0), 0);
+  gTorq *= Math.max(0.5, 1 - 0.1 * balloons);
+  let mean = 0;
+  const L = Math.min(4, n);
+  for (let i = n - L; i < n; i++) mean += G.stack[i].offset;
+  mean /= L;
+  // a perching bird's weight tips the tower toward its side (b.dir, the side
+  // the icon's arrow shows). The tower falls away from `bias` (it is the
+  // inverted pendulum's balance point), so the bird moves it the other way.
+  const perchW = G.bird && G.bird.perched ? -G.bird.dir * ROUTE.birdPerchTilt : 0;
+  // the road's slope under the trailer (loop P5): climbing pulls the tower
+  // back, going down tips it forward; the fall angle stays measured from the
+  // trailer bed. Same sign trick as the bird: the tower falls away from bias.
+  {
+    const rq = G.route, sl = rq && rq.phase === 'ride' ? slopeAt(rq.legLen - rq.legLeft, rq.legLen) : 0;
+    G.slope = lerp(G.slope, sl, 1 - Math.exp(-3 * h));
+  }
+  const slopeW = ROUTE.slopeTilt * Math.sin(G.slope);
+  const bias = placementTilt(mean, n) + perchW + slopeW;
+  const leanT = G.leanIn * (0.9 + 1.4 * Math.abs(G.leanIn));
+  // self-righting spring (springK): strong centre, weak brink plateau, none past the threshold
+  const a = Math.abs(G.angle);
+  let k = springK(a, n, G.leanIn);
+  let damp = 2.0 + Math.min(1, G.freezeClumps * 0.25); // ice cream fusion stiffens the stack
+  if (a > 0.19 && a < 0.30) damp = 2.6;               // brink brake: teeter at the edge
+  // automation only: while the lean(v) hook holds, firm the pendulum so the
+  // angle settles fast and stays put for deterministic captures. Real
+  // pointer/keyboard lean never sets leanHold and is untouched.
+  if (G.leanHold !== null && keyLean === 0 && !(pointer.down && pointer.dragged)) {
+    k *= 1.8; damp *= 2.0;
+  }
+  G.omega += (gTorq * (Math.sin(G.angle) - Math.sin(bias)) - leanT - damp * G.omega) * h;
+  G.omega += -G.angle * k * h;
+  const rr = G.route;
+  if (rr.phase !== 'ride') {
+    G.omega *= Math.exp(-6 * h); G.angle *= Math.exp(-3 * h);
+  }
+  G.bumpKick = Math.max(0, G.bumpKick - h * 4);
+  G.omega = clamp(G.omega, -3, 3);
+  // taller stack = more inertia: heavier to start, heavier to stop
+  G.angle += G.omega * h / (1 + Math.min(n, 12) * 0.05);
+  G.angle = clamp(G.angle, -1.1, 1.1);
+
+  // detach checks
+  if (G.detachCd > 0) G.detachCd -= h;
+  if (n > 0 && G.detachCd <= 0) {
+    const top = G.stack[n - 1];
+    const th = fallAngle(top);
+    const crackAt = th * (top.type === 'fragile' ? CRACK.tiltFragile : CRACK.tiltOther);
+    if (top.type !== 'explosive' && Math.abs(G.angle) > crackAt && Math.abs(G.angle) <= th) {
+      crackCrate(top, crateX(n - 1), RACK_Y + G.camOff - (n - 0.5) * PARCEL_H);
+    }
+    if (Math.abs(G.angle) > THHARD) {
+      // full collapse: everything goes
+      let c = G.stack.length;
+      const stop0 = G.route.stop;
+      while (c > 0 && G.stack.length) { detachTop('collapse'); c--; if (G.over || G.route.stop !== stop0) break; }
+    } else if (Math.abs(G.angle) > th) {
+      detachTop('tilt');
+      G.detachCd = 0.35;
+    }
+  }
+}
+
 function update(dt) {
+  if (G.paused) { if (AUDIO.ctx) AUDIO.engine(0, false); return; }
   G.t += dt;
   if (G.mood) G.mood.t -= dt;   // rider reaction timer (3D view reads G.mood)
   if (G.route) G.route.failed = false;
@@ -1878,8 +2124,8 @@ function update(dt) {
   if (keyLean !== 0) G.leanIn = keyLean;
   else if (pointer.down && pointer.dragged) G.leanIn = dragLean;
   else if (G.leanHold !== null) G.leanIn = G.leanHold;
+  else if (G.leanKeep > 0) G.leanKeep = Math.max(0, G.leanKeep - dt); // released lean stays briefly for a follow-up tap
   else G.leanIn *= Math.exp(-7 * dt);
-  const leaning = keyLean !== 0 || (pointer.down && pointer.dragged) || G.leanHold !== null;
   // NO HANDS: any drag or key lean counts, however small (a gentle lean
   // still steadies the tower); only a near-zero held lean is ignored
   if (G.route && (keyLean !== 0 || (pointer.down && pointer.dragged) ||
@@ -1916,102 +2162,29 @@ function update(dt) {
     }
   }
 
-  // pendulum physics
-  if (G.running && !G.over) {
-    const n = G.stack.length, u = instability(n);
-    // gravity torque, shifted by placement imbalance (bias): sloppy stacking tips the equilibrium
-    let gTorq = 1.5 + Math.min(n, 10) * 0.07 + INSTAB.torque * u;
-    const balloons = G.stack.reduce((a, s) => a + (s.type === 'balloon' ? 1 : 0), 0);
-    gTorq *= Math.max(0.5, 1 - 0.1 * balloons);
-    let mean = 0;
-    const L = Math.min(4, n);
-    for (let i = n - L; i < n; i++) mean += G.stack[i].offset;
-    mean /= L;
-    // a perching bird's weight tips the tower toward its side (b.dir, the side
-    // the icon's arrow shows). The tower falls away from `bias` (it is the
-    // inverted pendulum's balance point), so the bird moves it the other way.
-    const perchW = G.bird && G.bird.perched ? -G.bird.dir * ROUTE.birdPerchTilt : 0;
-    // the road's slope under the trailer (loop P5): climbing pulls the tower
-    // back, going down tips it forward; the fall angle stays measured from the
-    // trailer bed. Same sign trick as the bird: the tower falls away from bias.
-    {
-      const rq = G.route, sl = rq && rq.phase === 'ride' ? slopeAt(rq.legLen - rq.legLeft, rq.legLen) : 0;
-      G.slope = lerp(G.slope, sl, 1 - Math.exp(-3 * dt));
+  // buffered tap: a press made during the handout/reload/close-out fires as
+  // soon as the parcel is ready instead of being eaten
+  if (G.dropBuf > 0) {
+    if (!G.running || G.over || !G.route || G.route.phase !== 'ride') G.dropBuf = 0;
+    else {
+      G.dropBuf -= dt;
+      if (canDropNow()) { G.dropBuf = 0; fireDrop(); }
+      else if (G.dropBuf <= 0) G.dropBuf = 0;
     }
-    const slopeW = ROUTE.slopeTilt * Math.sin(G.slope);
-    const bias = placementTilt(mean, n) + perchW + slopeW;
-    const leanT = G.leanIn * (0.9 + 1.4 * Math.abs(G.leanIn));
-    // self-righting spring (springK): strong centre, weak brink plateau, none past the threshold
-    const a = Math.abs(G.angle);
-    let k = springK(a, n, G.leanIn);
-    let damp = 2.0 + Math.min(1, G.freezeClumps * 0.25); // ice cream fusion stiffens the stack
-    if (a > 0.19 && a < 0.30) damp = 2.6;               // brink brake: teeter at the edge
-    // automation only: while the lean(v) hook holds, firm the pendulum so the
-    // angle settles fast and stays put for deterministic captures. Real
-    // pointer/keyboard lean never sets leanHold and is untouched.
-    if (G.leanHold !== null && keyLean === 0 && !(pointer.down && pointer.dragged)) {
-      k *= 1.8; damp *= 2.0;
-    }
-    G.omega += (gTorq * (Math.sin(G.angle) - Math.sin(bias)) - leanT - damp * G.omega) * dt;
-    G.omega += -G.angle * k * dt;
-    // potholes (loop P3): each jolt comes from a hole planned at the leg start,
-    // seen on the road and on the edge icon ROUTE.holeLead s ahead; the kick
-    // rocks the pendulum even while idle, scaled down near the brink so a
-    // centred tower never falls from a hole alone
-    // stopped at a customer: no holes, the tower settles while it is counted
-    const rr = G.route;
-    if (rr.phase !== 'ride') {
-      G.holeWarn = 0; G.holeSoon = 0; G.holeBig = false; G.holeBehindBig = false; G.holeDir = 0; G.bird = null;
-      G.omega *= Math.exp(-6 * dt); G.angle *= Math.exp(-3 * dt);
-    } else {
-      if (G.noHoles) rr.holes.length = 0;
-      const pos = rr.legLen - rr.legLeft;
-      while (rr.holes.length && rr.holes[0].at <= pos) {
-        const h0 = rr.holes.shift();
-        hitHole(h0, n, u);
-        rr.passed.push(h0); // still drawn as it scrolls off behind the trailer
-      }
-      while (rr.passed.length && (rr.passed.length > 3 || pos - rr.passed[0].at > 40)) rr.passed.shift();
-      const h = rr.holes[0];
-      // seconds until the wheel reaches a hole: from the planned time (the ride
-      // follows the plan, so this holds while the bike still pulls away after a
-      // stop); distance / speed only under a debug speedOverride or for a hole
-      // placed by hand without a planned time (tests)
-      const sp = Math.max(0.5, G.speed);
-      const eta = q => G.speedOverride !== null || q.t === undefined ? (q.at - pos) / sp : Math.max(0.001, q.t - rr.t);
-      G.holeWarn = h ? eta(h) : 0;
-      // holes inside the warning window: the icon stays up while any is, so a
-      // hole close behind another still gets the full warning
-      let soon = 0, behindBig = false;
-      for (const q of rr.holes) { if (eta(q) > ROUTE.holeLead) break; if (soon++) behindBig = behindBig || q.big; }
-      G.holeSoon = soon; G.holeBig = !!(h && h.big); G.holeBehindBig = behindBig; G.holeDir = h ? h.dir : 0;
-      updateBird(rr, n, u);
-    }
-    G.bumpKick = Math.max(0, G.bumpKick - dt * 4);
-    G.omega = clamp(G.omega, -3, 3);
-    // taller stack = more inertia: heavier to start, heavier to stop
-    G.angle += G.omega * dt / (1 + Math.min(n, 12) * 0.05);
-    G.angle = clamp(G.angle, -1.1, 1.1);
+  }
 
-    // detach checks
-    if (G.detachCd > 0) G.detachCd -= dt;
-    if (n > 0 && G.detachCd <= 0) {
-      const top = G.stack[n - 1];
-      const th = fallAngle(top);
-      const crackAt = th * (top.type === 'fragile' ? CRACK.tiltFragile : CRACK.tiltOther);
-      if (top.type !== 'explosive' && Math.abs(G.angle) > crackAt && Math.abs(G.angle) <= th) {
-        crackCrate(top, crateX(n - 1), RACK_Y + G.camOff - (n - 0.5) * PARCEL_H);
-      }
-      if (Math.abs(G.angle) > THHARD) {
-        // full collapse: everything goes
-        let k = G.stack.length;
-        const stop0 = G.route.stop;
-        while (k > 0 && G.stack.length) { detachTop('collapse'); k--; if (G.over || G.route.stop !== stop0) break; }
-      } else if (Math.abs(G.angle) > th) {
-        detachTop('tilt');
-        G.detachCd = 0.35;
-      }
+  // pendulum physics (fixed 120 Hz substeps so balance feel does not depend on frame rate)
+  if (G.running && !G.over) {
+    prepHazards();
+    physAcc += dt;
+    let steps = 0;
+    const stop0 = G.route.stop, phase0 = G.route.phase;
+    while (physAcc >= PHYS_DT - 1e-9 && steps < 32) {
+      physAcc -= PHYS_DT; steps++;
+      stepBalance(PHYS_DT);
+      if (G.over || !G.running || G.route.stop !== stop0 || G.route.phase !== phase0) { physAcc = 0; break; }
     }
+    if (steps >= 32) physAcc = 0;
     teachTypes();
     holeHint(); // after the crate lessons, which keep the hint slot first
     birdHint();
@@ -2182,6 +2355,7 @@ function update(dt) {
     }
   }
   if (G.stack.length !== hud.stack) { hud.stack = G.stack.length; hud.stackTxt = '×' + G.stack.length; }
+  syncSR(false);
 }
 
 /* ============================== drawing ============================ */
@@ -2207,7 +2381,7 @@ function drawPopups() {
     cx2.scale(sc, sc);
     cx2.font = '900 ' + p.size + 'px system-ui, sans-serif';
     /* quieter backing — less chrome soup over the 3D toy */
-    const tw = cx2.measureText(p.txt).width;
+    const tw = textW(p.txt);
     cx2.fillStyle = 'rgba(14,24,42,0.55)';
     rr(cx2, -tw / 2 - 9, -p.size * 0.78, tw + 18, p.size * 1.5, Math.min(9, p.size * 0.5));
     cx2.fill();
@@ -2222,7 +2396,7 @@ function drawPopups() {
 
 /* overtaking beat: twin expanding rings on both towers (projected) */
 function drawPassFX() {
-  if (G.passFlash <= 0) return;
+  if (G.passFlash <= 0 || !SETTINGS.flash || !SETTINGS.motion) return;
   const a = clamp(G.passFlash, 0, 1);
   const rad = 24 + (1 - a) * 110;
   cx2.globalAlpha = a * 0.85;
@@ -2243,16 +2417,18 @@ function drawPassFX() {
 /* HUD rects that must never overlap (tests/loop4 checks them per width).
  * The sign sits in its own row under the tilt meter (pointer ends ~y98),
  * clear of the NEXT preview and of the multiplier ring (pulses to R 31). */
-const SIGN_Y = 102, SIGN_H = 26, SIGN_PAD = 52, SIGN_FONT = '900 13px system-ui, sans-serif';
-const REQ_Y = SIGN_Y + SIGN_H + 4, REQ_H = 22, REQ_FONT = '800 12px system-ui, sans-serif';
+let SIGN_Y = 102;
+const SIGN_H = 26, SIGN_PAD = 52, SIGN_FONT = '900 14px system-ui, sans-serif';
+let REQ_Y = 132;
+const REQ_H = 24, REQ_FONT = '800 13px system-ui, sans-serif';
 function hudLayout(vw, textW, reqTextW) {
-  const next = { x: vw - 74, y: 14, w: 62, h: 62 };
-  const ring = { x: vw - 43 - 31, y: 106 - 31, w: 62, h: 62 };
-  const w = Math.min(textW + SIGN_PAD + 12, ring.x - 6 - 12);
-  const x = Math.max(12, Math.min(vw / 2 - w / 2, ring.x - 6 - w));
+  const next = { x: vw - SAFE_R - 62, y: HUD_TOP, w: 62, h: 62 };
+  const ring = { x: vw - SAFE_R - 62, y: HUD_TOP + 61, w: 62, h: 62 };
+  const w = Math.min(textW + SIGN_PAD + 12, ring.x - 6 - SAFE_R);
+  const x = Math.max(SAFE_L, Math.min(vw / 2 - w / 2, ring.x - 6 - w));
   // request chip under the sign, same column rules (clear of the ring)
-  const rw = Math.min((reqTextW || 0) + 24, ring.x - 6 - 12);
-  const rx = Math.max(12, Math.min(vw / 2 - rw / 2, ring.x - 6 - rw));
+  const rw = Math.min((reqTextW || 0) + 24, ring.x - 6 - SAFE_R);
+  const rx = Math.max(SAFE_L, Math.min(vw / 2 - rw / 2, ring.x - 6 - rw));
   return { sign: { x, y: SIGN_Y, w, h: SIGN_H }, req: { x: rx, y: REQ_Y, w: rw, h: REQ_H }, next, ring,
     textMax: w - SIGN_PAD - 12, reqMax: rw - 24 };
 }
@@ -2275,16 +2451,16 @@ function heart(x, y, r) {
  * it near y 690 at any tower height), kept above the badge toast */
 function holeWarnY() {
   const gy = R3D.ok && R3D.project ? R3D.project(40, 0, 0).y : 769 + G.camOff;
-  return clamp(gy - 50, VH * 0.45, badgeToastRect(VW, 0).y - 30);
+  return clamp(gy - 50, VH * 0.45 + SAFE_T, badgeToastRect(VW, 0).y - 30);
 }
 function drawHoleWarn() {
   const r = G.route, tt = G.holeWarn, two = G.holeSoon >= 2;
   if (!r || r.phase !== 'ride' || G.over || !(tt > 0) || tt > ROUTE.holeLead) return;
   const a = (two ? 1 : clamp(tt / 0.3, 0, 1)) * clamp((ROUTE.holeLead - tt) / 0.15, 0, 1);
   if (a <= 0) return;
-  const big = G.holeBig, x = VW - 34, y = holeWarnY(), dir = G.holeDir || 1;
+  const big = G.holeBig, x = VW - SAFE_R - 22, y = holeWarnY(), dir = G.holeDir || 1;
   const col = big ? '#ff8a4a' : '#ffd447';
-  const pulse = 1 + 0.08 * Math.sin(G.t * (10 + (ROUTE.holeLead - tt) * 14));
+  const pulse = SETTINGS.motion ? 1 + 0.08 * Math.sin(G.t * (10 + (ROUTE.holeLead - tt) * 14)) : 1;
   cx2.save();
   cx2.globalAlpha = a; cx2.translate(x, y); cx2.scale(pulse, pulse);
   roundChip(-28, -23, 56, 46, 12, 'rgba(16,28,48,0.78)', col);
@@ -2318,7 +2494,7 @@ function drawHoleWarn() {
 function birdWarnY(level) {
   const h = (769 - RACK_Y) + level * PARCEL_H;
   const sy = R3D.ok && R3D.project ? R3D.project(160, R3D.dispW ? R3D.dispW(h) : h, 0).y : RACK_Y + G.camOff - level * PARCEL_H;
-  return clamp(sy, 150, holeWarnY() - 54);
+  return clamp(sy, 150 + SAFE_T, holeWarnY() - 54);
 }
 function drawBirdWarn() {
   const b = G.bird, r = G.route;
@@ -2329,8 +2505,8 @@ function drawBirdWarn() {
   const a = b.perched ? 1 : clamp(tt / 0.3, 0, 1) * clamp((ROUTE.birdLead - tt) / 0.15, 0, 1);
   if (a <= 0) return;
   const tnt = liveTNT(birdTarget(b));   // aimed at a live TNT: red, with a TNT tag, so the player covers it
-  const x = VW - 34, y = birdWarnY(b.level), col = tnt ? '#ff5a4a' : b.perch ? '#ffe08a' : '#cfe3f5';
-  const pulse = 1 + 0.08 * Math.sin(G.t * (10 + (ROUTE.birdLead - tt) * 14));
+  const x = VW - SAFE_R - 22, y = birdWarnY(b.level), col = tnt ? '#ff5a4a' : b.perch ? '#ffe08a' : '#cfe3f5';
+  const pulse = SETTINGS.motion ? 1 + 0.08 * Math.sin(G.t * (10 + (ROUTE.birdLead - tt) * 14)) : 1;
   cx2.save();
   cx2.globalAlpha = a; cx2.translate(x, y); cx2.scale(pulse, pulse);
   roundChip(-28, -23, 56, 46, 12, 'rgba(16,28,48,0.78)', col);
@@ -2387,7 +2563,7 @@ function drawSlopeWarn() {
   if (nr.on && onFor > 1.2) return; // on the ramp the tower and the road show it; the icon goes
   const up = nr.q.g > 0, dir = up ? -1 : 1, steep = Math.abs(nr.q.g) / (8 * Math.PI / 180);
   const a = nr.on ? 0.6 * clamp((1.2 - onFor) / 0.3, 0, 1) : clamp((ROUTE.slopeLead - nr.eta) / 0.15, 0, 1);
-  const x = VW - 34 - 68, y = holeWarnY(), col = '#9fe8b0';  // clear of the pothole icon's pulse
+  const x = VW - SAFE_R - 22 - 68, y = holeWarnY(), col = '#9fe8b0';  // clear of the pothole icon's pulse
   cx2.save();
   cx2.globalAlpha = a; cx2.translate(x, y);
   roundChip(-28, -23, 56, 46, 12, 'rgba(16,28,48,0.78)', col);
@@ -2413,8 +2589,8 @@ function drawClosePanel() {
   const r = G.route;
   if (!r || r.phase !== 'done' || !r.panel) return;
   const a = clamp(r.since / 0.25, 0, 1), sc = 0.85 + 0.15 * a;
-  const h = 20 + r.panel.reduce((sum, l) => sum + l.s + 10, 0), w = 270;
-  const x = VW / 2 - w / 2, y = Math.round(VH * 0.3);
+  const h = 20 + r.panel.reduce((sum, l) => sum + l.s + 10, 0), w = Math.min(270, VW - 2 * SAFE_L);
+  const x = VW / 2 - w / 2, y = Math.round(VH * 0.3 + SAFE_T);
   cx2.save();
   cx2.globalAlpha = a;
   cx2.translate(VW / 2, y + h / 2); cx2.scale(sc, sc); cx2.translate(-VW / 2, -(y + h / 2));
@@ -2437,7 +2613,7 @@ function roundChip(x, y, w, h, r, fill, stroke, lw) {
 function drawHUD() {
   /* beauty capture: skip secondary chrome so critic compares world vs world */
   const beauty = !!window.__beauty;
-  const mTop = 14;
+  const mTop = HUD_TOP;
   cx2.textAlign = 'center'; cx2.textBaseline = 'middle';
   // score plate stays loud — primary read against Crossy-flat world
   const sp = 1 + Math.max(0, G.scorePulse) * 0.07;
@@ -2450,7 +2626,7 @@ function drawHUD() {
   cx2.fillText(hud.scoreTxt, 0, 1);
   cx2.restore();
   // row 2: quiet speed/dist pills | loud tilt meter
-  const row2 = 66;
+  const row2 = HUD_ROW2;
   const mw2 = 148;
   if (!beauty) {
     const speedX = VW / 2 - mw2 / 2 - 84;
@@ -2464,13 +2640,13 @@ function drawHUD() {
   if (G.route && !beauty) {
     cx2.font = SIGN_FONT;
     if (hud.signW < 0) {
-      hud.signW = cx2.measureText(hud.signTxt).width;
+      hud.signW = textW(hud.signTxt);
       const max = hudLayout(VW, 1e4).textMax; // narrow phones: shorten the name, keep the metres
       while (hud.signW > max && hud.signTxt.length > 8) {
         const cut = hud.signTxt.indexOf(' · ');
         if (cut < 5) break;
         hud.signTxt = hud.signTxt.slice(0, cut - 2) + '…' + hud.signTxt.slice(cut);
-        hud.signW = cx2.measureText(hud.signTxt).width;
+        hud.signW = textW(hud.signTxt);
       }
     }
     const L = hudLayout(VW, hud.signW).sign;
@@ -2486,23 +2662,8 @@ function drawHUD() {
     const routeX = L.x + 4, routeW = L.w - 8, routeY = L.y + L.h - 5, routeH = 4;
     cx2.fillStyle = 'rgba(5,28,24,0.78)';
     rr(cx2, routeX, routeY, routeW, routeH, 2); cx2.fill();
-    cx2.fillStyle = G.route.legLeft <= 60 && Math.sin(G.t * 8) > 0 ? '#fff1b0'
-      : G.route.legLeft <= 60 ? '#ffd447' : '#63efb1';
+    cx2.fillStyle = G.route.legLeft <= 60 ? (SETTINGS.motion && Math.sin(G.t * 2) > 0 ? '#fff1b0' : '#ffd447') : '#63efb1';
     rr(cx2, routeX, routeY, routeW * routeProgress, routeH, 2); cx2.fill();
-    // the leg's ramps, as wedges on the bar: up on climbs, down on descents
-    if (G.route.prof && G.route.prof.length) {
-      const L0 = Math.max(1, G.route.legLen);
-      for (const q of G.route.prof) {
-        const x0 = routeX + routeW * q.a / L0, x1 = routeX + routeW * q.b / L0;
-        const hgt = 2 + 4 * Math.min(1, Math.abs(q.g) / (8 * Math.PI / 180));
-        cx2.fillStyle = q.g > 0 ? 'rgba(159,232,176,0.95)' : 'rgba(255,212,120,0.95)';
-        cx2.beginPath();
-        if (q.g > 0) { cx2.moveTo(x0, routeY); cx2.lineTo(x1, routeY - hgt); cx2.lineTo(x1, routeY); }
-        else { cx2.moveTo(x0, routeY - hgt); cx2.lineTo(x1, routeY); cx2.lineTo(x0, routeY); }
-        cx2.closePath(); cx2.fill();
-        cx2.strokeStyle = 'rgba(5,28,24,0.9)'; cx2.lineWidth = 1; cx2.stroke(); // reads on the green fill too
-      }
-    }
     const markerX = routeX + routeW * routeProgress;
     cx2.fillStyle = '#fff7d0';
     cx2.fillRect(markerX - 1, routeY - 1, 2, 6);
@@ -2511,18 +2672,18 @@ function drawHUD() {
     const rq = requestText();
     if (rq) {
       cx2.font = REQ_FONT;
-      const tw = cx2.measureText(rq).width;
+      const tw = textW(rq);
       const R = hudLayout(VW, 0, tw).req;
       const met = requestStatus(G.route.request).met;
       const pz = G.route.reqPulse || 0, sc = 1 + 0.12 * pz * pz;
       const critical = !met || pz > 0;
       cx2.save();
       cx2.translate(R.x + R.w / 2, R.y + R.h / 2); cx2.scale(sc, sc); cx2.translate(-(R.x + R.w / 2), -(R.y + R.h / 2));
-      cx2.globalAlpha = critical ? 1 : 0.55;
+      cx2.globalAlpha = critical ? 1 : 0.8;
       roundChip(R.x, R.y, R.w, R.h, 9,
         met ? 'rgba(18,88,56,0.72)' : 'rgba(16,28,48,0.72)',
-        pz > 0 ? '#ffd447' : critical ? 'rgba(255,255,255,0.28)' : null, critical ? 2 : 0);
-      cx2.fillStyle = met ? 'rgba(234,255,242,0.75)' : '#ffe9a8';
+        pz > 0 ? '#ffd447' : critical ? 'rgba(255,255,255,0.42)' : null, critical ? 2 : 0);
+      cx2.fillStyle = met ? 'rgba(234,255,242,0.95)' : '#ffe9a8';
       cx2.fillText(rq, R.x + R.w / 2, R.y + R.h / 2 + 1, R.w - 16);
       cx2.restore();
     }
@@ -2538,7 +2699,12 @@ function drawHUD() {
   for (let i = 1; i < 8; i++) cx2.fillRect(mx + i * mw / 8, my, 1.5, mh);
   const nx = mx + half + clamp(G.angle / THFALL, -1.15, 1.15) * half;
   const danger = Math.abs(G.angle) > THFALL * 0.72;
-  cx2.fillStyle = danger && (G.t * 8 | 0) % 2 === 0 ? '#fff' : '#26201a';
+  // steady white pointer in danger (no >3 Hz blink); a slow halo carries the urgency
+  if (danger) {
+    cx2.fillStyle = 'rgba(255,255,255,0.22)';
+    cx2.beginPath(); cx2.arc(nx, my + mh / 2, 9 + (SETTINGS.motion ? 2 * Math.sin(G.t * 2) : 0), 0, TAU); cx2.fill();
+  }
+  cx2.fillStyle = danger ? '#fff' : '#26201a';
   cx2.beginPath();
   cx2.moveTo(nx, my + mh + 7);
   cx2.lineTo(nx - 6, my + mh + 15);
@@ -2565,7 +2731,7 @@ function drawHUD() {
     cx2.fillStyle = '#9fb6d8';
     cx2.fillText('…', nxr + 31, nyr + 40);
   }
-  drawMultRing(VW - 43, nyr + 92, 25);
+  drawMultRing(VW - SAFE_R - 31, nyr + 92, 25);
   drawRoute();
   // DEFUSE telegraph — only while critical
   const defuseReady = G.stack.some(s => s.frozen) && G.parcel?.type === 'explosive' && G.incoming <= 0;
@@ -2582,24 +2748,24 @@ function drawHUD() {
     }
   }
   const cl = carryLabel();
+  const bot = VH - SAFE_B;
   if (cl) {
     cx2.font = '900 12px system-ui, sans-serif';
-    const w = cx2.measureText(cl).width + 20;
-    roundChip(12, VH - 86, w, 24, 9, 'rgba(150,72,10,0.62)', 'rgba(255,226,184,0.4)', 1.5);
+    const w = textW(cl) + 20;
+    roundChip(SAFE_L, bot - 86, w, 24, 9, 'rgba(150,72,10,0.62)', 'rgba(255,226,184,0.4)', 1.5);
     cx2.fillStyle = 'rgba(255,255,255,0.88)'; cx2.textAlign = 'left';
-    cx2.fillText(cl, 22, VH - 73);
+    cx2.fillText(cl, SAFE_L + 10, bot - 73);
     cx2.textAlign = 'center';
   }
   if (showStackChip()) {
-    roundChip(12, VH - 52, 108, 32, 11, 'rgba(16,28,48,0.48)', 'rgba(255,212,71,0.4)', 2);
+    roundChip(SAFE_L, bot - 52, 108, 32, 11, 'rgba(16,28,48,0.48)', 'rgba(255,212,71,0.4)', 2);
     cx2.font = '900 14px system-ui, sans-serif';
     cx2.fillStyle = 'rgba(255,255,255,0.9)'; cx2.textAlign = 'left';
-    cx2.fillText('STACK', 22, VH - 35);
+    cx2.fillText('STACK', SAFE_L + 10, bot - 35);
     cx2.textAlign = 'right'; cx2.fillStyle = 'rgba(255,212,71,0.85)';
-    cx2.fillText(hud.stackTxt, 110, VH - 35);
+    cx2.fillText(hud.stackTxt, SAFE_L + 98, bot - 35);
     cx2.textAlign = 'center';
   }
-  drawMute();
   if (G.speed > 9 && G.running) {
     cx2.strokeStyle = 'rgba(255,255,255,0.18)'; cx2.lineWidth = 1.5;
     for (let i = 0; i < 4; i++) {
@@ -2654,8 +2820,8 @@ function drawMultRing(x, y, R) {
   cx2.fillText('×' + mult, 0, 1);
   cx2.restore();
   if (G.combo >= 2) {
-    cx2.font = '900 9px system-ui, sans-serif';
-    cx2.fillStyle = 'rgba(255,255,255,0.65)';
+    cx2.font = '900 10px system-ui, sans-serif';
+    cx2.fillStyle = 'rgba(255,255,255,0.82)';
     cx2.fillText('COMBO ' + G.combo, x, y + R + 11);
   }
 }
@@ -2680,22 +2846,24 @@ function drawRoute() {
   band(0, nCloud, 'rgba(84,217,119,0.16)');
   band(nCloud, nSpace, 'rgba(126,196,255,0.16)');
   band(nSpace, 1e6, 'rgba(140,110,230,0.16)');
-  cx2.font = '800 7px system-ui, sans-serif';
+  cx2.font = '800 10px system-ui, sans-serif';
   cx2.textAlign = 'right';
   for (let t = 10; t <= maxF; t += 10) {
     const ty = yF(t);
-    cx2.fillStyle = 'rgba(230,240,255,0.35)';
+    cx2.fillStyle = 'rgba(230,240,255,0.6)';
     cx2.fillRect(gx - 1, ty, 3, 1);
     cx2.fillText(String(t), gx - 3, ty);
   }
   cx2.textAlign = 'center';
   const fh = clamp(G.stack.length / maxF, 0, 1) * gh;
   if (fh > 2) {
-    const ag = cx2.createLinearGradient(0, gy + gh, 0, gy);
-    ag.addColorStop(0, 'rgba(84,217,119,0.75)');
-    ag.addColorStop(0.6, 'rgba(255,212,71,0.75)');
-    ag.addColorStop(1, 'rgba(181,140,255,0.75)');
-    cx2.fillStyle = ag;
+    cx2.fillStyle = grad('altfill', c => {
+      const ag = c.createLinearGradient(0, gy + gh, 0, gy);
+      ag.addColorStop(0, 'rgba(84,217,119,0.75)');
+      ag.addColorStop(0.6, 'rgba(255,212,71,0.75)');
+      ag.addColorStop(1, 'rgba(181,140,255,0.75)');
+      return ag;
+    });
     rr(cx2, gx + 6, gy + gh - fh, 8, fh, 4); cx2.fill();
   }
   const ey = yF(eff);
@@ -2709,9 +2877,9 @@ function drawRoute() {
   cx2.fillRect(gx - 1, py - 3, 8, 7);
   cx2.fillStyle = 'rgba(255,255,255,0.7)';
   cx2.fillRect(gx + 1.5, py - 3, 2.5, 7);
-  cx2.font = '900 8px system-ui, sans-serif';
-  roundChip(gx - 2, gy + gh + 6, 40, 15, 7, 'rgba(14,24,42,0.45)', 'rgba(255,212,71,0.3)', 1.2);
-  cx2.fillStyle = 'rgba(255,212,71,0.55)';
+  cx2.font = '900 10px system-ui, sans-serif';
+  roundChip(gx - 2, gy + gh + 6, 42, 17, 7, 'rgba(14,24,42,0.55)', 'rgba(255,212,71,0.5)', 1.2);
+  cx2.fillStyle = 'rgba(255,212,71,0.85)';
   cx2.fillText('ROUTE', gx + 18, gy + gh + 14);
   if (G.passFlash > 0) {
     cx2.font = '900 11px system-ui, sans-serif';
@@ -2725,16 +2893,16 @@ function drawRoute() {
  * tilt meter cluster (its pointer reaches ~y98) and of the skyline */
 /* below the customer sign and request rows (REQ_Y + REQ_H = 154); the hint
  * pill (left) ends above the route gauge's PASS! chip */
-function bannerYs(feed) { return { feed: 175, hint: feed ? 211 : 175 }; }
+function bannerYs(feed) { const oy = HUD_TOP - 14; return { feed: 175 + oy, hint: (feed ? 211 : 175) + oy }; }
 /* a new badge: a small seal slides in at the bottom right, on the road under
  * the bike, clear of the claw's swing, the route gauge, the banners and the
  * STACK chip (bottom left); it waits while the deliver/continue buttons are up */
 const SEAL_COL = ['#ffd447', '#d98a4a', '#cfd8e6', '#ffd447'];
 const BADGE_FONT = '900 12px system-ui, sans-serif';
 function badgeToastRect(vw, textW) {
-  const h = 40, y = VH - 56, minX = 12 + 114 + 10; // right of the STACK chip
-  const w = Math.min(textW + 46, vw - 12 - minX);
-  return { x: vw - 12 - w, y, w, h, textMax: w - 46 };
+  const h = 40, y = VH - SAFE_B - 56, minX = SAFE_L + 114 + 10; // right of the STACK chip
+  const w = Math.min(textW + 46, vw - SAFE_R - minX);
+  return { x: vw - SAFE_R - w, y, w, h, textMax: w - 46 };
 }
 function badgeToastHidden() { return !!(G.route && G.route.phase === 'choose' && !G.over); }
 function drawBadgeToast() {
@@ -2745,9 +2913,9 @@ function drawBadgeToast() {
   const a = clamp(b.t / 0.3, 0, 1);
   const top = b.tierTxt ? 'NEW BADGE · ' + b.tierTxt : 'NEW BADGE';
   cx2.font = BADGE_FONT;
-  const L = badgeToastRect(VW, cx2.measureText(b.name || b.txt).width);
+  const L = badgeToastRect(VW, textW(b.name || b.txt));
   let txt = b.name || b.txt;
-  while (cx2.measureText(txt).width > L.textMax && txt.length > 4) txt = txt.slice(0, -2) + '…';
+  while (textW(txt) > L.textMax && txt.length > 4) txt = txt.slice(0, -2) + '…';
   cx2.save();
   cx2.globalAlpha = a;
   cx2.translate(L.x + slide * (L.w + 16), L.y);
@@ -2758,7 +2926,7 @@ function drawBadgeToast() {
   cx2.font = '900 14px system-ui, sans-serif';
   cx2.fillText('★', 20, L.h / 2 + 1);
   cx2.textAlign = 'left';
-  cx2.font = '800 9px system-ui, sans-serif'; cx2.fillStyle = '#9fd4ff';
+  cx2.font = '800 10px system-ui, sans-serif'; cx2.fillStyle = '#9fd4ff';
   cx2.fillText(top, 40, 12);
   cx2.font = BADGE_FONT; cx2.fillStyle = '#ffffff';
   cx2.fillText(txt, 40, 27);
@@ -2768,16 +2936,16 @@ function drawBanners() {
   cx2.textAlign = 'center'; cx2.textBaseline = 'middle';
   const banner = (b, y, size, left, loud) => {
     if (!b) return;
-    const a = clamp(b.t / 0.35, 0, 1) * (loud ? 1 : 0.72);
+    const a = clamp(b.t / 0.35, 0, 1) * (loud ? 1 : 0.88);
     const age = b.max - b.t;
     const sc = age < 0.15 ? 0.75 + (age / 0.15) * 0.25 : 1;
     cx2.globalAlpha = a;
     cx2.save();
-    cx2.translate(left ? 16 : VW / 2, y);
+    cx2.translate(left ? SAFE_L + 4 : VW / 2, y);
     cx2.scale(sc, sc);
     cx2.textAlign = left ? 'left' : 'center';
     cx2.font = '900 ' + size + 'px system-ui, sans-serif';
-    const w = cx2.measureText(b.txt).width;
+    const w = textW(b.txt);
     roundChip(left ? 0 : -w / 2 - 11, -size * 0.85, w + 22, size * 1.65, 9,
       loud ? 'rgba(14,24,42,0.82)' : 'rgba(14,24,42,0.48)',
       loud ? b.col : null, loud ? 2 : 0);
@@ -2794,7 +2962,7 @@ function drawBanners() {
   banner(G.hint, B.hint, 14, true, hintLoud);
 }
 
-let muteRect = { x: 12, y: 14, w: 44, h: 44 };
+let muteRect = { x: 12, y: 60, w: 44, h: 44 };
 function drawMute() {
   const { x, y, w, h } = muteRect;
   roundChip(x, y, w, h, 12, 'rgba(16,28,48,0.42)', 'rgba(255,212,71,0.35)', 1.5);
@@ -2815,7 +2983,7 @@ function drawTints() {
     cx2.fillStyle = 'rgba(22,14,60,' + st * 0.16 + ')';
     cx2.fillRect(-80, -80, VW + 160, VH + 160);
   }
-  if (G.flashT > 0) {
+  if (G.flashT > 0 && SETTINGS.flash) {
     cx2.globalAlpha = clamp(G.flashT / 0.15, 0, 1) * 0.4;
     cx2.fillStyle = G.flashCol;
     cx2.fillRect(-80, -80, VW + 160, VH + 160);
@@ -2831,40 +2999,55 @@ function drawTints() {
 }
 
 /* ============================== input ============================== */
-let pointer = { down: false, x0: 0, y0: 0, x: 0, y: 0, t0: 0, dragged: false };
+let pointer = { down: false, id: null, x0: 0, y0: 0, x: 0, y: 0, t0: 0, dragged: false };
 /* gesture tuning (design px / ms): a tap drops, a sideways drag leans, a
  * quick downward swipe tosses the crate; anything in between does nothing */
 /* tap: a press shorter than tapMs that stays within dragX sideways and
  * tapSlop down drops (a slow or slightly wobbly tap used to become a lean
  * and lose the drop). Lean grows from 0 once past dragX, with no jump. */
-const GESTURE = { tapMs: 600, tapSlop: 18, dragX: 16, swipeDy: 60, swipeMs: 600, swipeRatio: 1.3 };
+const GESTURE = { tapMs: 600, tapSlop: 18, dragX: 16, tapJitterMs: 240, tapJitterX: 24, swipeDy: 60, swipeMs: 600, swipeRatio: 1.3 };
 let dragLean = 0, keyLean = 0;
 function firstGesture() {
   AUDIO.init(); AUDIO.resume();
 }
+function releasePointer() {
+  const id = pointer.id;
+  pointer.down = false; pointer.id = null; pointer.dragged = false;
+  if (id !== null && cv.releasePointerCapture) { try { cv.releasePointerCapture(id); } catch (e) { /* not captured */ } }
+}
+function cancelPointer() {
+  releasePointer();
+  dragLean = 0; G.leanKeep = 0;
+  if (keyLean === 0 && G.leanHold === null) G.leanIn = 0;
+}
 cv.addEventListener('pointerdown', e => {
   e.preventDefault();
+  if (pointer.down || menuOpen || G.paused) return; // only the primary finger drives the game
   firstGesture();
   const x = e.clientX / S, y = e.clientY / S;
-  pointer.down = true; pointer.x0 = x; pointer.y0 = y; pointer.x = x; pointer.y = y; pointer.t0 = performance.now(); pointer.dragged = false;
-  if (x > muteRect.x - 6 && x < muteRect.x + muteRect.w + 6 && y > muteRect.y - 6 && y < muteRect.y + muteRect.h + 6) {
+  pointer.down = true; pointer.id = e.pointerId === undefined ? 0 : e.pointerId;
+  pointer.x0 = pointer.x = x; pointer.y0 = pointer.y = y; pointer.t0 = performance.now(); pointer.dragged = false;
+  if (e.pointerId !== undefined && cv.setPointerCapture) { try { cv.setPointerCapture(e.pointerId); } catch (err) { /* optional */ } }
+  // the canvas mute chip is only drawn on the title/over screens; in-run mute lives in the pause menu / M
+  if (!G.running && x > muteRect.x - 6 && x < muteRect.x + muteRect.w + 6 && y > muteRect.y - 6 && y < muteRect.y + muteRect.h + 6) {
     AUDIO.setMuted(!AUDIO.muted);
-    pointer.down = false;
+    releasePointer();
     return;
   }
-  if (!G.running) { tryStartFromTap(); pointer.down = false; return; }
+  if (!G.running) { tryStartFromTap(); releasePointer(); return; }
   if (G.route && (G.route.phase === 'count' || G.route.phase === 'done')) {
-    skipStop(); pointer.down = false; return; // a tap at the stop hurries the count / close-up along
+    skipStop(); releasePointer(); return; // a tap at the stop hurries the count / close-up along
   }
   if (G.route && G.route.phase === 'choose') {
     const L = chooseLayout(VW, VH);
     const k = inRect(L.deliver, x, y) ? 'deliver' : inRect(L.cont, x, y) ? 'continue' : null;
     if (k) chooseDelivery(k);
-    pointer.down = false; // no drop, toss or lean while the bike is stopped
+    releasePointer(); // no drop, toss or lean while the bike is stopped
   }
 }, { passive: false });
 cv.addEventListener('pointermove', e => {
   if (!pointer.down) return;
+  if (e.pointerId !== undefined && pointer.id !== null && e.pointerId !== pointer.id) return;
   const x = e.clientX / S, y = e.clientY / S;
   const dx = x - pointer.x0, dy = y - pointer.y0;
   pointer.x = x; pointer.y = y;
@@ -2876,21 +3059,41 @@ cv.addEventListener('pointermove', e => {
 }, { passive: false });
 function pointerEnd(e) {
   if (!pointer.down) return;
-  pointer.down = false;
+  if (e && e.pointerId !== undefined && pointer.id !== null && e.pointerId !== pointer.id) return;
   const dt = performance.now() - pointer.t0;
   if (e && e.clientY !== undefined) { pointer.x = e.clientX / S; pointer.y = e.clientY / S; }
   const dx = pointer.x - pointer.x0, dy = pointer.y - pointer.y0;
-  if (pointer.dragged) return; // a lean gesture never drops or tosses; lean decays in update
+  const wasDragged = pointer.dragged;
+  releasePointer();
+  /* a quick small sideways wobble is finger jitter, not a lean: keep it a tap.
+   * A deliberate drag (slower or wider) still leans and never drops/tosses. */
+  const jitterTap = wasDragged && dt <= GESTURE.tapJitterMs && Math.abs(dx) <= GESTURE.tapJitterX && Math.abs(dy) <= GESTURE.tapSlop;
+  if (wasDragged && !jitterTap) {
+    dragLean = 0; G.leanKeep = 0.2; // hold the correction briefly so a follow-up tap can use it
+    return; // a lean gesture never drops or tosses; lean decays after the hold
+  }
+  if (jitterTap) {
+    dragLean = 0; G.leanKeep = 0;
+    if (keyLean === 0 && G.leanHold === null) G.leanIn = 0;
+  }
   if (dy > GESTURE.swipeDy && dy > Math.abs(dx) * GESTURE.swipeRatio && dt < GESTURE.swipeMs) { G.leanIn = 0; dragLean = 0; refuse(); return; }
   if (Math.abs(dy) > GESTURE.tapSlop) return; // a short flick is not a tap: never drop by accident
   if (dt < GESTURE.tapMs) drop();
 }
 cv.addEventListener('pointerup', e => { e.preventDefault(); pointerEnd(e); }, { passive: false });
-cv.addEventListener('pointercancel', () => { pointer.down = false; G.leanIn = 0; });
+cv.addEventListener('pointercancel', cancelPointer);
+window.addEventListener('blur', cancelPointer);
 
 window.addEventListener('keydown', e => {
   firstGesture();
   if (e.repeat) return;
+  if (e.code === 'Escape' || e.code === 'KeyP' || e.code === 'KeyH') {
+    e.preventDefault();
+    if (menuOpen) closeMenu();
+    else openMenu();
+    return;
+  }
+  if (menuOpen) return;
   if (G.running && G.route && G.route.phase === 'choose' && (e.code === 'Space' || e.code === 'Enter' || e.code === 'ArrowUp')) {
     e.preventDefault(); chooseDelivery(e.code === 'ArrowUp' ? 'continue' : 'deliver'); return;
   }
@@ -2928,6 +3131,86 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) AUDIO.ctx.suspend().catch(() => {});
   else AUDIO.resume();
 });
+
+/* ------------------------- pause / help / settings ------------------------- */
+const menuOverlay = document.getElementById('menuOverlay');
+const pauseBtn = document.getElementById('pauseBtn');
+const titleMenuBtn = document.getElementById('titleMenuBtn');
+const overMenuBtn = document.getElementById('overMenuBtn');
+const resumeBtn = document.getElementById('resumeBtn');
+const srStatus = document.getElementById('srStatus');
+let menuOpen = false;
+let srKey = '';
+function applySettingsUI() {
+  try {
+    if (document.body && document.body.classList) document.body.classList.toggle('motion-off', !SETTINGS.motion);
+    const set = (id, prop, val) => { const el = document.getElementById(id); if (el) el[prop] = val; };
+    set('setShake', 'value', Math.round(SETTINGS.shake * 100));
+    set('setFlash', 'checked', !!SETTINGS.flash);
+    set('setMotion', 'checked', !!SETTINGS.motion);
+    set('setHaptics', 'checked', !!SETTINGS.haptics);
+    set('setMaster', 'value', Math.round(SETTINGS.master * 100));
+    set('setMusic', 'value', Math.round(SETTINGS.music * 100));
+    set('setSfx', 'value', Math.round(SETTINGS.sfx * 100));
+    set('setMute', 'checked', !!AUDIO.muted);
+  } catch (e) { /* harness / old DOM */ }
+}
+function openMenu() {
+  if (menuOpen) return;
+  menuOpen = true;
+  if (G.running && !G.over) G.paused = true;
+  if (AUDIO.ctx) AUDIO.engine(0, false);
+  const t = document.getElementById('menuTitle');
+  if (t) t.textContent = G.paused ? 'PAUSED' : 'HELP & SETTINGS';
+  applySettingsUI();
+  if (menuOverlay) show(menuOverlay);
+  try { if (resumeBtn && resumeBtn.focus) resumeBtn.focus(); } catch (e) { /* ok */ }
+}
+function closeMenu() {
+  menuOpen = false;
+  G.paused = false;
+  if (menuOverlay) hide(menuOverlay);
+}
+function syncSR(force) {
+  if (!G.route) return;
+  const danger = Math.abs(G.angle) > THFALL * 0.72;
+  const phase = G.route.phase;
+  const txt = 'Score ' + Math.floor(G.scoreF + G.bonus) + '. ' + G.stack.length + ' crates. ' +
+    (phase === 'ride' ? Math.ceil(G.route.legLeft) + ' metres to stop ' + G.route.stop + '.' :
+     phase === 'choose' ? 'At stop ' + G.route.stop + '. Space delivers, Arrow Up carries on.' :
+     phase === 'count' || phase === 'done' ? 'Delivering at stop ' + G.route.stop + '.' : 'Arriving at stop ' + G.route.stop + '.') +
+    (danger ? ' Tilt danger!' : '');
+  if (force || txt !== srKey) { srKey = txt; if (srStatus) srStatus.textContent = txt; }
+}
+function bindSetting(id, type, apply) {
+  const el = document.getElementById(id);
+  if (!el || !el.addEventListener) return;
+  el.addEventListener(type, ev => {
+    const t = ev && ev.target ? ev.target : el;
+    apply(t.checked !== undefined ? t.checked : t.value);
+    applySettingsUI();
+    saveSettings();
+  });
+}
+bindSetting('setShake', 'input', v => { SETTINGS.shake = clamp(Number(v) / 100, 0, 1); });
+bindSetting('setFlash', 'change', v => { SETTINGS.flash = !!v; });
+bindSetting('setMotion', 'change', v => { SETTINGS.motion = !!v; });
+bindSetting('setHaptics', 'change', v => { SETTINGS.haptics = !!v; });
+bindSetting('setMaster', 'input', v => AUDIO.setVolume('master', Number(v) / 100));
+bindSetting('setMusic', 'input', v => AUDIO.setVolume('music', Number(v) / 100));
+bindSetting('setSfx', 'input', v => AUDIO.setVolume('sfx', Number(v) / 100));
+bindSetting('setMute', 'change', v => AUDIO.setMuted(!!v));
+if (pauseBtn) pauseBtn.addEventListener('click', e => { if (e && e.stopPropagation) e.stopPropagation(); openMenu(); });
+if (resumeBtn) resumeBtn.addEventListener('click', e => { if (e && e.stopPropagation) e.stopPropagation(); closeMenu(); });
+for (const btn of [titleMenuBtn, overMenuBtn]) {
+  if (!btn) continue;
+  btn.addEventListener('pointerdown', e => { if (e && e.stopPropagation) e.stopPropagation(); });
+  btn.addEventListener('click', e => { if (e && e.stopPropagation) e.stopPropagation(); openMenu(); });
+}
+if (menuOverlay) menuOverlay.addEventListener('pointerdown', e => { if (e && e.stopPropagation) e.stopPropagation(); });
+document.addEventListener('keydown', e => {
+  if (menuOpen && e.code === 'KeyM') { e.stopPropagation(); }
+}, true);
 
 /* ============================ __game API =========================== */
 const api = {
@@ -2986,6 +3269,10 @@ const api = {
       rival: G.rival ? { name: G.rival.name, floors: rivalEff(), passed: !!G.rival.passed } : null,
       depth: +G.depth.toFixed(3),
       muted: AUDIO.muted,
+      paused: !!G.paused,
+      settings: { shake: SETTINGS.shake, flash: SETTINGS.flash, motion: SETTINGS.motion, haptics: SETTINGS.haptics,
+        master: SETTINGS.master, music: SETTINGS.music, sfx: SETTINGS.sfx },
+      view: { S: +S.toFixed(4), VW: +VW.toFixed(1), VH: +VH.toFixed(1), safeTop: +SAFE_T.toFixed(1), safeBottom: +SAFE_B.toFixed(1) },
       webgl: !!(window.R3D && R3D.ok),
       lastPopup: G.lastPop || null,
       holeWarn: +G.holeWarn.toFixed(2),
@@ -3008,12 +3295,18 @@ try {
 } catch (e) { /* ignore */ }
 loadSeen();
 loadBadges();
+G.pool = POOL;
+G.world = { CARS, PEDS, MID_B, FAR_B, PLANE, BLIMP, SHOOTS, ASTS, UFO, STATION, SATS, clouds, birds };
+loadSettings();
+AUDIO.muted = SETTINGS.muted;
+applySettingsUI();
 
 function frame(now) {
   let dt = (now - last) / 1000;
   last = now;
+  const rawDt = dt;
   if (dt > 1 / 20) dt = 1 / 20;
-  fpsEma = fpsEma * 0.95 + (1 / Math.max(dt, 1e-4)) * 0.05;
+  fpsEma = fpsEma * 0.95 + (1 / Math.max(rawDt, 1e-4)) * 0.05;
   G.fps = fpsEma;
 
   update(dt);
@@ -3037,6 +3330,7 @@ function frame(now) {
 resetRun();
 G.running = false;
 R3D.init();
+resize();
 if (!R3D.ok) {
   const note = document.createElement('div');
   note.className = 'tag';

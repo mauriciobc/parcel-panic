@@ -45,6 +45,7 @@ function loadR3D() {
   sandbox.window = sandbox; sandbox.self = sandbox; sandbox.globalThis = sandbox;
   sandbox.rr = (c, x, y, w, h, r) => { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };  // game.js global
   vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(SRC, 'terrain.js'), 'utf8'), sandbox, { filename: 'terrain.js' });
   vm.runInContext(fs.readFileSync(path.join(SRC, 'vendor', 'three.min.js'), 'utf8'), sandbox, { filename: 'three.min.js' });
   let r3 = fs.readFileSync(path.join(SRC, 'render3d.js'), 'utf8');
   const hook = `
@@ -63,7 +64,15 @@ function loadR3D() {
     tnt: () => ({ live: tntLiveMat, dead: tntDeadMat }),
     buildRider, poseRider, riderMood, RIDER, EDGE_LINE, WALK_BASE, buildRig,
     rig() { if (!scene) scene = new THREE.Scene(); buildRig(); return { bikeBody, riderG, rider }; },
-    walkMaterial, syncRig, RIDER_SCARED,
+    walkMaterial, syncRig, RIDER_SCARED, turnHead,
+    customMoodProbe() {
+      if (!scene) scene = new THREE.Scene();
+      customHero = true;
+      riderHead = new THREE.Bone();
+      const p = new THREE.Object3D(); p.add(riderHead); scene.add(p);
+      headHappy = 0; headScared = 0; headDroop = 0; headTurn = 0; closeK = 0;
+      return riderHead;
+    },
     setSim(o) { SIM = o; },
   };
   return {`;
