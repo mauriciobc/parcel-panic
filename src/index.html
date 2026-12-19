@@ -12,27 +12,25 @@
 <canvas id="gl"></canvas>
 <canvas id="game"></canvas>
 <button id="pauseBtn" class="hudbtn" type="button" aria-label="Pause, help and settings">❚❚</button>
+<button id="muteBtn" class="hudbtn" type="button" aria-label="Mute sound" aria-pressed="false">
+  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M3 9h4l5-4v14l-5-4H3z" fill="currentColor"/>
+    <path class="waves" d="M16 9q3 3 0 6m3-9q6 6 0 12"/>
+    <path class="silent" d="m16 10 5 5m0-5-5 5"/>
+  </svg>
+</button>
 <div id="srStatus" class="sr-only" role="status" aria-live="polite"></div>
 <div id="rotate">ROTATE TO PORTRAIT</div>
 
 <div id="titleOverlay" class="overlay">
-  <div class="panel">
-    <div class="logo">
-      <span class="l1">PARCEL</span>
-      <span class="l2">PANIC</span>
-    </div>
-    <div class="tag">stack it &middot; balance it &middot; deliver it</div>
-    <div class="howto">
-      <div><b>TAP</b> release the parcel</div>
-      <div><b>DRAG &larr;&rarr;</b> lean &amp; counterbalance</div>
-      <div><b>SWIPE &darr;</b> toss a crate (3 per stop)</div>
-      <div><b>DELIVER</b> 3+ crates &middot; 3 misses end the run</div>
-      <div><b>CONTINUE</b> &middot; carry the tower &middot; &times;1.5/stop, max &times;2</div>
-      <div><b>REQUEST</b> under the sign: meet it for &times;1.5</div>
-      <div class="keys"><b>SPACE</b> drop &nbsp;&middot;&nbsp; <b>&larr;/&rarr;</b> lean &nbsp;&middot;&nbsp; <b>&darr;</b> toss &nbsp;&middot;&nbsp; <b>M</b> mute</div>
-    </div>
-    <button class="linkbtn" id="titleMenuBtn" type="button">HELP &amp; SETTINGS</button>
-    <div class="cta" id="startCta">TAP TO RIDE</div>
+  <button class="linkbtn" id="titleMenuBtn" type="button">HELP &amp; SETTINGS</button>
+  <div class="titleArt">
+    <img class="logo" src="assets/parcel-panic.webp" alt="Parcel Panic" width="1200" height="675" fetchpriority="high">
+    <div class="tag">Deliver <b>3+ crates</b> at each stop!</div>
+  </div>
+  <div class="startControls">
+    <button class="cta" id="startCta" type="button"><span aria-hidden="true">▶</span> START RIDE</button>
+    <div class="howto"><b class="touch">Tap</b><b class="keys">Space</b> drop <i></i> <b class="touch">Drag</b><b class="keys">← →</b> lean <i></i> <b class="touch">Swipe ↓</b><b class="keys">↓</b> toss</div>
   </div>
 </div>
 
@@ -44,7 +42,7 @@
     <div class="best" id="overBest">BEST 0</div>
     <div class="badges" id="overBadges"></div>
     <button class="linkbtn" id="overMenuBtn" type="button">HELP &amp; SETTINGS</button>
-    <div class="cta" id="retryCta">TAP TO RIDE AGAIN</div>
+    <button class="cta" id="retryCta" type="button">RIDE AGAIN</button>
   </div>
 </div>
 
@@ -52,13 +50,13 @@
   <div class="panel menuPanel">
     <div class="overhead" id="menuTitle">PAUSED</div>
     <div class="rules">
-      <div><b>PARCELS</b> TAP releases the parcel; perfect drops score and build the combo (×1–×3).</div>
+      <div><b>DELIVER</b> 3+ crates per stop. Three failed deliveries end the run. Meet the request for ×1.5 (×2 for bans), or carry your stack for ×1.5 per extra stop, twice at most.</div>
+      <div><b>TAP</b> to drop. Aim for green to score now. <b>DRAG</b> toward the tilt to steady the load. <b>SWIPE ↓</b> to toss (3 per stop, free for banned types).</div>
       <div><b>STANDARD 10</b> · <b>FRAGILE 20</b> cracks past half a crate or on a lean; a cracked crate pays half.</div>
       <div><b>ICE CREAM 15</b> fuses a same-type run + itself (+30); frozen clumps defuse TNT and insulate fragile.</div>
-      <div><b>BALLOON 30</b> lightens the tower; <b>TNT 50</b> pays big but wipes the stack if it falls or tips off.</div>
-      <div><b>POTHOLE ▲</b> lean against the arrow. <b>BIRD</b> pushes the top; cover TNT fast, ice freezes it.</div>
-      <div><b>RAMP</b> climbing pulls back, descending tips forward; the icon shows the arrow to lean against.</div>
-      <div><b>DRAG ←→</b> lean · <b>SPACE/ENTER</b> drop or skip · <b>↓</b> toss · <b>M</b> mute · <b>P</b> pause</div>
+      <div><b>BALLOON 30</b> lightens the tower. <b>TNT 50</b> wipes it if it tips off. A street blast knocks off two crates.</div>
+      <div><b>RAMPS</b> pull the tower: lean with the arrow. <b>BIRDS</b> hit the top: cover TNT fast. Ice freezes them.</div>
+      <div><b>SPACE</b> drop / skip / deliver · <b>↑</b> carry · <b>← →</b> lean · <b>↓</b> toss · <b>M</b> mute · <b>P</b> pause</div>
     </div>
     <div class="settings">
       <div class="setrow"><label for="setShake">SHAKE</label><input id="setShake" type="range" min="0" max="100" step="10" value="100" aria-label="Screen shake percent"></div>

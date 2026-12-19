@@ -247,6 +247,28 @@ window.R3D = (function () {
     m.scale.set(w, h, d);
     return m;
   }
+  // Batch rigid parts locally: the vehicle/prop still moves and culls as a unit.
+  function batchParts(group) {
+    const parts = new Map();
+    for (const m of group.children) {
+      if (!m.isMesh || !m.material.isMeshLambertMaterial || m.material.transparent || m.material.map) continue;
+      if (!parts.has(m.geometry)) parts.set(m.geometry, []);
+      parts.get(m.geometry).push(m);
+    }
+    for (const [geo, meshes] of parts) {
+      if (meshes.length < 3) continue;
+      const batch = new THREE.InstancedMesh(geo, mat('#ffffff'), meshes.length);
+      meshes.forEach((m, i) => {
+        m.updateMatrix();
+        batch.setMatrixAt(i, m.matrix);
+        batch.setColorAt(i, m.material.color);
+        batch.castShadow ||= m.castShadow;
+        batch.receiveShadow ||= m.receiveShadow;
+        group.remove(m);
+      });
+      group.add(batch);
+    }
+  }
   function ball(r, material, wSeg, hSeg) {
     const m = new THREE.Mesh(sphGeo, material);
     m.scale.set(r, r, r);
@@ -269,15 +291,14 @@ window.R3D = (function () {
   let riderHead = null;          // GLB head bone: turns to the camera in the close-up
   let closeK = 0, countK = 0, headTurn = 0, headDroop = 0; // eased 0..1 stop-camera / head weights
   let customBikeRoot = null, customRiderRoot = null;
-  let stackRoot, teleGood, telePerf, tickA, tickB, strapA, strapB, strapF;
+  let stackRoot, teleGood, telePerf, tickA, tickB, aimMarker, strapA, strapB, strapF;
   let droneG, droneBody, droneRotors = [], droneClaw, droneRope, droneBeam, droneCarry;
-  let droneSlingL, droneSlingR, droneRim = null, droneTint = null, droneTag = null;
+  let droneSlingL, droneSlingR, droneRim = null, droneTint = null;
   const holePool = [];   // pothole props on the road (loop P3)
-  const HOLE_HIT_X = -41; // the trailer wheels (x -24 and -58) carry the tower: the jolt lands there
+  const HOLE_HIT_X = -41; // midpoint of the trailer wheels (x -24 and -58)
   let holeDip = 0;        // the bike dips as a hole passes under its own wheels
   let hazBird = null;     // the bird that crosses the tower (loop P4)
   const BIRD_V = 210;     // world units/s toward the tower: off screen when it is called
-  let ICE_M = null;       // a frozen bird turns to ice
   const BIRD_REACH = 34 + 31; // crate half-width (PARCEL_W 64 + lid) + beak length: centre when the beak touches
   let rivalFloors = [], rivalTenants = [], rivalCrane = {}, rivalPlatform, rivalShadow, rivalBlock, rivalCable;
   let checkpointG = null;
@@ -336,7 +357,7 @@ window.R3D = (function () {
      * clear gap once compressed (keeps the top window at full scale) */
     const gapT = DISP.S >= F - 1 ? clamp(210 - DISP.S * 0.45, 80, 200) : 74;
     DISP.gap += (gapT - DISP.gap) * (1 - Math.exp(-dt * 5));
-    DISP.head = DISP.gap + 55;
+    DISP.head = DISP.gap + 116; // drone origin +91, plus rotor guards
     DISP.fallK = (DISP.gap + 8) / 179;
   }
   /* sim height above ground -> displayed world height (stack compression;
@@ -437,9 +458,29 @@ window.R3D = (function () {
       g.fillStyle = '#fbf7ee'; rr(g, 5, 5, 118, 54, 12); g.fill();
       g.strokeStyle = CRATE.ink; g.lineWidth = 7; rr(g, 5, 5, 118, 54, 12); g.stroke();
       g.fillStyle = 'rgba(36,22,12,0.12)'; g.fillRect(9, 44, 110, 10);
-      g.fillStyle = '#1d222b'; g.font = '900 40px system-ui, sans-serif';
+      g.fillStyle = '#1d222b'; g.font = '900 45px system-ui, sans-serif';
       g.textAlign = 'center'; g.textBaseline = 'middle';
       g.fillText('+' + val, 64, 34);
+    });
+  }
+  /* Shipping marks echo the logo. The glass also distinguishes fragile
+   * parcels when their purple face is behind a layer of ice. */
+  function handlingMark(type) {
+    return cachedTex(type, 64, 64, g => {
+      g.fillStyle = g.strokeStyle = type === 'fragile' ? '#381955' : '#6c320f';
+      g.lineWidth = 5;
+      rr(g, 4, 4, 56, 56, 7); g.stroke();
+      if (type === 'fragile') {
+        g.beginPath(); g.moveTo(17, 13); g.lineTo(47, 13);
+        g.quadraticCurveTo(47, 38, 32, 38); g.quadraticCurveTo(17, 38, 17, 13); g.fill();
+        g.fillRect(29, 36, 6, 13); g.fillRect(20, 46, 24, 5);
+      } else {
+        for (const x of [21, 43]) {
+          g.beginPath(); g.moveTo(x - 10, 26); g.lineTo(x, 12); g.lineTo(x + 10, 26); g.fill();
+          g.fillRect(x - 3, 24, 6, 17);
+        }
+        g.fillRect(13, 46, 38, 5);
+      }
     });
   }
   /* ice-cream sticker: round white sticker with a pink scoop on a cone */
@@ -510,8 +551,17 @@ window.R3D = (function () {
   const crateGeos = new Map();
   function crateVertexMat() {
     if (!crateVMat) {
-      crateVMat = new THREE.MeshLambertMaterial({ vertexColors: true, color: 0xffffff });
-      crateVMat.emissive = new THREE.Color(0x222222);
+      // Painted folded edges and the shadow under the lid remain visible at night.
+      const map = cachedTex('cardboard', 128, 96, g => {
+        const fold = g.createLinearGradient(0, 0, 0, 96);
+        fold.addColorStop(0, '#b8a1a4'); fold.addColorStop(0.16, '#fff');
+        fold.addColorStop(0.86, '#f5edef'); fold.addColorStop(1, '#b89a92');
+        g.fillStyle = fold; g.fillRect(0, 0, 128, 96);
+        g.strokeStyle = '#785449'; g.lineWidth = 7; g.strokeRect(0, 0, 128, 96);
+        g.fillStyle = '#fff'; g.fillRect(5, 6, 118, 4); g.fillRect(5, 10, 3, 76);
+      });
+      crateVMat = new THREE.MeshLambertMaterial({ vertexColors: true, map });
+      crateVMat.emissive = new THREE.Color(0x161120);
     }
     return crateVMat;
   }
@@ -523,8 +573,9 @@ window.R3D = (function () {
     const pos = geo.attributes.position, nor = geo.attributes.normal;
     const arr = new Float32Array(pos.count * 3), c = new THREE.Color();
     for (let i = 0; i < pos.count; i++) {
-      const nx = nor.getX(i), ny = nor.getY(i), nz = nor.getZ(i);
+      const ny = nor.getY(i), nz = nor.getZ(i);
       c.set(ny > 0.5 ? d.top : nz > 0.5 ? d.front : d.side);
+      if (nz > 0.5) c.multiplyScalar(1.34 + 0.26 * pos.getY(i));
       arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b;
     }
     geo.setAttribute('color', new THREE.BufferAttribute(arr, 3));
@@ -584,54 +635,45 @@ window.R3D = (function () {
     COL.r = lerp(COL.r, g, 0.15); COL.g = lerp(COL.g, g, 0.15); COL.b = lerp(COL.b, g, 0.15);
     return '#' + COL.getHexString();
   }
-  let frostTex = null;
-  function frostTexture() {
-    if (frostTex) return frostTex;
-    const cv = document.createElement('canvas'); cv.width = cv.height = 128;
-    const g = cv.getContext('2d');
-    g.fillStyle = 'rgba(228,243,255,0.24)'; g.fillRect(0, 0, 128, 128);   // ice haze
-    for (let i = 0; i < 34; i++) {           // packed-snow blotches
-      const x = Math.random() * 128, y = Math.random() * 128, r = 9 + Math.random() * 20;
-      const gr = g.createRadialGradient(x, y, 1, x, y, r);
-      gr.addColorStop(0, 'rgba(240,250,255,' + (0.55 + Math.random() * 0.2) + ')');
-      gr.addColorStop(1, 'rgba(240,250,255,0)');
-      g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill();
-    }
-    g.strokeStyle = 'rgba(255,255,255,0.6)'; g.lineWidth = 3;   // frost ridges
-    for (let i = 0; i < 5; i++) {
-      let x = Math.random() * 128, y = Math.random() * 128;
-      g.beginPath(); g.moveTo(x, y);
-      for (let s = 0; s < 3; s++) { x += (Math.random() - 0.5) * 60; y += (Math.random() - 0.5) * 60; g.lineTo(x, y); }
-      g.stroke();
-    }
-    g.strokeStyle = 'rgba(255,255,255,0.95)'; g.lineWidth = 2;  // frost cracks
-    for (let i = 0; i < 10; i++) {
-      let x = Math.random() * 128, y = Math.random() * 128;
-      g.beginPath(); g.moveTo(x, y);
-      for (let s = 0; s < 4; s++) { x += (Math.random() - 0.5) * 46; y += (Math.random() - 0.5) * 46; g.lineTo(x, y); }
-      g.stroke();
-    }
-    frostTex = new THREE.CanvasTexture(cv);
-    if ('colorSpace' in frostTex) frostTex.colorSpace = THREE.SRGBColorSpace; else frostTex.encoding = THREE.sRGBEncoding;
-    return frostTex;
-  }
-  /* NEXT tag sprite: rides above the carried parcel during a delivery */
-  let nextTagTex = null;
-  function nextTagTexture() {
-    if (nextTagTex) return nextTagTex;
-    const cv = document.createElement('canvas'); cv.width = 96; cv.height = 56;
-    const g = cv.getContext('2d');
-    g.fillStyle = 'rgba(14,24,42,0.55)'; rr(g, 4, 4, 88, 34, 10); g.fill();
-    g.strokeStyle = 'rgba(255,212,71,0.45)'; g.lineWidth = 2.5; rr(g, 4, 4, 88, 34, 10); g.stroke();
-    g.fillStyle = 'rgba(255,212,71,0.85)'; g.font = '900 22px system-ui, sans-serif';
-    g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillText('NEXT', 48, 21);
-    g.fillStyle = 'rgba(255,255,255,0.7)';
-    g.beginPath(); g.moveTo(40, 44); g.lineTo(56, 44); g.lineTo(48, 54); g.closePath(); g.fill();
-    const t = new THREE.CanvasTexture(cv);
-    if ('colorSpace' in t) t.colorSpace = THREE.SRGBColorSpace; else t.encoding = THREE.sRGBEncoding;
-    nextTagTex = t;
-    return t;
+  /* A clear window with a cut-glass bevel. Cache a few aspect ratios so the
+   * facets keep their thickness as the lower levels of the tower compress. */
+  function frostTexture(aspect) {
+    const h = 50 * clamp(Math.round(aspect * 2), 1, 6);
+    return cachedTex('ice' + h, 300, 3 * h, g => {
+      g.scale(3, 3);
+      function facet(color, ...xy) {
+        g.beginPath(); g.moveTo(xy[0], xy[1]);
+        for (let k = 2; k < xy.length; k += 2) g.lineTo(xy[k], xy[k + 1]);
+        g.closePath(); g.fillStyle = color; g.fill();
+      }
+      g.lineJoin = 'round';
+      facet('#56dcff1a', 10, 1, 91, 1, 99, 9, 99, h - 11, 89, h - 1, 8, h - 1, 1, h - 8, 1, 10);
+      g.strokeStyle = '#095989'; g.lineWidth = 2; g.stroke();
+      g.clip();
+      // Sky on the upper facets, deep blue refraction at the base.
+      facet('#58edff', 0, 0, 100, 0, 91, 6, 14, 6, 7, 13, 7, h - 11, 0, h);
+      facet('#109bdc', 100, 0, 100, h, 0, h, 8, h - 7, 85, h - 7, 92, h - 14, 92, 7);
+      facet('#a0faff', 100, 5, 92, h * 0.56, 92, 7, 87, 6, 85, 19, 81, 6, 74, 5, 89, 2);
+      facet('#edfaff', 82, 4, 85, 15, 86, 4, 91, 6, 95, 13, 94, 5);
+      facet('#338beb', 1, h - 9, 7, h - 31, 7, h - 9, 33, h - 5, 8, h);
+      facet('#73f6ff', 55, h, 92, h - 13, 99, h - 39, 99, h - 7, 90, h);
+      facet('#fff', 1, 10, 10, 1, 82, 1, 12, 5, 5, 13, 2, h * 0.7);
+      facet('#ffffff54', 42, 0, 63, 0, 0, 71, 0, 47);
+      facet('#ffffff91', 71, 0, 75, 0, 0, 85, 0, 80);
+      facet('#ffffff3d', 100, h - 84, 100, h - 48, 56, h, 24, h);
+      facet('#fff', 88, h - 11, 92, h - 37, 94, h - 13, 100, h - 11, 93, h - 9,
+        91, h - 2, 88, h - 8, 72, h - 9);
+      if (h < 100) return;
+      // Snowflake cut into the upper corner, clear of the price and type decals.
+      g.translate(14, 14);
+      g.fillStyle = '#098ad1'; g.beginPath(); g.arc(0, 0, 11, 0, TAU); g.fill();
+      g.strokeStyle = '#efffff'; g.lineWidth = 1.9; g.lineCap = 'round';
+      for (let k = 0; k < 6; k++) {
+        g.beginPath(); g.moveTo(0, 0); g.lineTo(0, -8);
+        g.moveTo(-2.6, -6.5); g.lineTo(0, -4); g.lineTo(2.6, -6.5); g.stroke();
+        g.rotate(TAU / 6);
+      }
+    });
   }
   const STORE_TONES = ['#ff6b4a', '#ffb82e', '#3ec8d4', '#b894ff', '#5ed650'];
   /* darker sides so store face punches against the block volume */
@@ -655,7 +697,7 @@ window.R3D = (function () {
     const seam = at(box(k.lidW + 1.2, 1.1, 0.6, seamMatOf()), 0, k.lidY - C.lidH / 2 + 0.4, k.lidFront + 0.3);
     g.add(seam); g.userData.seam = seam;
     /* beige tape: over the lid, down the lid front and onto the body front */
-    const tapeM = mat(C.tape);
+    const tapeM = crateMat(C.tape);
     g.add(at(box(C.tapeW, 0.8, k.lidD + 0.6, tapeM), 0, k.top + 0.35, 0));
     g.add(at(box(C.tapeW, C.lidH + 0.6, 0.8, tapeM), 0, k.lidY, k.lidFront + 0.35));
     g.add(at(box(C.tapeW, C.tapeDown, 0.8, tapeM), 0, k.lidY - C.lidH / 2 - C.tapeDown / 2, k.front + 0.35));
@@ -684,6 +726,10 @@ window.R3D = (function () {
     const label = at(plane(C.label.w, C.label.h, decalMat('label' + d.value, labelTexture(d.value))),
       k.labelX, k.labelY, k.front + 0.5);
     g.add(label); g.userData.label = label;
+    if (type === 'standard' || type === 'fragile') {
+      const mark = plane(17, 17, decalMat(type, handlingMark(type)));
+      g.add(at(mark, k.w / 2 - 13, k.labelY + 2, k.front + 0.5));
+    }
     if (type === 'icecream') {
       const st = at(plane(C.sticker * 2, C.sticker * 2, decalMat('sticker', stickerTexture())),
         k.w / 2 - C.label.inset - C.sticker, k.bodyY - 1, k.front + 0.5);
@@ -722,7 +768,7 @@ window.R3D = (function () {
     g.userData.defuse = defuse;
     /* frozen: translucent ice block with glowing blue edges */
     const frost = new THREE.Group();
-    const ice = new THREE.Mesh(boxGeo, mat('#cdeeff', 't0.30'));
+    const ice = new THREE.Mesh(boxGeo, mat('#81e6ff', 't0.14'));
     ice.scale.set(k.lidW + 5, BOX_H + 5, k.lidD + 5);
     ice.renderOrder = 4;
     const glow = new THREE.Mesh(boxGeo, frostGlowMaterial());
@@ -838,25 +884,27 @@ window.R3D = (function () {
     dress(slot.g, item);
   }
 
-  /* shared frost clump shells: one translucent white ice block wrapping each
-   * contiguous frozen run, so a fused clump reads as a single bonded mass */
+  /* One volume and one illustrated face, shared style for crates and birds. */
+  function iceBlock(aspect) {
+    const g = new THREE.Group();
+    const blk = new THREE.Mesh(boxGeo, new THREE.MeshBasicMaterial({
+      color: '#31dfff', transparent: true, opacity: 0.28, depthWrite: false,
+    }));
+    blk.renderOrder = 5;
+    const face = plane(1, 1, new THREE.MeshBasicMaterial({
+      map: frostTexture(aspect), transparent: true, depthWrite: false,
+    }));
+    face.position.z = 0.501;
+    face.renderOrder = 6;
+    g.add(blk, face);
+    g.visible = false;
+    g.userData = { blk, face };
+    return g;
+  }
   const clumpShells = [];
   function clumpShell(i) {
     if (!clumpShells[i]) {
-      const g = new THREE.Group();
-      const blk = new THREE.Mesh(boxGeo, new THREE.MeshLambertMaterial({
-        map: frostTexture(), transparent: true, opacity: 0.45, depthWrite: false, color: '#e4f5ff',
-      }));
-      blk.renderOrder = 6;
-      const fill = new THREE.Mesh(boxGeo, mat('#e6f1fb', 't0.25'));
-      fill.scale.set(0.94, 0.97, 0.94);
-      fill.renderOrder = 5;
-      const rim = new THREE.LineSegments(new THREE.EdgesGeometry(boxGeo),
-        new THREE.LineBasicMaterial({ color: 0x8fe2ff, transparent: true, opacity: 0.95 }));
-      rim.renderOrder = 7;
-      g.add(blk); g.add(fill); g.add(rim);
-      g.visible = false;
-      g.userData = { blk, rim, run: '', born: -9 };
+      const g = iceBlock(2);
       stackRoot.add(g);
       clumpShells[i] = g;
     }
@@ -888,7 +936,9 @@ window.R3D = (function () {
     renderer.shadowMap.autoUpdate = false; // refreshed every other frame in frame()
 
     scene = new THREE.Scene();
-    scene.background = new THREE.Color('#7ec8f0');
+    // A two-stop sky: saturated overhead, sunlit haze on the horizon.
+    scene.background = new THREE.DataTexture(new Uint8Array(8), 1, 2);
+    scene.background.magFilter = THREE.LinearFilter;
     scene.fog = new THREE.Fog(0x8ec8ea, 1400, 5200);
     camera = new THREE.PerspectiveCamera(50, 390 / 844, 4, 12000);
     camera.position.set(-60, 420, 700);
@@ -929,7 +979,7 @@ window.R3D = (function () {
     buildCheckpoint();
     buildParticles();
     slopeG = new THREE.Group(); scene.add(slopeG);
-    for (const o of [rigRoot, stackRoot, strapA, strapB, strapF, teleGood, telePerf, tickA, tickB, droneG, droneBeam, hazBird]) {
+    for (const o of [rigRoot, stackRoot, strapA, strapB, strapF, teleGood, telePerf, tickA, tickB, aimMarker, droneG, droneBeam, hazBird]) {
       if (o) { scene.remove(o); slopeG.add(o); }
     }
     ppScan();
@@ -939,7 +989,7 @@ window.R3D = (function () {
 
   /* ---------------------------- environment --------------------------- */
   /* street scale vs the bike (tyre r ~21 ≈ 0.32 m, so 1 m ≈ 66 units) */
-  const PED_S = 3.6, CAR_S = 4.4, TRUCK_S = 4.8, POLE_S = 3.4;
+  const PED_S = 3.6, CAR_S = 2.95, TRUCK_S = 3.15, POLE_S = 2.65;
   /* buildings: a storey is ~3 m; rows sit back so 2-4 floors leave sky above */
   const STOREY = 200, MID_Z = -1250, FAR_Z = -2100, FAR2_Z = -2800;
   function buildWorld() {
@@ -965,9 +1015,9 @@ window.R3D = (function () {
     putLane(9040, 2400, '#45c832', -0.5, -1100);   /* far deep grass */
     putLane(9040, 260, '#4fd63a', -0.25, -992);    /* far grass lane */
     putLane(9040, 120, '#d4a05a', 0.0, -802);      /* dirt/sand strip (2nd content) */
-    putLane(9040, 180, '#58e048', -0.1, 235);      /* near grass lane — candy green */
+    putLane(9040, 180, '#50c889', -0.1, 235);
     putLane(9040, 130, '#2e9e2a', -0.05, 325);     /* hedge-bed strip */
-    putLane(9040, 500, '#4fd63a', -0.2, 620);      /* outer near = grass, not dead cream */
+    putLane(9040, 500, '#3eb583', -0.2, 620);
 
     /* z layout: rig lane 0 | rival -560 | same-way -290 | oncoming -420 |
      * parked -530 | far curb -598 | far walk (peds, lamps) | dirt (trees, poles).
@@ -1022,7 +1072,7 @@ window.R3D = (function () {
     dashesInst = new THREE.InstancedMesh(boxGeo, mat('#f4f6fa'), 30);
     dashesInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     roadG.add(dashesInst);
-    crossInst = new THREE.InstancedMesh(boxGeo, mat('#eef1f6'), 24);
+    crossInst = new THREE.InstancedMesh(boxGeo, mat('#8994a4'), 24);
     crossInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     roadG.add(crossInst);
 
@@ -1113,6 +1163,7 @@ window.R3D = (function () {
         g.add(piece(rockGeo, mat('#a0a6b0'), 3.6, 3, 3.6, -7, 2.6, 4));
       }
       g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+      batchParts(g);
       const s = PROP_S[k];
       g.scale.set(k === 3 ? s * 1.42 : s, s, s);
       g.position.z = propZs[i];
@@ -1143,6 +1194,7 @@ window.R3D = (function () {
         g.add(piece(sphGeo, mat('#5fd04a'), 9, 8, 8, 1, 18, -1));
       }
       g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+      batchParts(g);
       g.scale.setScalar(2.4);
       g.position.z = (i % 2 === 0) ? 262 + (i % 4) * 10 : -780 - (i % 4) * 10;
       cityG.add(g);
@@ -1272,8 +1324,9 @@ window.R3D = (function () {
     /* stylized low-poly toy vehicles (+X = front, wheels touch y = 0) */
     const buildCar = (colHex, isTruck, variant) => {
       const g = new THREE.Group();
-      const bodyM = mat(colHex), glassM = mat('#2a486b'), bumpM = mat('#6e7684');
-      const tyreM = mat('#24272d'), hubM = mat('#dce2ec');
+      const paint = COL.set(colHex).lerp(COL2.set('#9cbfdc'), 0.42);
+      const bodyM = mat('#' + paint.getHexString()), glassM = mat('#547a9b'), bumpM = mat('#899eb3');
+      const tyreM = mat('#435772'), hubM = mat('#dce2ec');
       const headM = mat('#fff4ad', 'e'), tailM = mat('#ff3b3b', 'e');
       const addWheel = (wx, wz, r) => {
         const tyre = piece(cylGeo, tyreM, r, 3.4, r, wx, r, wz);
@@ -1339,6 +1392,7 @@ window.R3D = (function () {
     for (let i = 0; i < SIM.world.CARS.length; i++) {
       const c = SIM.world.CARS[i];
       const g = buildCar(c.col, c.truck, i);
+      batchParts(g);
       g.scale.setScalar(c.truck ? TRUCK_S : CAR_S);
       g.rotation.y = c.dir > 0 ? 0 : Math.PI;
       cityG.add(g);
@@ -1350,15 +1404,16 @@ window.R3D = (function () {
     worldG.userData.parkCars = [];
     for (let i = 0; i < 7; i++) {
       const g = buildCar(PARK_COLS[i], false, i + 1);
+      batchParts(g);
       g.scale.setScalar(CAR_S); g.rotation.y = Math.PI;
       cityG.add(g);
       worldG.userData.parkCars.push(g);
     }
 
     /* power line along the far side (recedes with perspective) */
-    poleInst = new THREE.InstancedMesh(cylGeo, mat('#5a6068'), 8);
+    poleInst = new THREE.InstancedMesh(cylGeo, mat('#8197ac'), 8);
     poleInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    armInst = new THREE.InstancedMesh(boxGeo, mat('#4d525a'), 8);
+    armInst = new THREE.InstancedMesh(boxGeo, mat('#6f839a'), 8);
     armInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     cityG.add(poleInst); cityG.add(armInst);
     const wirePos = new Float32Array(7 * 2 * 12); // 7 spans x 2 wires x 4 sag points
@@ -1401,7 +1456,6 @@ window.R3D = (function () {
     {
       const g = new THREE.Group();
       const grey = mat('#8f99a6'), light = mat('#c9d2dc'), beakM = mat('#ff9a2a'), eyeM = mat('#1b1f26');
-      ICE_M = mat('#bfefff');
       const body = new THREE.Mesh(sphGeo, grey); body.scale.set(17, 9.5, 9.5); g.add(body);
       const belly = new THREE.Mesh(sphGeo, light); belly.scale.set(12, 6, 8); belly.position.set(1, -3.5, 0); g.add(belly);
       const head = new THREE.Mesh(sphGeo, grey); head.scale.set(7.5, 7.5, 7.5); head.position.set(-17, 4.5, 0); g.add(head);
@@ -1415,12 +1469,15 @@ window.R3D = (function () {
         piv.add(w); g.add(piv); wings.push(piv);
       }
       g.userData.wings = wings;
-      g.traverse(o => { if (o.isMesh) o.userData.mat0 = o.material; });
+      const ice = iceBlock(0.5);
+      ice.scale.set(62, 32, 66);
+      ice.position.set(-5, 1, 0);
+      g.add(ice); g.userData.ice = ice;
       g.visible = false; scene.add(g);
       hazBird = g;
     }
     /* cloud puffs: one instanced mesh for every soft blob in the scene */
-    cloudPuffs = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 20, 14),
+    cloudPuffs = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 12, 9),
       new THREE.MeshLambertMaterial({ color: '#ffffff', emissive: '#bcd2e8', emissiveIntensity: 0.6, fog: false }), 70);
     cloudPuffs.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     cloudPuffs.frustumCulled = false;
@@ -1515,8 +1572,11 @@ window.R3D = (function () {
     const cols = Math.max(2, Math.round(w / 140));
     for (let r = 1; r < n; r++) for (let c = 0; c < cols; c++) {
       const lit = ((r * 7 + c * 13 + b.x) % 9) < 5;
-      g.fillStyle = lit ? '#ffd76e' : 'rgba(28,40,64,0.85)';
-      g.fillRect(-w / 2 + (c + 0.5) * w / cols - 36, r * STOREY + 55, 72, 100);
+      const x = -w / 2 + (c + 0.5) * w / cols - 36, y = r * STOREY + 55;
+      g.fillStyle = '#5c7391'; g.fillRect(x - 5, y, 82, 105);
+      g.fillStyle = lit ? '#ffe3a5' : '#8dc3e8'; g.fillRect(x, y, 72, 98);
+      g.fillStyle = '#fff3de'; g.fillRect(x + 33, y, 6, 98); g.fillRect(x, y + 62, 72, 5);
+      g.fillStyle = '#354e752e'; g.fillRect(x, y + 83, 72, 15);
     }
     g.fillStyle = '#ffe08a';
     g.fillRect(-w / 2 + 30, 40, w / 2 - 90, 110); g.fillRect(60, 40, w / 2 - 90, 110);
@@ -2009,10 +2069,20 @@ window.R3D = (function () {
     /* stack root at the trailer bed center */
     stackRoot = new THREE.Group(); stackRoot.position.set(0, STACK_BASE, 0); scene.add(stackRoot);
     /* landing telegraph */
-    teleGood = new THREE.Mesh(boxGeo, mat('#ffb03a', 't0.55')); teleGood.visible = false; scene.add(teleGood);
-    telePerf = new THREE.Mesh(boxGeo, mat('#54d977', 't0.85')); telePerf.visible = false; scene.add(telePerf);
-    tickA = new THREE.Mesh(boxGeo, mat('#eafff0', 't0.9')); tickA.visible = false; scene.add(tickA);
-    tickB = new THREE.Mesh(boxGeo, mat('#eafff0', 't0.9')); tickB.visible = false; scene.add(tickB);
+    teleGood = box(1, 1, 1, mat('#ffb03a', 'e'));
+    telePerf = box(1, 1, 1, mat('#36ffaf', 'e'));
+    tickA = box(1, 1, 1, mat('#ffffff', 'e'));
+    tickB = box(1, 1, 1, mat('#ffffff', 'e'));
+    aimMarker = new THREE.Group();
+    // A downward pointer for a supported landing; a cross if it will miss.
+    for (const side of [-1, 1]) {
+      const arm = new THREE.Group();
+      arm.rotation.z = side * Math.PI / 4;
+      arm.add(box(13, 5, 1, mat('#142742', 'e')));
+      arm.add(at(box(10, 2.5, 1, mat('#ffffff', 'e')), 0, 0, 1));
+      aimMarker.add(arm);
+    }
+    scene.add(teleGood, telePerf, tickA, tickB, aimMarker);
   }
 
   /* ------------------------------ drone ------------------------------- */
@@ -2020,10 +2090,10 @@ window.R3D = (function () {
     droneG = new THREE.Group(); scene.add(droneG);
     droneBody = new THREE.Group(); droneG.add(droneBody);
     /* toy quadcopter: layered rounded shell, visor lens, LED, guarded rotors */
-    const shellM = mat('#4ee3a5'), shellD = mat('#1f9e6e'), darkM = mat('#26201a'), metal = mat('#c7ccd6');
+    const shellM = mat('#ff9229'), shellD = mat('#233451'), darkM = mat('#101d34'), metal = mat('#e8edf6');
     const body = piece(sphGeo, shellM, 24, 10, 15, 0, 6, 0); body.castShadow = true; droneBody.add(body);
     droneBody.add(piece(cylGeo, shellD, 22, 4, 13.5, 0, 1, 0));
-    droneBody.add(piece(sphGeo, mat('#8ff2c8'), 14, 7, 10, -2, 13, 0));
+    droneBody.add(piece(sphGeo, mat('#ffcd53'), 14, 7, 10, -2, 13, 0));
     const bezel = piece(cylGeo, darkM, 6.2, 2.4, 6.2, 11, 5, 13);
     bezel.rotation.x = Math.PI / 2; droneBody.add(bezel);
     droneBody.add(piece(sphGeo, mat('#5ac8ff'), 4.6, 4.6, 2.4, 11, 5, 14.4));
@@ -2045,6 +2115,7 @@ window.R3D = (function () {
       rotor.add(at(ball(1.6, metal), 0, 0.6, 0));
       droneBody.add(rotor); droneRotors.push(rotor);
     }
+    batchParts(droneBody);
     droneRope = tube(0, 0, 0, 0, -60, 0, 1.2, mat('#39404c')); droneG.add(droneRope);
     /* sling ropes: the carried parcel hangs from the claw as a crate */
     droneSlingL = tube(-18, -106, 0, -9, -98, 0, 1.5, mat('#6b4318')); droneG.add(droneSlingL);
@@ -2061,8 +2132,7 @@ window.R3D = (function () {
       droneClaw.add(at(ball(1.6, jawM), s * 5, -14, 0));
     }
     droneCarry = buildParcel('standard'); droneCarry.visible = false; droneG.add(droneCarry);
-    /* carried-parcel identity: pulsing rim + tint shell + NEXT tag, so the
-     * carried crate never reads as a duplicate of the landed stack crates */
+    /* A rim distinguishes the held parcel from the landed stack. */
     droneRim = new THREE.LineSegments(new THREE.EdgesGeometry(boxGeo),
       new THREE.LineBasicMaterial({ color: 0xbff1ff, transparent: true, opacity: 0.35 }));
     droneRim.visible = false; droneG.add(droneRim);
@@ -2070,11 +2140,14 @@ window.R3D = (function () {
       color: 0x8fd8ff, transparent: true, opacity: 0.05, depthWrite: false,
     }));
     droneTint.visible = false; droneG.add(droneTint);
-    droneTag = new THREE.Sprite(new THREE.SpriteMaterial({ map: nextTagTexture(), transparent: true, depthWrite: false, opacity: 0.55 }));
-    droneTag.scale.set(32, 21, 1);
-    droneTag.visible = false; droneG.add(droneTag);
-    droneBeam = new THREE.Mesh(new THREE.ConeGeometry(19, 1, 4, 1, true), new THREE.MeshBasicMaterial({ color: 0xffd447, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide }));
+    sizeCarryHalo('standard');
+    droneBeam = new THREE.Mesh(boxGeo, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }));
     droneBeam.visible = false; scene.add(droneBeam);
+  }
+  function sizeCarryHalo(type) {
+    const { w, d } = PDIM[type], lo = 2 * CRATE.lidOver;
+    droneRim.scale.set(w + lo + 8, BOX_H + 8, d + lo + 8);
+    droneTint.scale.set(w + lo + 13, BOX_H + 13, d + lo + 13);
   }
 
   /* ------------------------------ rival ------------------------------- */
@@ -2198,16 +2271,36 @@ window.R3D = (function () {
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
     geo.setAttribute('pcolor', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
     geo.setAttribute('psize', new THREE.BufferAttribute(new Float32Array(n), 1));
+    geo.setAttribute('pshape', new THREE.BufferAttribute(new Float32Array(n), 1));
     geo.setAttribute('palpha', new THREE.BufferAttribute(new Float32Array(n), 1));
     const material = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false,
-      vertexShader: 'attribute float psize; attribute float palpha; attribute vec3 pcolor;' +
-        'varying float vA; varying vec3 vC;' +
-        'void main(){ vA=palpha; vC=pcolor; vec4 mv=modelViewMatrix*vec4(position,1.0);' +
-        'gl_PointSize=psize*(360.0/max(1.0,-mv.z)); gl_Position=projectionMatrix*mv; }',
-      fragmentShader: 'precision mediump float; varying float vA; varying vec3 vC;' +
-        'void main(){ vec2 d=gl_PointCoord-vec2(0.5); float r=length(d);' +
-        'float a=smoothstep(0.5,0.18,r)*vA; if(a<0.02) discard; gl_FragColor=vec4(vC,a); }',
+      vertexShader: `
+        attribute float psize, palpha, pshape;
+        attribute vec3 pcolor;
+        varying float alpha, shape;
+        varying vec3 tint;
+        void main() {
+          alpha = palpha;
+          shape = pshape;
+          tint = pcolor;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = psize * 360.0 / max(1.0, -mv.z);
+          gl_Position = projectionMatrix * mv;
+        }`,
+      fragmentShader: `
+        varying float alpha, shape;
+        varying vec3 tint;
+        void main() {
+          vec2 p = abs(gl_PointCoord * 2.0 - 1.0);
+          float r = length(p);
+          float mask = 1.0 - smoothstep(0.36, 1.0, r);
+          if (shape == 1.0) mask = 1.0 - smoothstep(0.7, 1.0, p.x + p.y + 4.0 * p.x * p.y);
+          if (shape == 3.0) mask = 1.0 - smoothstep(0.02, 0.08, abs(r - 0.91));
+          if (mask * alpha < 0.02) discard;
+          gl_FragColor = vec4(tint, mask * alpha);
+          #include <encodings_fragment>
+        }`,
     });
     particles = new THREE.Points(geo, material);
     particles.frustumCulled = false;
@@ -2328,6 +2421,7 @@ window.R3D = (function () {
   function syncStack(dt) {
     const n = SIM.stack.length;
     const sm = 1 - Math.exp(-(dt || 0.016) * 11);
+    let acc = 0;
     let flashAge = 0.35, flashSlot = null, flashItem = null;
     for (let i = 0; i < Math.max(n, stackSlots.length); i++) {
       const slot = slotMesh(i);
@@ -2335,8 +2429,7 @@ window.R3D = (function () {
       const item = SIM.stack[i];
       setSlot(slot, item);
       /* chain x like the 2D draw: accX = px + sum(offsets) */
-      let acc = 0;
-      for (let k = 0; k <= i; k++) acc += SIM.stack[k].offset;
+      acc += item.offset;
       /* rigid chain: every level tilts by the same bed-pivot angle, so the
        * tower stays one contiguous body at any height — but each level sits
        * at its split-scale display height and eases when the compression
@@ -2389,48 +2482,35 @@ window.R3D = (function () {
       /* no front tie: the crates' own tape and +N label sit on the front centre-left */
       strapF.visible = false;
     } else { strapA.visible = strapB.visible = strapF.visible = false; }
-    /* one shared translucent ice block per contiguous frozen run (AABBs are
-     * derived from the display mapping, so shells track compressed slots) */
+    /* Fit the displayed crates in tower space, including squash and compression. */
     let si = 0;
-    const cbA = Math.cos(-SIM.angle), sbA = Math.sin(-SIM.angle);
+    const c = Math.cos(SIM.angle), s = Math.sin(SIM.angle);
     for (let i = 0; i < n;) {
       if (!SIM.stack[i].frozen) { i++; continue; }
       let j = i;
       while (j + 1 < n && SIM.stack[j + 1].frozen) j++;
-      const sh = clumpShell(si++);
-      const runKey = i + ':' + j;
-      if (sh.userData.run !== runKey) { sh.userData.run = runKey; sh.userData.born = SIM.t; }
+      const sh = clumpShell(si++), u = sh.userData;
+      if (u.top !== SIM.stack[j]) { u.top = SIM.stack[j]; u.born = SIM.t; }
       let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, hz = 0;
-      for (let k2 = i; k2 <= j; k2++) {
-        const t2 = SIM.stack[k2].type, d2 = PDIM[t2];
-        const e = { hx: d2.w / 2 + CRATE.lidOver + 2, y0: 26, y1: 27, hz: d2.d / 2 + CRATE.lidOver + 3 };
-        let acc = 0;
-        for (let k3 = 0; k3 <= k2; k3++) acc += SIM.stack[k3].offset;
-        const mH = stackMapY((k2 + 0.5) * PH);
-        const px = acc * cbA + mH * -sbA;
-        const py = mH * cbA - acc * -sbA;
-        const fy = localF((k2 + 0.5) * PH);
-        for (const [lx, ly0] of [[-e.hx, -e.y0], [e.hx, -e.y0], [-e.hx, e.y1], [e.hx, e.y1]]) {
-          const ly = ly0 * fy;
-          const wx = px + lx * cbA - ly * sbA;
-          const wy = py + lx * sbA + ly * cbA;
-          if (wx < minX) minX = wx; if (wx > maxX) maxX = wx;
-          if (wy < minY) minY = wy; if (wy > maxY) maxY = wy;
-        }
-        if (e.hz > hz) hz = e.hz;
+      for (let k = i; k <= j; k++) {
+        const g = stackSlots[k].g, d = PDIM[SIM.stack[k].type];
+        g.userData.frost.visible = false; // single-crate frost is for detached parcels
+        const x = g.position.x * c - g.position.y * s, y = g.position.y * c + g.position.x * s;
+        const hx = (d.w / 2 + CRATE.lidOver) * g.scale.x, hy = BOX_H / 2 * g.scale.y;
+        minX = Math.min(minX, x - hx); maxX = Math.max(maxX, x + hx);
+        minY = Math.min(minY, y - hy); maxY = Math.max(maxY, y + hy);
+        hz = Math.max(hz, (d.d / 2 + CRATE.lidOver) * g.scale.z);
       }
       const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
-      const sx2 = (maxX - minX) + 10, sy2 = (maxY - minY) + 10, sz2 = hz * 2 + 8;
-      /* 'FROZEN' sheen: the block pops brighter and slightly oversized the
-       * moment the clump bonds, then settles into steady translucent frost */
-      const age = SIM.t - sh.userData.born;
-      const pop = age < 0.5 ? 1 - age / 0.5 : 0;
+      const w = maxX - minX + 12, h = maxY - minY + 4;
+      const pop = Math.max(0, 1 - (SIM.t - u.born) / 0.38) ** 2;
+      const ps = SIM.settings.motion ? 1 + pop * 0.045 : 1;
       sh.visible = true;
-      sh.userData.blk.opacity = 0.55 + pop * 0.3 + 0.04 * Math.sin(SIM.t * 2.6 + si * 1.7);
-      sh.userData.rim.material.opacity = 0.8 + pop * 0.2;
-      const ps = 1 + pop * 0.06;
-      sh.scale.set(sx2 * ps, sy2 * ps, sz2 * ps);
-      sh.position.set(cx, cy, 0);
+      u.blk.material.opacity = 0.13 + (SIM.settings.flash ? pop * 0.32 : 0);
+      u.face.material.map = frostTexture(h / w);
+      sh.scale.set(w * ps, h * ps, (hz * 2 + 6) * ps);
+      sh.rotation.z = -SIM.angle;
+      sh.position.set(cx * c + cy * s, cy * c - cx * s, 0);
       i = j + 1;
     }
     for (; si < clumpShells.length; si++) clumpShells[si].visible = false;
@@ -2438,20 +2518,33 @@ window.R3D = (function () {
 
   function syncTelegraph() {
     const n = SIM.stack.length;
-    const show = !!(SIM.parcel && n > 0 && SIM.incoming <= 0);
-    teleGood.visible = telePerf.visible = tickA.visible = tickB.visible = show;
+    const show = !!(SIM.running && SIM.route.phase === 'ride' && SIM.parcel && n && SIM.incoming <= 0 && SIM.closeOut <= 0.25);
+    droneBeam.visible = aimMarker.visible = teleGood.visible = telePerf.visible = tickA.visible = tickB.visible = show;
     if (!show) return;
-    /* marker sits where the next crate lands as drawn: the tower rotates
-     * about the bed pivot, so the tilt moves the top (matches sim aimX) */
+    const ax = tiltX(n);
     let acc = 0;
     for (let k = 0; k < n; k++) acc += SIM.stack[k].offset;
-    const ax = tiltX(n);
-    const ty = STACK_BASE + stackMapY(n * PH) * Math.cos(SIM.angle) - acc * Math.sin(SIM.angle) + 2; // on the tilted top
-    teleGood.scale.set(0.80 * 64, 5, 10); teleGood.position.set(ax, ty, 20);
-    telePerf.scale.set(0.38 * 64, 6, 10); telePerf.position.set(ax, ty, 20);
-    const tick = 3 + Math.sin(SIM.t * 9) * 1.6;
-    tickA.scale.set(3, tick, 10); tickA.position.set(ax - 0.38 * 64, ty + tick / 2, 20);
-    tickB.scale.set(3, tick, 10); tickB.position.set(ax + 0.38 * 64, ty + tick / 2, 20);
+    const cos = Math.cos(SIM.angle);
+    const ty = STACK_BASE + stackMapY(n * PH) * cos - acc * Math.sin(SIM.angle) + 4;
+    const radius = SIM.perfectRadius(SIM.speed) * cos;
+    const x = WX(DISP.carryX), error = Math.abs(x - ax);
+    const centred = error < radius;
+    teleGood.scale.set(2 * SIM.goodRadius * cos, 5, 3); teleGood.position.set(ax, ty, 33);
+    telePerf.scale.set(2 * radius, centred ? 8 : 6, 3); telePerf.position.set(ax, ty, 35);
+    const tick = centred ? 11 : 7;
+    tickA.scale.set(3, tick, 3); tickA.position.set(ax - radius, ty + 1, 37);
+    tickB.scale.set(3, tick, 3); tickB.position.set(ax + radius, ty + 1, 37);
+    // The sight follows the release point, even off the edge. It never homes in.
+    const h = Math.max(1, STACK_BASE + DISP.S + DISP.gap - 26 - ty);
+    droneBeam.scale.set(centred ? 7 : 3, h, 2);
+    droneBeam.position.set(x, ty + h / 2, 34);
+    const miss = error > SIM.supportRadius;
+    droneBeam.material.color.setHex(centred ? 0x00ef92 : miss ? 0xff4137 : 0xffa51d);
+    droneBeam.material.opacity = centred ? 0.92 : 0.75;
+    aimMarker.position.set(x, ty + 16, 38);
+    aimMarker.scale.setScalar(centred ? 1.4 : 1);
+    aimMarker.children[0].position.x = miss ? 0 : -4;
+    aimMarker.children[1].position.x = miss ? 0 : 4;
   }
 
   /* ------------------------------ drone ------------------------------- */
@@ -2479,7 +2572,7 @@ window.R3D = (function () {
     if (!SIM.running && !SIM.parcel) {
       droneG.visible = false; droneBeam.visible = false; droneCarry.visible = false;
       droneSlingL.visible = droneSlingR.visible = false;
-      droneRim.visible = droneTint.visible = droneTag.visible = false;
+      droneRim.visible = droneTint.visible = false;
       return;
     }
     droneG.visible = true;
@@ -2487,14 +2580,14 @@ window.R3D = (function () {
     if (SIM.incoming > 0) dx = lerp(viewW() + 80, clawX(), 1 - clamp(SIM.incoming, 0, 1));
     DISP.carryX = dx;
     const hv = droneHover();
-    droneG.position.set(WX(dx), hv.baseH, 55);
+    droneG.position.set(WX(dx), hv.baseH, 0);
     droneBody.rotation.z = Math.sin(SIM.swingPhase) * 0.12;
     const spin = SIM.t * 40;
     for (let i = 0; i < droneRotors.length; i++) droneRotors[i].rotation.y = spin * (i % 2 ? 1 : -1);
     /* rope + claw + carried parcel (full parcel scale, clear gap above top) */
-    const ropeLen = Math.max(4, (hv.baseH - 13) - (hv.clawH + 12));
+    const ropeLen = hv.baseH - hv.clawH;
     droneRope.scale.set(1, ropeLen, 1);
-    droneRope.position.y = -13 - ropeLen / 2;
+    droneRope.position.y = -ropeLen / 2;
     droneClaw.position.y = hv.clawH - hv.baseH;
     const carrying = !!(SIM.parcel && SIM.incoming <= 0);
     droneSlingL.visible = droneSlingR.visible = carrying;
@@ -2503,48 +2596,28 @@ window.R3D = (function () {
         droneG.remove(droneCarry);
         droneCarry = buildParcel(SIM.parcel.type);
         droneG.add(droneCarry);
-        const d0 = PDIM[SIM.parcel.type];
-        const lo = 2 * CRATE.lidOver;
-        droneRim.scale.set(d0.w + lo + 8, BOX_H + 8, d0.d + lo + 8);
-        droneTint.scale.set(d0.w + lo + 13, BOX_H + 13, d0.d + lo + 13);
+        sizeCarryHalo(SIM.parcel.type);
       }
       droneCarry.visible = true;
       droneCarry.position.y = hv.parcelH - hv.baseH;
-      /* a carried balloon crate holds its bunch out to the sides, clear of the claw, cable and NEXT tag */
+      /* a carried balloon crate holds its bunch clear of the claw and cable */
       if (droneCarry.userData.bunch) poseBunch(droneCarry, 1, Math.sin(SIM.t * 3) * 1.5);
       /* gentle pendulum sway: the parcel hangs as a crate, not a flag */
       droneCarry.rotation.z = Math.sin(SIM.swingPhase) * 0.12;
-      /* carried identity: pulsing rim + tint (warm for the explosive), tag */
+      /* carried identity: pulsing rim + tint (warm for the explosive) */
       const exp = SIM.parcel.type === 'explosive';
       const pu = 0.5 + 0.5 * Math.sin(SIM.t * 6.5);
-      droneRim.visible = droneTint.visible = droneTag.visible = true;
+      droneRim.visible = droneTint.visible = true;
       droneRim.position.y = droneTint.position.y = droneCarry.position.y;
+      droneRim.rotation.z = droneTint.rotation.z = droneCarry.rotation.z;
       droneRim.material.color.set(exp ? 0xffb0a0 : 0xbff1ff);
       droneRim.material.opacity = 0.12 + 0.1 * pu;
       droneTint.material.color.set(exp ? 0xff6a3e : 0x8fd8ff);
       droneTint.material.opacity = (exp ? 0.05 : 0.025) + 0.025 * pu;
-      droneTag.position.y = droneCarry.position.y + 25 + 26 + Math.sin(SIM.t * 3) * 2;
-      droneTag.material.opacity = 0.32 + 0.12 * pu;
     } else {
       droneCarry.visible = false;
-      droneRim.visible = droneTint.visible = droneTag.visible = false;
+      droneRim.visible = droneTint.visible = false;
     }
-    /* landing light beam toward the stack top */
-    if (carrying && SIM.stack.length > 0) {
-      let acc = 0;
-      for (const s of SIM.stack) acc += s.offset;
-      /* beam ends on the tilted top, where the marker sits */
-      const tx = tiltX(SIM.stack.length);
-      const tyw = STACK_BASE + stackMapY(DISP.F) * Math.cos(SIM.angle) - acc * Math.sin(SIM.angle);
-      /* beam starts below the carried crate: no pole through the parcel */
-      const cxw = WX(dx), cyw = hv.clawH - 30;
-      droneBeam.visible = true;
-      const hgt = Math.max(20, cyw - tyw);
-      droneBeam.scale.set(1, hgt, 1);
-      droneBeam.position.set((cxw + tx) / 2, (cyw + tyw) / 2, 20);
-      droneBeam.rotation.z = Math.atan2(tx - cxw, cyw - tyw);
-      droneBeam.material.opacity = 0.12 + 0.06 * Math.sin(SIM.t * 6);
-    } else droneBeam.visible = false;
   }
 
   /* ------------------------------ rival ------------------------------- */
@@ -2649,7 +2722,11 @@ window.R3D = (function () {
       s.key = stateKey(d);
       dress(s.g, d);
       s.g.visible = true;
-      s.g.position.set(WX(d.x), dispW(GROUND + SIM.camOff - d.y), 24);
+      if (d.kind === 'falling') {
+        const landingY = GROUND + SIM.camOff - STACK_BASE - DISP.F - PH / 2;
+        const progress = clamp((d.y - d.releaseY) / Math.max(1, landingY - d.releaseY), 0, 1);
+        s.g.position.set(WX(d.x), STACK_BASE + DISP.S + lerp(DISP.gap, PH / 2, progress), 0);
+      } else s.g.position.set(WX(d.x), dispW(GROUND + SIM.camOff - d.y), 24);
       rotSlope(s.g.position);              // crates come off the tower in the rig's frame
       s.g.rotation.z = -d.rot + rigFit.a;
       if (d.kind === 'float') {
@@ -2664,6 +2741,7 @@ window.R3D = (function () {
     const pos = particles.geometry.attributes.position.array;
     const col = particles.geometry.attributes.pcolor.array;
     const siz = particles.geometry.attributes.psize.array;
+    const shape = particles.geometry.attributes.pshape.array;
     const alp = particles.geometry.attributes.palpha.array;
     let k = 0;
     const POOL = SIM.pool || [];
@@ -2676,7 +2754,11 @@ window.R3D = (function () {
       pos[i * 3] = V2.x; pos[i * 3 + 1] = V2.y; pos[i * 3 + 2] = V2.z;
       const c = colRGB(p.col);
       col[i * 3] = c[0]; col[i * 3 + 1] = c[1]; col[i * 3 + 2] = c[2];
-      siz[i] = p.shape === 2 ? p.size * 3.4 : p.size * 2.1;
+      shape[i] = p.shape;
+      const ring = p.shape === 3;
+      const size = ring ? (1 - a * a) * 240 : p.size * (p.shape === 1 ? 6 : 3.4);
+      siz[i] = size * DPR3 * DS;
+      if (ring && (!SIM.settings.motion || !SIM.settings.flash)) { alp[i] = 0; continue; }
       alp[i] = a;
       k++;
     }
@@ -2684,13 +2766,14 @@ window.R3D = (function () {
       particles.geometry.attributes.position.needsUpdate = true;
       particles.geometry.attributes.pcolor.needsUpdate = true;
       particles.geometry.attributes.psize.needsUpdate = true;
+      particles.geometry.attributes.pshape.needsUpdate = true;
       particles.geometry.attributes.palpha.needsUpdate = true;
     }
     syncParticles.was = k > 0;
   }
 
   /* --------------------------- environment ---------------------------- */
-  const SKYC = [[126, 200, 240], [158, 214, 248], [190, 228, 250]];
+  const SKYC = [[20, 128, 255], [205, 226, 255], [146, 201, 252]];
   const SKYCL = [[48, 130, 210], [100, 170, 230], [168, 214, 246]];
   const SKYS = [[6, 9, 34], [19, 15, 58], [43, 27, 88]];
   function mix3(c1, c2, c3, f1, f2, out) {
@@ -2710,26 +2793,23 @@ window.R3D = (function () {
 
     /* sky + fog + light */
     mix3(SKYC[0], SKYCL[0], SKYS[0], f1, f2, COL);
-    scene.background.copy(COL);
+    const pixels = scene.background.image.data;
+    COL.multiplyScalar(0.88 * 255).toArray(pixels, 4);
+    pixels[7] = 255;
     mix3(SKYC[2], SKYCL[2], SKYS[2], f1, f2, COL);
-    /* keep early street saturated — no white wash on the play lane */
-    scene.fog.color.copy(COL).lerp(WHITEC, 0.015 * cityA);
+    /* Blue aerial perspective separates the traffic from the playable lane. */
+    scene.fog.color.copy(COL).lerp(WHITEC, 0.18 * cityA);
+    COL.lerp(WHITEC, 0.42 * cityA).multiplyScalar(255).toArray(pixels, 0);
+    pixels[3] = 255;
+    scene.background.needsUpdate = true;
     const dist = camera.position.distanceTo(camera.userData && camera.userData.look ? camera.userData.look : camera.position);
-    const clear = (1 - st) * cityA;
-    scene.fog.near = dist * 1.35 + clear * 720;
-    scene.fog.far = dist * 1.35 + 4200 + clear * 1100 + st * 700;
-    /* G7: if any horizon peeks, paint candy grass — never empty fog white */
-    /* fades out with the city (no one-frame snap back to blue at cityA 0.75) */
-    const grassA = clamp((cityA - 0.75) / 0.25, 0, 1);
-    if (grassA > 0) {
-      scene.background.lerp(COL2.set('#62d44a'), 0.42 * grassA);
-      scene.fog.color.lerp(COL2.set('#58e048'), 0.5 * grassA);
-    }
-    hemi.intensity = lerp(0.55, 0.28, st);
+    scene.fog.near = lerp(dist * 1.35, dist + 60, cityA);
+    scene.fog.far = lerp(dist * 1.35 + 4200 + st * 700, dist + 1750, cityA);
+    hemi.intensity = lerp(0.78, 0.28, st);
     hemi.color.copy(mix3(SKYC[1], SKYCL[1], SKYS[1], f1, f2, COL2));
-    dirLight.intensity = lerp(1.35, 0.55, st);
+    dirLight.intensity = lerp(1.15, 0.55, st);
     dirLight.color.setHex(st > 0.5 ? 0xcdd8ff : 0xfff2d8);
-    rim.intensity = 0.32;
+    rim.intensity = 0.48;
 
     /* celestial: sun <-> moon */
     sunMesh.visible = st < 0.98;
@@ -2896,7 +2976,7 @@ window.R3D = (function () {
     for (let i = 0; i < 8; i++) {
       const px = wrap(i * 380 - d, 3040) - 1200;
       poleX.push(px);
-      M4.makeScale(4 * POLE_S, 150 * POLE_S, 4 * POLE_S);
+      M4.makeScale(2.5 * POLE_S, 150 * POLE_S, 2.5 * POLE_S);
       M4.setPosition(px, 75 * POLE_S, PZ);
       poleInst.setMatrixAt(i, M4);
       M4.makeScale(26 * POLE_S, 3 * POLE_S, 3 * POLE_S);
@@ -2939,7 +3019,7 @@ window.R3D = (function () {
     /* zebra crossings span the whole road, near edge line to far edge line */
     let ci = 0;
     for (let k = 0; k < 3; k++) {
-      const base = wrap(k * 1560 - d, 4680) - 1500;
+      const base = wrap(k * 1560 - d, 4680) - 880;
       for (let j = 0; j < 8; j++) {
         M4.makeScale(30, 2, 692);
         M4.setPosition(base + j * 60 - 210, 0.55, -234);
@@ -2947,10 +3027,7 @@ window.R3D = (function () {
       }
     }
     crossInst.instanceMatrix.needsUpdate = true;
-    for (let i = bi; i < 220; i++) {
-      M4.compose(V1.set(0, -99999, 0), FLATQ, V2.set(0.001, 0.001, 1));
-      blobInst.setMatrixAt(i, M4);
-    }
+    blobInst.count = bi;
     blobInst.instanceMatrix.needsUpdate = true;
 
     /* clouds drift + scroll */
@@ -3004,12 +3081,7 @@ window.R3D = (function () {
         put(b.x, b.y, b.z, b.s, b.bank ? '#cfe4f5' : '#ffffff');
       }
     }
-    /* hide unused puff slots */
-    for (let i = pi; i < 70; i++) {
-      M4.makeScale(0.001, 0.001, 0.001);
-      M4.setPosition(0, -99999, 0);
-      cloudPuffs.setMatrixAt(i, M4);
-    }
+    cloudPuffs.count = pi;
     cloudPuffs.instanceMatrix.needsUpdate = true;
     if (cloudPuffs.instanceColor) cloudPuffs.instanceColor.needsUpdate = true;
   }
@@ -3020,8 +3092,8 @@ window.R3D = (function () {
   /* ------------------------- pothole props --------------------------- */
   /* road-fixed: each planned hole sits at its distance ahead of the trailer
    * wheels and scrolls in with the road; it rolls under the bike's wheels
-   * first (a small dip), reaches the trailer wheels (HOLE_HIT_X) as the jolt
-   * fires, and stays drawn as it scrolls off behind. */
+   * first (a small dip), compresses the trailer suspension at HOLE_HIT_X,
+   * and stays drawn as it scrolls off behind. */
   function placeHole(g, h, pos) {
     const x = HOLE_HIT_X + 14 * (h.at - pos);
     g.visible = x > -700 && x < 1100;
@@ -3074,10 +3146,7 @@ window.R3D = (function () {
     else if (b.frozen) { x = face; y = cy - 260 * t * t; z = 70; roll = 0.3; } // an ice block drops in front of the tower
     else { x = face + 90 * t; y = cy + 160 * t - 120 * t * t; roll = t * 9; }   // knocked back up and away
     const icy = !!(b.frozen && t >= 0);
-    if (hazBird.userData.icy !== icy) {
-      hazBird.userData.icy = icy;
-      hazBird.traverse(o => { if (o.isMesh) { o.material = icy ? ICE_M : o.userData.mat0 || o.material; } });
-    }
+    hazBird.userData.ice.visible = icy;
     hazBird.position.set(x, y, z);   // world = stackRoot space shifted by STACK_BASE
     hazBird.rotation.set(0, rotY, roll);
     const sitting = b.perched;                     // wings folded, a flap now and then
@@ -3116,7 +3185,7 @@ window.R3D = (function () {
     const topH = STACK_BASE + dTop;
     const cy = clamp(172 + topH * 0.05, 172, 225);
     const lookY = cy + topH * 0.16 + 10 + pitchBias;
-    const lx = 70 + drift;
+    const lx = 43 + drift;
     let lo = 620, hi = DCAP;
     /* cache the binary solve when the framing inputs are effectively unchanged */
     const solveKey = [n, topX.toFixed(1), topExt.toFixed(1), lookY.toFixed(1), lx.toFixed(1), H, DS, rigFit.a.toFixed(3), rigFit.y.toFixed(1)].join('|');
@@ -3187,11 +3256,10 @@ window.R3D = (function () {
       if (Math.abs(byNow - 688) > 8) pitchBias += clamp((688 - byNow) * 0.05, -40, 40);
     } else pitchBias *= Math.exp(-3 * dt);
     pitchBias = clamp(pitchBias, -520, 220);
-    /* noon sun follows rig — short hard stamps glued under stack/props */
-    /* same noon angle; light and target rise with the camera once it climbs,
+    /* The key light and target rise with the camera once it climbs,
      * so a tall stack, the drone and the carried crate stay inside the shadow box */
     const sunUp = Math.max(0, look.y - SUN_LOOK_Y);
-    dirLight.position.set(look.x + 140, 980 + sunUp, 110);
+    dirLight.position.set(look.x - 340, 980 + sunUp, 390);
     dirLight.target.position.set(look.x, 20 + sunUp, 40);
     dirLight.shadow.camera.updateProjectionMatrix();
     /* speed ramp: the view widens up to +3 deg over the last stretch of a ride
@@ -3341,7 +3409,7 @@ window.R3D = (function () {
         },
         slots: { vis: stackSlots.filter(s => s.g && s.g.visible).length },
         rival: (() => { const rg = rivalGeom(); return { topH: Math.round(rg.topH), baseH: Math.round(rg.baseH), fh: Math.round(rg.fh * 10) / 10, eff: rg.eff }; })(),
-        /* frost clump shells: stack-space AABBs of every visible ice block */
+        /* centres and local dimensions of the visible ice blocks */
         clumps: clumpShells.filter(s => s.visible).map(s => ({
           x: +s.position.x.toFixed(1), y: +s.position.y.toFixed(1),
           w: +s.scale.x.toFixed(1), h: +s.scale.y.toFixed(1), d: +s.scale.z.toFixed(1),

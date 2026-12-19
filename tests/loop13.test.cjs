@@ -112,15 +112,28 @@ test('the rival race waits while stopped and pays +200 only once per tower', () 
   assert.strictEqual(g.G.bonus, b0 + 200, 're-passing does not farm the bonus');
 });
 
+test('one freeze protects all the crates but announces each effect only once', () => {
+  for (const [type, flag, text] of [['fragile', 'insulated', 'INSULATED'], ['explosive', 'defused', 'DEFUSED']]) {
+    const g = makeGame(); g.api.start();
+    g.G.stack = [type, type, 'icecream'].map(t => ({ ...crate(t), frozen: true }));
+    g.T.syncSynergy();
+    g.T.syncSynergy();
+    assert.ok(g.G.stack[0][flag] && g.G.stack[1][flag]);
+    assert.strictEqual(g.popups().filter(t => t === text).length, 1);
+  }
+});
+
 test('overlapping popups stack instead of drawing on top of each other', () => {
   const g = makeGame({ seed: 1 }); g.api.start(); g.step(0.1);
   for (const p of g.T.POPS) p.on = false;
   g.T.popup(100, 300, 'FUSED +30', '#9fe8ff', 21);
   g.T.popup(100, 294, 'MULTIPLIER ×2', '#4ee3a5', 21);
   g.T.popup(100, 330, 'PERFECT +10', '#ffd447', 26);
-  const ys = g.T.POPS.filter(p => p.on).map(p => p.y);
+  g.sandbox.R3D.project = () => ({ x: 110, y: 400, vis: true });
+  g.step(0.2);
+  const ys = g.drawnAt(g.T.drawPopups).map(p => p.ty);
   assert.strictEqual(ys.length, 3);
-  assert.ok(Math.max(...ys) - Math.min(...ys) >= 45, 'popups separated: ' + ys);
+  assert.ok(ys[0] - ys[1] >= 36 && ys[1] - ys[2] >= 32, 'projected popups separated: ' + ys);
 });
 
 test('settings bind, persist and pause/help overlay stops the simulation', () => {
@@ -156,7 +169,7 @@ test('landscape and short viewports keep the design floor and bottom HUD on scre
     assert.ok(g.T.badgeToastRect(VW, 0).y + 40 <= VH, 'badge toast visible at ' + w + 'x' + h);
     const L = g.T.chooseLayout(VW, VH);
     assert.ok(L.deliver.y + L.deliver.h <= VH, 'choice buttons visible at ' + w + 'x' + h);
-    assert.ok(g.T.holeWarnY() <= VH, 'road warning inside the frame at ' + w + 'x' + h);
+    assert.ok(g.T.roadWarnY() <= VH, 'road warning inside the frame at ' + w + 'x' + h);
   }
 });
 

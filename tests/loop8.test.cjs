@@ -215,6 +215,37 @@ test('frozen crate: translucent ice block with a glowing blue edge, bigger than 
   assert.ok(ice.scale.x > k.lidW && glow.scale.x > ice.scale.x, 'ice wraps the lid, glow wraps the ice');
 });
 
+test('ice stays fitted when leaning, leaves gaps between groups and clears on delivery', () => {
+  const r = loadR3D();
+  r.rig();
+  const stack = [true, true, false, true, true].map(frozen => item('icecream', { frozen, offset: 0, squash: 0 }));
+  const sim = { stack, angle: 0, t: 1, settings: { motion: false, flash: false } };
+  r.setSim(sim);
+  const blocks = r.iceStack();
+  assert.strictEqual(blocks.length, 2);
+  const { x: w, y: h } = blocks[0].scale;
+  const opacity = blocks[0].userData.blk.material.opacity;
+  assert.ok(h >= 100 && h < 110 && w > 50);
+  sim.angle = 0.22; sim.t += 1;
+  for (const block of r.iceStack()) {
+    assert.strictEqual(block.rotation.z, -sim.angle);
+    assert.ok(Math.abs(block.scale.x - w) < 0.01 && Math.abs(block.scale.y - h) < 0.01);
+    assert.ok(Math.abs(block.position.x - block.position.y * Math.tan(sim.angle)) < 0.01);
+  }
+  stack[2].frozen = true;
+  assert.strictEqual(r.iceStack().length, 1);
+  stack.length = 0;
+  assert.strictEqual(r.iceStack().length, 0);
+  sim.settings.motion = sim.settings.flash = true;
+  stack.push(...[0, 1].map(() => item('icecream', { frozen: true, offset: 0, squash: 0 })));
+  const [fresh] = r.iceStack();
+  assert.ok(fresh.scale.x > w && fresh.userData.blk.material.opacity > opacity);
+  sim.t += 0.5;
+  r.iceStack();
+  assert.strictEqual(fresh.scale.x, w);
+  assert.strictEqual(fresh.userData.blk.material.opacity, opacity);
+});
+
 test('live TNT blinks gently; a defused or cracked TNT does not', () => {
   const g = R.buildParcel('explosive'), u = g.userData;
   R.dress(g, item('explosive'));

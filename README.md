@@ -1,15 +1,15 @@
 # Parcel Panic
 
-An endless delivery run with a tower to balance. Ride, drop parcels onto the trailer stack, and counter-lean before the top parcel tips off. Every parcel type changes the decision: fragile cracks, ice cream freezes same-type runs, balloons lift, explosives pay big until one falls. Potholes, hazard birds, perching birds and road ramps arrive from stop 3 onward.
+An endless delivery run with a tower to balance. Ride, drop parcels onto the trailer stack, and counter-lean before the top parcel tips off. Every parcel type changes the decision: fragile cracks, ice cream freezes same-type runs, balloons lift, explosives pay big until one falls. Potholes stay on the road as scenery (suspension bob only); hazard birds, perching birds and road ramps arrive from stop 3 onward and need your lean.
 
 **Play:** https://mauriciobc.github.io/parcel-panic/
 
 ## Controls
 
-- **Tap / Space** — release the swinging parcel (early presses are buffered briefly)
-- **Drag left/right** — lean and counterbalance (mouse drag, arrow keys); a quick short tap with finger jitter still drops
-- **Swipe down / Down arrow** — toss the crate on the claw (3 per leg; free when the customer forbids that type)
-- **P / Esc** — pause, help and settings
+- **Tap / Space** — release the swinging parcel. Aim for the green zone; a red cross means the crate would miss the current stack. The tower can still move during the fall.
+- **Drag left/right / Arrow keys** — lean toward the tilt to steady the stack. Use the ramp and bird icons (arrows) to counter their push.
+- **TOSS / Swipe down / Down arrow** — discard the held crate (3 per leg; free when the customer forbids that type). NEXT shows the next handout after either a drop or a toss.
+- **P / Esc** — pause, help and settings. Losing focus or rotating a touch device to landscape also pauses the ride.
 - **H** — help and settings · **M** — mute
 - **Deliver / Continue** — Space or Enter delivers, Arrow Up continues; tapping during the count/close-up skips after 0.35 s
 - **Settings** — shake %, flashes, camera motion, haptics, and master/music/SFX volume (persisted)

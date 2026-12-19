@@ -123,12 +123,11 @@ test('holding the lean on an 8 deg ramp keeps every crate, even 30, both ways', 
   }
 });
 
-test('a big pothole on a ramp, on the side the slope pulls, still costs no crate to a player holding the lean', () => {
-  for (const n of [20, 30]) for (const deg of [2, 3, 5, 8, -5, -8]) for (const top of ['standard', 'balloon']) for (const k of [0, 3, 6]) {
+test('a bird on a ramp still costs no crate to a player holding the lean', () => {
+  for (const n of [20, 30]) for (const deg of [2, 3, 5, 8, -5, -8]) for (const top of ['standard', 'balloon']) {
     const g = onRamp(n, deg); g.G.noHoles = false;
     if (top === 'balloon') g.G.stack[n - 1] = crate('balloon');
-    const r = g.G.route;
-    r.holes = [{ at: 150 + k * 1.7, big: true, dir: deg > 0 ? -1 : 1 }]; // after ~4 s, at a few phases: the pull's side
+    const r = g.G.route; r.holes = []; r.birds = [{ t: 1.6 }]; g.G.bird = null;
     let key = 0;
     const press = k => {
       if (k === key) return;
@@ -139,20 +138,21 @@ test('a big pothole on a ramp, on the side the slope pulls, still costs no crate
     let hitT = null;
     for (let t = 0; t < 9; t += 1 / 60) {
       g.step(1 / 60, quiet(g));
-      if (hitT === null && !r.holes.length) hitT = t;
+      if (hitT === null && g.G.bird && g.G.bird.crossed) hitT = t;
       const blind = hitT !== null && t - hitT < 0.35;  // the jolt's first 0.35 s: keeps holding what it held
       if (!blind && t > 0.35) { const a = g.G.angle, w = g.G.omega; press(Math.abs(a) < 0.012 && Math.abs(w) < 0.05 ? 0 : Math.sign(a + 0.3 * w)); }
     }
     press(0);
-    assert.strictEqual(g.G.stack.length, n, n + ' ' + top + ' on ' + deg + ' deg, phase ' + k);
+    assert.notStrictEqual(hitT, null, 'the bird must cross the tower');
+    assert.strictEqual(g.G.stack.length, n, n + ' ' + top + ' on ' + deg + ' deg');
   }
 });
 
 test('the jolt cap drops to a quarter on any ramp', () => {
   const g = onRamp(10, 8); g.step(1, quiet(g));
-  assert.ok(Math.abs(g.T.kickCap() - g.T.ROUTE.holeKickMax * 0.25) < 1e-6);
+  assert.ok(Math.abs(g.T.kickCap() - g.T.ROUTE.birdKickMax * 0.25) < 1e-6);
   const f = onRamp(10, 0); f.step(1, quiet(f));
-  assert.ok(Math.abs(f.T.kickCap() - f.T.ROUTE.holeKickMax) < 1e-6);
+  assert.ok(Math.abs(f.T.kickCap() - f.T.ROUTE.birdKickMax) < 1e-6);
 });
 
 test('no bird perches while the bike is on a ramp of 4 deg or more; no ramp sliver is kept', () => {

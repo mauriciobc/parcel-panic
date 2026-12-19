@@ -73,9 +73,13 @@ function resize() {
   G.view.VW = VW; G.view.VH = VH; G.view.S = S; G.view.DPR = DPR;
   SIGN_Y = 102 + SAFE_T; REQ_Y = SIGN_Y + SIGN_H + 4;
   GAUGE.x = SAFE_L + 2;
-  muteRect.x = SAFE_L; muteRect.y = HUD_TOP + 46;
+  redraw = true;
   invalidateGrads();
   if (window.R3D) R3D.resize();
+  if (rotateBlocked()) pauseRide();
+}
+function rotateBlocked() {
+  return window.matchMedia?.('(orientation: landscape) and (pointer: coarse)').matches;
 }
 window.addEventListener('resize', resize);
 
@@ -145,9 +149,7 @@ function teachTypes() {
   const p = G.parcel;
   if (!p || G.incoming > 0 || G.hint) return;
   // only an impact in the next instant blocks a fresh lesson (it would be cut before it could be read)
-  const hazardSoon = (G.holeWarn > 0 && G.holeWarn <= 0.3) ||
-    (G.bird && !G.bird.crossed && G.route && G.bird.tc - G.route.t <= 0.3);
-  if (hazardSoon) return;
+  if (G.bird && !G.bird.crossed && G.route && G.bird.tc - G.route.t <= 0.3) return;
   // the tower gets wobblier as it grows (loop 6b): teach waiting for it to settle, once
   if (!SEEN.has('tall') && instability(G.stack.length) >= TALL_HINT_U) {
     showHint(TEACH.tall.txt, TEACH.tall.col, 3.2); G.hint.teach = 'tall'; AUDIO.pop(); return;
@@ -228,6 +230,21 @@ function drawParcelBody(c, type, frozen, flags) {
   c.strokeStyle = 'rgba(36,22,12,0.35)'; c.lineWidth = 1.2; c.strokeRect(tx, y + 0.5, tw, lh + 12.5);
   // decals: label bottom-left, ice-cream sticker / TNT bottom-right
   label2D(c, x + 3.5, y + H - 16.5, 23, 13, '+' + TYPES[type].value);
+  if (type === 'fragile' || type === 'standard') {
+    const mx = x + W - 13, my = y + H - 12;
+    c.fillStyle = c.strokeStyle = type === 'fragile' ? '#381955' : '#6c320f';
+    c.lineWidth = 1.5; rr(c, mx - 8, my - 8, 16, 16, 2); c.stroke();
+    if (type === 'fragile') {
+      c.beginPath(); c.arc(mx, my - 4, 4.5, 0, Math.PI); c.fill();
+      c.fillRect(mx - 1, my, 2, 5); c.fillRect(mx - 4, my + 4, 8, 1.5);
+    } else {
+      for (const dx of [-3, 3]) {
+        const ax = mx + dx;
+        quad(c, [ax - 3, my - 1, ax, my - 5, ax + 3, my - 1, ax, my - 1]); c.fill();
+        c.fillRect(ax - 1, my - 1, 2, 6);
+      }
+    }
+  }
   if (type === 'icecream') sticker2D(c, x + W - 12, y + lh + (H - lh) / 2 + 1, 8.5);
   if (type === 'explosive') {
     c.font = '900 10.5px system-ui, sans-serif'; c.fillStyle = '#140c0a';
@@ -340,7 +357,11 @@ const AUDIO = {
     if (kind === 'master' || kind === 'music' || kind === 'sfx') SETTINGS[kind] = clamp(Number(v) || 0, 0, 1);
     this.applyVolumes(); saveSettings();
   },
-  setMuted(m) { this.muted = !!m; SETTINGS.muted = this.muted; this.applyVolumes(); saveSettings(); },
+  setMuted(m) {
+    this.muted = SETTINGS.muted = !!m;
+    muteBtn.setAttribute('aria-pressed', String(this.muted));
+    this.applyVolumes(); saveSettings();
+  },
   duckMusic(level, seconds) {
     if (!this.ctx || !this.musicBus) return;
     const t = this.ctx.currentTime;
@@ -536,6 +557,12 @@ function comboMult(c) { return Math.min(COMBO.max, 1 + Math.floor(c / COMBO.ever
 function comboProg(c) { return comboMult(c) >= COMBO.max ? 1 : (c % COMBO.every) / COMBO.every; }
 const PERF_ACC = 0.38;         // perfect window: |off| < 0.38 * half parcel width (~12px)
 const GOOD_ACC = 0.80;         // good window keeps the combo alive
+// Same timing window at every speed, shared by scoring and the drone sight.
+function perfectRadius(speed) {
+  const amp = 82 * (0.72 + clamp((speed - 6) / 10, 0, 1) * 0.35);
+  const vRef = 82 * 0.72 * (2.2 + 6 * 0.08);
+  return PARCEL_W / 2 * PERF_ACC * clamp(amp * (2.2 + speed * 0.08) / vRef, 1, 1.85);
+}
 /* cracking (spec: all crates can crack, fragile more easily). A cracked
  * crate stays on the tower, shows a crack and is worth half on delivery.
  * Each crate cracks once; an insulated crate never cracks. A cracked
@@ -565,40 +592,19 @@ function crackCrate(it, x, y) {
   AUDIO.shatter(); buzz(25);
   return true;
 }
-/* the biggest single jolt allowed now: ROUTE.holeKickMax on the flat, a quarter of
- * it on any ramp: the slope's pull, and the lean held against it, leave less
- * room before the fall edge (measured in tests/loop12) */
+/* Birds push less on a ramp, where the slope already pulls on the stack. */
 function kickCap() {
-  return ROUTE.holeKickMax * (1 - ROUTE.slopeKickCut * Math.min(1, Math.abs(G.slope) / (ROUTE.slopeKickFull * Math.PI / 180)));
+  return ROUTE.birdKickMax * (1 - ROUTE.slopeKickCut * Math.min(1, Math.abs(G.slope) / (ROUTE.slopeKickFull * Math.PI / 180)));
 }
-/* a pothole under the wheel: small = the old bump kick; big = ROUTE.holeBigKick
- * times it, and it cracks a fragile crate on top */
-function hitHole(h, n, u) {
-  const kick = Math.min(kickCap(), (0.10 + G.speed * 0.008) * (1 + Math.min(n, 20) * 0.02) *
-    (1 + INSTAB.kick * u) * (h.big ? ROUTE.holeBigKick : 1)) * h.dir;
-  const room = clamp((0.24 - Math.abs(G.angle)) / 0.12, 0.25, 1);
-  G.omega += kick * room;
+/* Only the suspension reacts. The player never has to steer around a pothole. */
+function hitHole(h) {
   G.bumpKick = h.big ? 1.5 : 1;
-  AUDIO.land(h.big ? 0.3 : 0.15); buzz(h.big ? 18 : 8);
-  const bx2 = 40 + (VW / 2 - 14), gy2 = 769 + G.camOff;
-  burst(bx2, gy2 - 8, h.big ? 10 : 6, () => spawnP(bx2 + rnd(-24, 24), gy2 - 6, rnd(-60, 60), rnd(-120, -30), 0.5, rnd(2, 4), '#cfc4ae', 200, 0, rnd(-6, 6)));
-  const top = G.stack[n - 1];
-  if (h.big && top && top.type === 'fragile') crackCrate(top, crateX(n - 1), RACK_Y + G.camOff - (n - 0.5) * PARCEL_H);
-}
-/* first pothole ever, and first big pothole: a short lesson while it is on the
- * edge icon. It waits for a free slot (crate lessons first), holds the slot
- * like a crate lesson, and counts as seen only once read (TEACH_READ), so a
- * cut hint comes back at a later hole. */
-function holeHint() {
-  const r = G.route, h = r && r.phase === 'ride' ? r.holes[0] : null;
-  if (!h || G.holeWarn > ROUTE.holeLead) return;
-  const k = h.big && !SEEN.has('bighole') ? 'bighole' : !SEEN.has('hole') ? 'hole' : null;
-  if (!k) return;
-  if (G.hint) return; // never cuts a lesson on screen
-  if (k === 'bighole') showHint('BIG POTHOLE! CRACKS FRAGILE', '#ff9a6a', 2.6);
-  else showHint('POTHOLE! LEAN AGAINST IT', '#ffd447', 2.6);
-  G.hint.teach = k;
-  AUDIO.pop();
+  if (!h.big) return;
+  AUDIO.land(0.15);
+  const x = VW / 2 - 14 - 41, y = 769 + G.camOff - 6;
+  for (let i = 0; i < 6; i++) {
+    spawnP(x - i * 4, y, -35 - i * 8, -40 - (i % 3) * 20, 0.4, 4, '#ddd4bf', 200, 2, 0);
+  }
 }
 /* the bird crossing now (loop P4). It is called ROUTE.birdLead s before its
  * planned crossing and flies in from the front at the top crate's height,
@@ -703,7 +709,7 @@ function birdHint() {
         showHint('BIRD ON TNT! DROP NOW!', '#ff8a7a', 2.4);
     G.hint.teach = 'birdtnt';
   } else if (!SEEN.has('bird')) {
-    showHint('BIRD! LEAN AGAINST IT', '#cfe3f5', 2.4);
+    showHint('BIRD! FOLLOW THE ARROW', '#cfe3f5', 2.4);
     G.hint.teach = 'bird';
   } else return;
   AUDIO.pop();
@@ -749,7 +755,7 @@ const G = {
   debris: [],            // falling parcels
   camOff: 0, shakeT: 0, shakeMag: 0,
   freezeClumps: 0, detachCd: 0,
-  holeWarn: 0, bumpKick: 0, holeBig: false, holeBehindBig: false, holeSoon: 0, holeDir: 0,
+  bumpKick: 0,
   bird: null,              // the bird crossing now (loop P4): { tc, level, dir, hit, crossed, frozen, boom, perch, perched }
   noHoles: false,          // automation hook: a calm road, no potholes and no birds (tests)
   noSlopes: false,         // automation hook: a flat road (tests)
@@ -758,8 +764,8 @@ const G = {
   hudTop: 14,              // design px where the top HUD starts (updated by resize)
   view: { VW: 390, VH: 844, S: 1, DPR: 1 }, // live design viewport for the renderer
   fallAngle: THFALL,
+  perfectRadius, goodRadius: GOOD_ACC * PARCEL_W / 2, supportRadius: PARCEL_W * 0.55,
   t: 0, fps: 60, milestone: 500,
-  nextForced: null,
   // v2: spectacle + escalation
   depth: 0, intensity: 0, zoomPunch: 0, drift: 0,
   flashT: 0, flashCol: '#fff7d0', passFlash: 0, ringPulse: 0, scorePulse: 0,
@@ -789,27 +795,13 @@ let popIdx = 0;
 let POP_HIDE = false;   // popups made while set keep their text but are not drawn
 function popup(x, y, txt, col, size, raw, z) {
   const p = POPS[popIdx]; popIdx = (popIdx + 1) % POPS.length;
-  /* stack overlapping world popups instead of drawing them on top of each
-   * other (FUSED + MULTIPLIER + PERFECT can fire on one drop) */
-  if (!POP_HIDE && !raw) {
-    const sz = size || 20, zz = z === undefined ? 24 : z;
-    for (let iter = 0; iter < 6; iter++) {
-      const hit = POPS.find(q => q !== p && q.on && !q.hide && !q.raw && (q.z === undefined ? 24 : q.z) === zz &&
-        Math.abs(q.x - x) < 92 && Math.abs(q.y - y) < sz * 0.9 + q.size * 0.85);
-      if (!hit) break;
-      const step = sz * 0.9 + hit.size * 0.85;
-      y += y < 230 ? step : -step; // near the top HUD, stack downward instead
-    }
-  }
   p.hide = POP_HIDE;
   p.on = true; p.x = x; p.y = y; p.txt = txt; p.col = col; p.life = 0.9; p.max = 0.9; p.size = size || 20;
   p.raw = !!raw; p.z = z === undefined ? 24 : z;
   G.lastPop = txt;
 }
 
-/* HUD banners: solid high-contrast pills anchored below the top HUD, for
- * race-feed beats and teach hints that must never sit behind the tilt meter
- * or fade against the skyline */
+/* Race and tutorial messages share the space below the bike. */
 function showFeed(txt, col, dur) {
   G.feed = { txt, col, t: dur || 2.4, max: dur || 2.4 };
   G.lastPop = txt;
@@ -982,11 +974,12 @@ function resetRun() {
   G.speed = ROUTE.speedBase * ROUTE.rampStart; G.speedOverride = null; G.dist = 0; G.rampP = 0; G.closeOut = 0;
   G.scoreF = 0; G.bonus = 0; G.combo = 0;
   G.swingPhase = rnd(0, TAU); G.parcel = null; G.reload = 0.2; G.incoming = 1;
+  G.route = null;
   G.hold = nextParcel(); G.preview = nextParcel();
   G.stack = [{ type: 'standard', value: 10, offset: 0, frozen: false, squash: 0, bob: 0 }];
   G.debris.length = 0; G.camOff = 0; G.shakeT = 0; G.freezeClumps = 0; G.detachCd = 0;
-  G.holeWarn = 0; G.bumpKick = 0; G.holeBig = false; G.holeBehindBig = false; G.holeSoon = 0; G.holeDir = 0; G.bird = null; G.slope = 0;
-  G.milestone = 500; G.nextForced = null; G.refuseLeft = REFUSE_MAX; physAcc = 0;
+  G.bumpKick = 0; G.bird = null; G.slope = 0;
+  G.milestone = 500; G.refuseLeft = REFUSE_MAX; physAcc = 0;
   G.route = { stop: 0, rep: ROUTE.rep, legLen: 0, legLeft: 0, customer: '', phase: 'ride', t: 0,
     countI: 0, sum: 0, total: 0, failed: false, delivered: 0, carry: 0, carried: 0,
     request: null, requestsMet: 0, metStreak: 0, lastMet: false, reqPulse: 0, lastTower: 0, holes: [], passed: [], birds: [], prof: [] };
@@ -1012,6 +1005,9 @@ function resetRival() {
   };
 }
 function startRun() {
+  if (menuOpen) closeMenu();
+  keyLean = 0;
+  cancelPointer();
   resetRun();
   hide(overOverlay);
   hide(titleOverlay);
@@ -1043,9 +1039,11 @@ function hide(el) { el.classList.add('hidden'); }
 
 /* ============================ parcels ============================== */
 function nextParcel() {
-  const type = G.nextForced || pickType();
-  G.nextForced = null;
+  const type = pickType();
   return { type, value: TYPES[type].value };
+}
+function defuseReady() {
+  return !!(G.stack.at(-1)?.frozen && G.parcel?.type === 'explosive' && G.incoming <= 0);
 }
 const GAUGE = { x: 14, y: 252, w: 20, h: 300 }; // route gauge (PASS! chip sits 24 px above it)
 function droneBaseY() {
@@ -1069,7 +1067,7 @@ function fireDrop() {
   const x = clawX(), y = droneBaseY() + 96;
   G.debris.push({
     // falls straight down: it lands under the point of release (spin is cosmetic)
-    x, y, vx: 0, vy: 40, rot: Math.sin(G.swingPhase) * 0.5, vr: clawVX() * 0.001,
+    x, y, releaseY: y, vx: 0, vy: 40, rot: -Math.sin(G.swingPhase) * 0.12, vr: clawVX() * 0.001,
     type: G.parcel.type, value: G.parcel.value, kind: 'falling', frozen: false,
   });
   G.parcel = null;
@@ -1141,22 +1139,15 @@ const ROUTE = {
   bombPerStop: 0.012, bombMax: 0.12,
   holePerStop: 0.05, holeMax: 0.6, // potholes come more often each stop ...
   holeRateMax: 1.2,              // ... but never more than about one every 2 s on average
-  // potholes (loop P3): planned when a leg starts, drawn on the road, and an
-  // edge icon warns holeLead s before the wheel reaches each one
-  holeLead: 1.6, holeGap: 1.2,   // s: warning time; never two closer than this
+  holeGap: 1.2,                  // s: minimum spacing between suspension bumps
   holeFirst: 2.0, holeClear: 60, // none in a leg's first 2 s or its last 60 m
   holeBigFrom: 5, holeBigP: 0.2, holeBigStep: 0.04, holeBigMax: 0.4, // big ones from stop 5
-  holeBigKick: 1.45,             // a big pothole jolts harder and cracks a fragile top
-  // no single jolt bigger than this: a centred tower whose player leans
-  // against it within 0.35 s keeps every crate, a balloon on top included
-  // (25 crates, top speed; tests/loop10). Only big holes on tall towers reach it.
-  holeKickMax: 1.05,
   // birds (loop P4): from stop 4 a big grey bird crosses at the tower's top,
   // planned with the holes; one per leg at stops 4-5, two at 6-7, three from 8
   birdFrom: 4, birdLead: 1.5,    // s: shriek + edge icon before it reaches the tower
-  birdHoleGap: 0.8,              // s: never this close to a pothole's jolt
+  birdHoleGap: 0.8,              // s: keep birds clear of suspension bumps
   birdGap: 3.5, birdFirst: 3.5,  // s: one on screen at a time; none in a leg's first seconds
-  birdKick: 0.8,                 // x the small pothole's jolt at the same speed and height
+  birdKick: 0.8, birdKickMax: 1.05,
   birdCommit: 0.12,              // s: follows the top almost to the crate, leaving time to cover a TNT
   birdMinCrates: 4,              // a lower tower is not worth a dive: the bird does not come
   // perching birds (owner, Dec 19: "Incluir o que pousa"): from stop 6 some
@@ -1178,7 +1169,7 @@ const ROUTE = {
 };
 /* customer requests (spec): each stop asks one simple thing; meeting it is
  * ×1.5 on that delivery. Kinds unlock and numbers grow with the stop. */
-const REQUEST = { bonus: 1.5, bonusNo: 2, carryGrow: 0.6, carryMin: 10, iceShare: 0.2, fragileShare: 0.13, iceMin: 3, firstTower: 10, beatBy: 2, cratesGrow: 0.15, cratesMin: 10, cratesMax: 40, intactFirst: 2, intactMax: 6, iceMax: 8, maxCracked: 2 };
+const REQUEST = { bonus: 1.5, bonusNo: 2, carryGrow: 0.6, carryMin: 10, iceShare: 0.2, fragileShare: 0.13, iceMin: 3, firstTower: 13, beatBy: 2, cratesGrow: 0.15, cratesMin: 10, cratesMax: 40, intactFirst: 2, intactMax: 6, iceMax: 8, maxCracked: 2 };
 /* a "no X" customer pays ×2 (giving up balloons or TNT costs points and
  * balance, so ×1.5 did not pay; ×2.5 until loop 7a shrank the landing combo)
  * and lets you toss every X for free */
@@ -1343,7 +1334,7 @@ function legRideTime(len, v0) {
 /* potholes for a leg (loop P3), as distances from the leg start (m). The leg
  * is ridden ahead in time with the same pull-away and speed ramp, so the
  * spacing follows the old bump pace (more often at speed and with each stop,
- * capped at ROUTE.holeRateMax so the edge icon still means something) while keeping ROUTE.holeGap seconds between two holes, none in the first
+ * capped at ROUTE.holeRateMax) while keeping ROUTE.holeGap seconds between two holes, none in the first
  * ROUTE.holeFirst seconds and none in the last ROUTE.holeClear metres. Holes sit
  * at distances, so a debug speedOverride faster than the plan shortens the gaps. */
 function holeRate(v, stop) {
@@ -1363,7 +1354,7 @@ function planHoles(len, v0, from, stop, rand) {
     d += v * dt; t += dt;
     if (t >= next) {
       if (d > len - ROUTE.holeClear) break;
-      out.push({ at: d, t, big: rand() < bigHoleP(stop), dir: rand() < 0.5 ? -1 : 1 });
+      out.push({ at: d, t, big: rand() < bigHoleP(stop) });
       next = t + Math.max(ROUTE.holeGap, (1.6 + rand() * 1.6) / holeRate(v, stop));
     }
   }
@@ -1371,7 +1362,7 @@ function planHoles(len, v0, from, stop, rand) {
 }
 /* birds for a leg (loop P4): crossing times (s from the leg start) placed at
  * random between ROUTE.birdFirst and the time the bike is ROUTE.holeClear m
- * from the stop, never within ROUTE.birdHoleGap s of a pothole's planned jolt
+ * from the stop, never within ROUTE.birdHoleGap s of a suspension bump
  * (a perching bird removes the holes planned while it sits) and far enough
  * from another bird that at most one is on screen. */
 function birdsFor(stop) {
@@ -1403,7 +1394,7 @@ function planBirds(holes, len, v0, from, stop, rand) {
     // a perching bird's weight on top of a steep ramp's pull is too much: it sits on gentle road only
     if (perch && G.route && (G.route.prof || []).some(q => Math.abs(q.g) >= ROUTE.slopePerchMax * Math.PI / 180 &&
         q.t !== undefined && c - 0.5 < (q.tb === undefined ? Infinity : q.tb) && c + ROUTE.birdPerchT + 0.5 > q.t)) { slotTries++; continue; }
-    // never near a pothole's jolt: a plain bird looks for a gap between holes;
+    // a plain bird looks for a gap between holes;
     // a percher needs a longer one, so it clears the holes in its stretch
     const quietTo = c + (perch ? ROUTE.birdPerchT : 0);
     const near = h => h.t > c - ROUTE.birdHoleGap && h.t < quietTo + ROUTE.birdHoleGap;
@@ -1466,8 +1457,7 @@ function newLeg() {
   G.refuseLeft = REFUSE_MAX; // tosses are per leg
 }
 /* when the bike reaches each ramp's start (s from the leg start), ridden ahead
- * with the same pull-away, speed ramp and relief: the slope icon counts down
- * to it like the pothole icon */
+ * with the same pull-away, speed ramp and relief for the slope countdown */
 function timeRamps(r) {
   const len = r.legLen, top = legSpeed(), dt = 1 / 30, k = 1 - Math.exp(-1.5 * dt);
   let t = 0, d = 0, v = G.speed || 0, i = 0, j = 0;
@@ -1565,6 +1555,10 @@ function carryLabel() {
   return n ? n + ' CARRIED ×' + fmtMult(carryMult(top)) : null;
 }
 function showStackChip() { return !(G.route && G.route.phase === 'choose' && !G.over); }
+function tossRect() {
+  if (G.badgeToast || G.route.phase !== 'ride') return null;
+  return { x: VW - SAFE_R - 108, y: VH - SAFE_B - 58, w: 108, h: 44 };
+}
 const inRect = (q, x, y) => x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h;
 
 function updateRoute(dt) {
@@ -1688,7 +1682,12 @@ function attach(d) {
     if (run.length >= 2 || allIce) {
       for (const s of run) s.frozen = true;
       item.frozen = true;
-      burst(ax, ay, 18, () => spawnP(ax + rnd(-34, 34), ay + rnd(-24, 24), rnd(-70, 70), rnd(-150, -30), 0.8, rnd(2, 5), '#bff0ff', 60, 0, rnd(-4, 4)));
+      burst(ax, ay, 18, i => {
+        const side = i % 2 ? 1 : -1;
+        spawnP(ax + side * rnd(30, 42), ay + rnd(-22, run.length * PARCEL_H),
+          side * rnd(22, 82), rnd(-95, -12), 0.62, rnd(1.8, 3.6),
+          i % 3 ? '#eaffff' : '#42dbff', 90, SETTINGS.motion && SETTINGS.flash ? 1 : 0, rnd(-4, 4));
+      });
       popup(ax, ay - 66, allIce ? 'FUSED +30' : 'FROZEN +30', '#b5f2ff', 21);
       G.bonus += 30;
       AUDIO.freezeSfx(); buzz([10, 30, 10]);
@@ -1698,13 +1697,9 @@ function attach(d) {
   // The claw swings faster at high speed; widen the pixel window with the claw
   // so the perfect timing window stays constant in time (~160 ms) for every stop.
   const acc = Math.abs(off) / (PARCEL_W * 0.5);
-  const clawAmpNow = 82 * (0.72 + clamp((G.speed - 6) / 10, 0, 1) * 0.35);
-  const vRef = 82 * 0.72 * (2.2 + 6 * 0.08);
-  const speedWin = clamp((clawAmpNow * (2.2 + G.speed * 0.08)) / vRef, 1, 1.85);
-  const perfAcc = PERF_ACC * speedWin;
   const prevMult = comboMult(G.combo);
   let pts, quality;
-  if (acc < perfAcc) {
+  if (Math.abs(off) < perfectRadius(G.speed)) {
     quality = 1; G.combo++;
     G.perfRun = (G.perfRun || 0) + 1; badgesOnPerfect(G.perfRun);
     item.offset *= 0.5; // auto-center assist
@@ -1783,6 +1778,10 @@ function syncSynergy() {
     prevF = it.frozen;
   }
   G.freezeClumps = clumps;
+  // A fusion can protect several crates at once. Announce each effect once,
+  // above the new ice rather than across the frozen labels.
+  let defused = false, insulated = false;
+  const topY = RACK_Y + G.camOff - s.length * PARCEL_H - 20;
   for (let i = 0; i < s.length; i++) {
     const it = s[i];
     if (it.type !== 'explosive' && it.type !== 'fragile') continue;
@@ -1792,10 +1791,13 @@ function syncSynergy() {
       if (it.cracked) continue; // a dud: nothing to defuse or re-arm
       if (near && !it.defused) {
         it.defused = true;
-        popup(px, py - 34, 'DEFUSED', '#9fe8ff', 22);
+        if (!defused) {
+          popup(px, topY, 'DEFUSED', '#9fe8ff', 22);
+          AUDIO.defuse(); buzz(20);
+          defused = true;
+        }
         if (G.towerBadge && ++G.towerBadge.defused >= BADGE.fuse) award('fuse');
         burst(px, py, 10, () => spawnP(px + rnd(-18, 18), py + rnd(-14, 14), rnd(-50, 50), rnd(-120, -20), 0.6, rnd(2, 4), '#d5f4ff', 50, 0, rnd(-3, 3)));
-        AUDIO.defuse(); buzz(20);
       } else if (!near && it.defused) {
         it.defused = false;
         popup(px, py - 34, 'RE-ARMED!', '#ff8f7a', 21);
@@ -1805,8 +1807,11 @@ function syncSynergy() {
     } else { // fragile
       if (near && !it.insulated) {
         it.insulated = true;
-        popup(px, py - 34, 'INSULATED', '#bfeaff', 19);
-        AUDIO.insulate();
+        if (!insulated) {
+          popup(px, topY, 'INSULATED', '#bfeaff', 19);
+          AUDIO.insulate();
+          insulated = true;
+        }
       } else if (!near && it.insulated) {
         it.insulated = false;
         popup(px, py - 34, 'EXPOSED!', '#e3b7ff', 16);
@@ -2020,7 +2025,7 @@ function prepHazards() {
   const rr = G.route;
   if (!rr) return;
   if (rr.phase !== 'ride') {
-    G.holeWarn = 0; G.holeSoon = 0; G.holeBig = false; G.holeBehindBig = false; G.holeDir = 0; G.bird = null;
+    G.bird = null;
     return;
   }
   const n = G.stack.length, u = instability(n);
@@ -2028,23 +2033,10 @@ function prepHazards() {
   const pos = rr.legLen - rr.legLeft;
   while (rr.holes.length && rr.holes[0].at <= pos) {
     const h0 = rr.holes.shift();
-    hitHole(h0, n, u);
+    hitHole(h0);
     rr.passed.push(h0); // still drawn as it scrolls off behind the trailer
   }
   while (rr.passed.length && (rr.passed.length > 3 || pos - rr.passed[0].at > 40)) rr.passed.shift();
-  const h = rr.holes[0];
-  // seconds until the wheel reaches a hole: from the planned time (the ride
-  // follows the plan, so this holds while the bike still pulls away after a
-  // stop); distance / speed only under a debug speedOverride or for a hole
-  // placed by hand without a planned time (tests)
-  const sp = Math.max(0.5, G.speed);
-  const eta = q => G.speedOverride !== null || q.t === undefined ? (q.at - pos) / sp : Math.max(0.001, q.t - rr.t);
-  G.holeWarn = h ? eta(h) : 0;
-  // holes inside the warning window: the icon stays up while any is, so a
-  // hole close behind another still gets the full warning
-  let soon = 0, behindBig = false;
-  for (const q of rr.holes) { if (eta(q) > ROUTE.holeLead) break; if (soon++) behindBig = behindBig || q.big; }
-  G.holeSoon = soon; G.holeBig = !!(h && h.big); G.holeBehindBig = behindBig; G.holeDir = h ? h.dir : 0;
   updateBird(rr, n, u);
 }
 function stepBalance(h) {
@@ -2155,10 +2147,14 @@ function update(dt) {
       // carrying
     } else if (G.incoming > 0) {
       G.incoming -= dt / 0.35;
-      if (G.incoming <= 0) { G.incoming = 0; G.parcel = G.hold || nextParcel(); G.hold = null; if (!G.preview) G.preview = nextParcel(); AUDIO.pop(); }
+      if (G.incoming <= 0) { G.incoming = 0; G.parcel = G.hold; G.hold = null; AUDIO.pop(); }
     } else {
       G.reload -= dt;
-      if (G.reload <= 0) { G.incoming = 1; G.reload = 999; G.hold = G.hold || nextParcel(); if (!G.preview) G.preview = nextParcel(); }
+      if (G.reload <= 0) {
+        G.incoming = 1;
+        G.hold = G.preview;
+        G.preview = nextParcel();
+      }
     }
   }
 
@@ -2186,13 +2182,11 @@ function update(dt) {
     }
     if (steps >= 32) physAcc = 0;
     teachTypes();
-    holeHint(); // after the crate lessons, which keep the hint slot first
     birdHint();
     // synergy teach hints (once per run, in the player's terms)
     const nxt = G.parcel || G.hold || G.preview;
     if (nxt) {
-      const hasClump = G.stack.some(s => s.frozen);
-      if (hasClump && nxt.type === 'explosive' && !G.hintDefuse && hintFree()) {
+      if (defuseReady() && !G.hintDefuse && hintFree()) {
         G.hintDefuse = true;
         showHint('DEFUSER! DROP IT ON ICE', '#9fe8ff', 3.4);
         AUDIO.pop();
@@ -2251,7 +2245,7 @@ function update(dt) {
         /* support rule: a parcel whose center is past the edge of the one
          * below topples off instead of snapping onto the pile */
         const ax = aimX();
-        if (G.stack.length > 0 && Math.abs(d.x - ax) > PARCEL_W * 0.55) {
+        if (G.stack.length > 0 && Math.abs(d.x - ax) > G.supportRadius) {
           const dir = Math.sign(d.x - ax) || 1;
           G.combo = 0; G.perfRun = 0;
           if (G.towerBadge) G.towerBadge.lost++;
@@ -2364,7 +2358,11 @@ function update(dt) {
 
 function drawPopups() {
   cx2.textAlign = 'center'; cx2.textBaseline = 'middle';
-  for (const p of POPS) {
+  // Resolve overlaps after projection: a tall tower compresses world space, not text.
+  let floor = bannerYs(!!G.hint).feed - 18;
+  const ceiling = REQ_Y + REQ_H + 5;
+  for (let i = 0; i < POPS.length; i++) {
+    const p = POPS[(popIdx + POPS.length - 1 - i) % POPS.length];
     if (!p.on || p.hide) continue;
     const a = clamp(p.life / p.max, 0, 1);
     const age = p.max - p.life;
@@ -2375,14 +2373,19 @@ function drawPopups() {
     const hy = p.raw ? hRaw : (R3D.dispW ? R3D.dispW(hRaw) : hRaw);
     const wp = R3D.project(p.x - (VW / 2 - 14), hy + (1 - a) * 34, p.z === undefined ? 24 : p.z);
     if (!wp.vis) continue;
-    cx2.globalAlpha = a;
+    cx2.globalAlpha = Math.min(1, a * 2);
     cx2.save();
-    cx2.translate(wp.x, wp.y);
-    cx2.scale(sc, sc);
     cx2.font = '900 ' + p.size + 'px system-ui, sans-serif';
-    /* quieter backing — less chrome soup over the 3D toy */
     const tw = textW(p.txt);
-    cx2.fillStyle = 'rgba(14,24,42,0.55)';
+    const scale = Math.min(sc, (VW - SAFE_L - SAFE_R) / (tw + 18));
+    const half = (tw / 2 + 9) * scale;
+    const dy = p.size * 0.78 * scale;
+    const y = clamp(wp.y, ceiling + dy, floor - dy);
+    if (floor - 2 * dy < ceiling) { cx2.restore(); break; }
+    floor = y - dy - 4;
+    cx2.translate(clamp(wp.x, SAFE_L + half, VW - SAFE_R - half), y);
+    cx2.scale(scale, scale);
+    cx2.fillStyle = 'rgba(14,24,42,0.84)';
     rr(cx2, -tw / 2 - 9, -p.size * 0.78, tw + 18, p.size * 1.5, Math.min(9, p.size * 0.5));
     cx2.fill();
     cx2.lineWidth = 3; cx2.strokeStyle = 'rgba(20,28,44,0.55)';
@@ -2439,54 +2442,11 @@ function heart(x, y, r) {
   cx2.bezierCurveTo(x + r * 0.7, y - r * 1.5, x + r * 1.6, y - r * 0.2, x, y + r);
   cx2.fill();
 }
-/* the delivery result, fixed on screen while the camera is on the rider */
-/* edge icon for the next pothole (loop P3): on the right edge at road height
- * from ROUTE.holeLead s before the wheel reaches it, because the road on a
- * portrait screen shows less than that at top speed. Pulses faster as it
- * nears; orange with a cone for a big one. A white arrow shows the side the
- * next hole pushes the tower (owner, Dec 19: "Mostrar o lado"), so the
- * player can lean against it before the jolt. Fades out in the last 0.3 s,
- * when the hole is on the road. */
 /* the icon's screen y: just above the road under the rig (the 3D camera pins
  * it near y 690 at any tower height), kept above the badge toast */
-function holeWarnY() {
+function roadWarnY() {
   const gy = R3D.ok && R3D.project ? R3D.project(40, 0, 0).y : 769 + G.camOff;
   return clamp(gy - 50, VH * 0.45 + SAFE_T, badgeToastRect(VW, 0).y - 30);
-}
-function drawHoleWarn() {
-  const r = G.route, tt = G.holeWarn, two = G.holeSoon >= 2;
-  if (!r || r.phase !== 'ride' || G.over || !(tt > 0) || tt > ROUTE.holeLead) return;
-  const a = (two ? 1 : clamp(tt / 0.3, 0, 1)) * clamp((ROUTE.holeLead - tt) / 0.15, 0, 1);
-  if (a <= 0) return;
-  const big = G.holeBig, x = VW - SAFE_R - 22, y = holeWarnY(), dir = G.holeDir || 1;
-  const col = big ? '#ff8a4a' : '#ffd447';
-  const pulse = SETTINGS.motion ? 1 + 0.08 * Math.sin(G.t * (10 + (ROUTE.holeLead - tt) * 14)) : 1;
-  cx2.save();
-  cx2.globalAlpha = a; cx2.translate(x, y); cx2.scale(pulse, pulse);
-  roundChip(-28, -23, 56, 46, 12, 'rgba(16,28,48,0.78)', col);
-  // the side the next hole pushes the tower: a white arrow over the dish
-  // (right = forward, the way the bike rides), so the player can counter it in time
-  cx2.fillStyle = '#ffffff';
-  cx2.beginPath();
-  cx2.moveTo(dir * 17, -9);
-  cx2.lineTo(dir * 6, -17); cx2.lineTo(dir * 6, -12.5);
-  cx2.lineTo(-dir * 15, -12.5); cx2.lineTo(-dir * 15, -5.5);
-  cx2.lineTo(dir * 6, -5.5); cx2.lineTo(dir * 6, -1);
-  cx2.closePath(); cx2.fill();
-  cx2.fillStyle = '#1a1512';
-  cx2.beginPath(); cx2.ellipse(0, 11, big ? 15 : 11, big ? 5.5 : 4.5, 0, 0, Math.PI * 2); cx2.fill();
-  cx2.strokeStyle = col; cx2.lineWidth = 2; cx2.stroke();
-  if (big) { // a small traffic cone beside the hole
-    cx2.fillStyle = '#ff7a2a';
-    cx2.beginPath(); cx2.moveTo(20, 1); cx2.lineTo(24.5, 17); cx2.lineTo(15.5, 17); cx2.closePath(); cx2.fill();
-    cx2.fillStyle = '#ffffff'; cx2.fillRect(17.4, 8, 5.2, 2.2);
-  }
-  if (two) { // a second hole close behind: a smaller dish on the left, orange if it is big
-    cx2.fillStyle = '#1a1512';
-    cx2.beginPath(); cx2.ellipse(-19, 15, 6, 2.6, 0, 0, Math.PI * 2); cx2.fill();
-    cx2.strokeStyle = G.holeBehindBig ? '#ff8a4a' : col; cx2.lineWidth = 1.5; cx2.stroke();
-  }
-  cx2.restore();
 }
 /* edge icon for the incoming bird (loop P4): on the right edge at the height
  * it flies, from its call until just before it reaches the tower, with the
@@ -2494,7 +2454,7 @@ function drawHoleWarn() {
 function birdWarnY(level) {
   const h = (769 - RACK_Y) + level * PARCEL_H;
   const sy = R3D.ok && R3D.project ? R3D.project(160, R3D.dispW ? R3D.dispW(h) : h, 0).y : RACK_Y + G.camOff - level * PARCEL_H;
-  return clamp(sy, 150 + SAFE_T, holeWarnY() - 54);
+  return clamp(sy, 150 + SAFE_T, roadWarnY() - 54);
 }
 function drawBirdWarn() {
   const b = G.bird, r = G.route;
@@ -2510,7 +2470,7 @@ function drawBirdWarn() {
   cx2.save();
   cx2.globalAlpha = a; cx2.translate(x, y); cx2.scale(pulse, pulse);
   roundChip(-28, -23, 56, 46, 12, 'rgba(16,28,48,0.78)', col);
-  // push arrow, as on the pothole icon (right = forward)
+  // push arrow (right = forward)
   cx2.fillStyle = '#ffffff';
   cx2.beginPath();
   cx2.moveTo(b.dir * 17, -9);
@@ -2552,7 +2512,7 @@ function nextRamp() {
   }
   return null;
 }
-/* edge icon for a ramp (loop P5): left of the pothole icon, at road height,
+/* edge icon for a ramp (loop P5): at road height,
  * from ROUTE.slopeLead s before the ramp until 1.2 s onto it (dimmer there): a
  * road wedge going up or down and the arrow of the side the tower is pulled
  * (back when climbing, forward going down). Steeper ramps get a thicker wedge. */
@@ -2563,7 +2523,7 @@ function drawSlopeWarn() {
   if (nr.on && onFor > 1.2) return; // on the ramp the tower and the road show it; the icon goes
   const up = nr.q.g > 0, dir = up ? -1 : 1, steep = Math.abs(nr.q.g) / (8 * Math.PI / 180);
   const a = nr.on ? 0.6 * clamp((1.2 - onFor) / 0.3, 0, 1) : clamp((ROUTE.slopeLead - nr.eta) / 0.15, 0, 1);
-  const x = VW - SAFE_R - 22 - 68, y = holeWarnY(), col = '#9fe8b0';  // clear of the pothole icon's pulse
+  const x = VW - SAFE_R - 30, y = roadWarnY(), col = '#9fe8b0';
   cx2.save();
   cx2.globalAlpha = a; cx2.translate(x, y);
   roundChip(-28, -23, 56, 46, 12, 'rgba(16,28,48,0.78)', col);
@@ -2615,27 +2575,27 @@ function drawHUD() {
   const beauty = !!window.__beauty;
   const mTop = HUD_TOP;
   cx2.textAlign = 'center'; cx2.textBaseline = 'middle';
-  // score plate stays loud — primary read against Crossy-flat world
+  // Keep speed and distance inside the score plate, clear of NEXT and combo.
+  const plate = Math.min(154, VW / 2 - SAFE_R - 72);
+  const stats = !beauty && plate >= 96;
+  const scoreW = stats ? 2 * plate - 116 : 2 * plate - 16;
   const sp = 1 + Math.max(0, G.scorePulse) * 0.07;
   cx2.save();
   cx2.translate(VW / 2, mTop + 22);
+  roundChip(-plate, -22, plate * 2, 44, 14, '#142742', '#ffbf39', 2);
+  if (stats) {
+    cx2.font = '800 11px system-ui, sans-serif';
+    cx2.fillStyle = '#c7e4ff';
+    cx2.fillText(hud.speedTxt, 30 - plate, 1, 48);
+    cx2.fillText(hud.distTxt, plate - 30, 1, 48);
+  }
   cx2.scale(sp, sp);
-  roundChip(-92, -22, 184, 44, 14, 'rgba(16,28,48,0.72)', '#ffd447');
   cx2.font = '900 28px system-ui, sans-serif';
   cx2.fillStyle = '#fff';
-  cx2.fillText(hud.scoreTxt, 0, 1);
+  cx2.fillText(hud.scoreTxt, 0, 1, scoreW);
   cx2.restore();
-  // row 2: quiet speed/dist pills | loud tilt meter
   const row2 = HUD_ROW2;
   const mw2 = 148;
-  if (!beauty) {
-    const speedX = VW / 2 - mw2 / 2 - 84;
-    cx2.font = '800 11px system-ui, sans-serif';
-    roundChip(speedX, row2 + 2, 68, 24, 9, 'rgba(16,28,48,0.58)');
-    cx2.fillStyle = 'rgba(225,240,255,0.9)'; cx2.fillText(hud.speedTxt, speedX + 34, row2 + 15);
-    roundChip(VW / 2 + mw2 / 2 + 14, row2 + 2, 68, 24, 9, 'rgba(16,28,48,0.58)');
-    cx2.fillStyle = 'rgba(225,240,255,0.9)'; cx2.fillText(hud.distTxt, VW / 2 + mw2 / 2 + 48, row2 + 15);
-  }
   // row 3: customer / request — quieter chrome so the 3D toy reads
   if (G.route && !beauty) {
     cx2.font = SIGN_FONT;
@@ -2650,14 +2610,14 @@ function drawHUD() {
       }
     }
     const L = hudLayout(VW, hud.signW).sign;
-    roundChip(L.x, L.y, L.w, L.h, 10, 'rgba(15,78,50,0.78)', 'rgba(233,255,241,0.52)', 1.5);
+    roundChip(L.x, L.y, L.w, L.h, 10, '#12533f', 'rgba(233,255,241,0.8)', 1.5);
     for (let i = 0; i < ROUTE.rep; i++) {
       cx2.fillStyle = i < G.route.rep ? '#ff6a5e' : 'rgba(255,255,255,0.18)';
       heart(L.x + 14 + i * 13, L.y + L.h / 2, 4.6);
     }
     cx2.textAlign = 'left';
     cx2.fillStyle = G.route.phase === 'ride' ? '#ffffff' : '#ffd447';
-    cx2.fillText(hud.signTxt, L.x + SIGN_PAD, L.y + L.h / 2 + 1);
+    cx2.fillText(hud.signTxt, L.x + SIGN_PAD, L.y + L.h / 2 - 1);
     const routeProgress = clamp(1 - G.route.legLeft / Math.max(1, G.route.legLen), 0, 1);
     const routeX = L.x + 4, routeW = L.w - 8, routeY = L.y + L.h - 5, routeH = 4;
     cx2.fillStyle = 'rgba(5,28,24,0.78)';
@@ -2672,19 +2632,23 @@ function drawHUD() {
     const rq = requestText();
     if (rq) {
       cx2.font = REQ_FONT;
-      const tw = textW(rq);
+      const tw = textW(rq) + 46;
       const R = hudLayout(VW, 0, tw).req;
       const met = requestStatus(G.route.request).met;
       const pz = G.route.reqPulse || 0, sc = 1 + 0.12 * pz * pz;
       const critical = !met || pz > 0;
       cx2.save();
       cx2.translate(R.x + R.w / 2, R.y + R.h / 2); cx2.scale(sc, sc); cx2.translate(-(R.x + R.w / 2), -(R.y + R.h / 2));
-      cx2.globalAlpha = critical ? 1 : 0.8;
+      cx2.globalAlpha = critical ? 1 : 0.96;
       roundChip(R.x, R.y, R.w, R.h, 9,
-        met ? 'rgba(18,88,56,0.72)' : 'rgba(16,28,48,0.72)',
+        met ? '#12533f' : '#142742',
         pz > 0 ? '#ffd447' : critical ? 'rgba(255,255,255,0.42)' : null, critical ? 2 : 0);
+      cx2.fillStyle = met ? '#62f0b1' : '#ffcd53';
+      rr(cx2, R.x + 3, R.y + 3, 44, R.h - 6, 6); cx2.fill();
+      cx2.fillStyle = '#142742';
+      cx2.fillText('×' + reqBonus(G.route.request), R.x + 25, R.y + R.h / 2 + 1, 40);
       cx2.fillStyle = met ? 'rgba(234,255,242,0.95)' : '#ffe9a8';
-      cx2.fillText(rq, R.x + R.w / 2, R.y + R.h / 2 + 1, R.w - 16);
+      cx2.fillText(rq, R.x + R.w / 2 + 23, R.y + R.h / 2 + 1, R.w - 62);
       cx2.restore();
     }
   }
@@ -2697,25 +2661,22 @@ function drawHUD() {
   cx2.fillStyle = '#54d977'; cx2.fillRect(mx + half * 0.3, my, mw - half * 0.6, mh);
   cx2.fillStyle = 'rgba(16,28,48,0.35)';
   for (let i = 1; i < 8; i++) cx2.fillRect(mx + i * mw / 8, my, 1.5, mh);
-  const nx = mx + half + clamp(G.angle / THFALL, -1.15, 1.15) * half;
-  const danger = Math.abs(G.angle) > THFALL * 0.72;
-  // steady white pointer in danger (no >3 Hz blink); a slow halo carries the urgency
-  if (danger) {
-    cx2.fillStyle = 'rgba(255,255,255,0.22)';
-    cx2.beginPath(); cx2.arc(nx, my + mh / 2, 9 + (SETTINGS.motion ? 2 * Math.sin(G.t * 2) : 0), 0, TAU); cx2.fill();
-  }
-  cx2.fillStyle = danger ? '#fff' : '#26201a';
-  cx2.beginPath();
-  cx2.moveTo(nx, my + mh + 7);
-  cx2.lineTo(nx - 6, my + mh + 15);
-  cx2.lineTo(nx + 6, my + mh + 15);
-  cx2.closePath(); cx2.fill();
-  cx2.fillStyle = '#26201a';
+  const tilt = tiltRatio();
+  const nx = mx + half + clamp(tilt, -1, 1) * half;
+  const danger = Math.abs(tilt) > 0.72;
+  cx2.fillStyle = '#142742';
   cx2.fillRect(mx + half - 1, my - 3, 2, mh + 6);
+  roundChip(nx - 4, my - 4, 8, mh + 8, 4, '#fff', '#142742', 2);
+  if (danger) {
+    const x = tilt > 0 ? mx + mw + 23 : mx - 23;
+    roundChip(x - 13, my - 5, 26, 26, 8, '#ac2b28', '#fff', 2);
+    cx2.font = '900 18px system-ui, sans-serif'; cx2.fillStyle = '#fff';
+    cx2.fillText(tilt > 0 ? '→' : '←', x, my + 8);
+  }
   if (beauty) return;
   // NEXT preview — softer chrome
-  const nxr = VW - 74, nyr = mTop;
-  roundChip(nxr, nyr, 62, 62, 14, 'rgba(16,28,48,0.48)', 'rgba(255,212,71,0.45)', 2);
+  const nxr = VW - SAFE_R - 62, nyr = mTop;
+  roundChip(nxr, nyr, 62, 62, 14, '#142742', '#ffbf39', 2);
   cx2.font = '900 10px system-ui, sans-serif';
   cx2.fillStyle = 'rgba(255,212,71,0.75)'; cx2.fillText('NEXT', nxr + 31, nyr + 10);
   const pv = G.preview || G.hold || G.parcel;
@@ -2734,8 +2695,7 @@ function drawHUD() {
   drawMultRing(VW - SAFE_R - 31, nyr + 92, 25);
   drawRoute();
   // DEFUSE telegraph — only while critical
-  const defuseReady = G.stack.some(s => s.frozen) && G.parcel?.type === 'explosive' && G.incoming <= 0;
-  if (defuseReady && R3D.ok && R3D.carryScreen) {
+  if (defuseReady() && R3D.ok && R3D.carryScreen) {
     const cs = R3D.carryScreen();
     if (cs.vis) {
       const pu = 0.7 + 0.3 * Math.sin(G.t * 7);
@@ -2749,22 +2709,29 @@ function drawHUD() {
   }
   const cl = carryLabel();
   const bot = VH - SAFE_B;
-  if (cl) {
-    cx2.font = '900 12px system-ui, sans-serif';
-    const w = textW(cl) + 20;
-    roundChip(SAFE_L, bot - 86, w, 24, 9, 'rgba(150,72,10,0.62)', 'rgba(255,226,184,0.4)', 1.5);
-    cx2.fillStyle = 'rgba(255,255,255,0.88)'; cx2.textAlign = 'left';
-    cx2.fillText(cl, SAFE_L + 10, bot - 73);
-    cx2.textAlign = 'center';
-  }
   if (showStackChip()) {
-    roundChip(SAFE_L, bot - 52, 108, 32, 11, 'rgba(16,28,48,0.48)', 'rgba(255,212,71,0.4)', 2);
+    roundChip(SAFE_L, bot - 58, 108, 44, 12, '#142742', '#ffbf39', 2);
+    const baseY = bot - (cl ? 44 : 36);
     cx2.font = '900 14px system-ui, sans-serif';
     cx2.fillStyle = 'rgba(255,255,255,0.9)'; cx2.textAlign = 'left';
-    cx2.fillText('STACK', SAFE_L + 10, bot - 35);
+    cx2.fillText('STACK', SAFE_L + 10, baseY);
     cx2.textAlign = 'right'; cx2.fillStyle = 'rgba(255,212,71,0.85)';
-    cx2.fillText(hud.stackTxt, SAFE_L + 98, bot - 35);
+    const short = G.stack.length < ROUTE.minCrates;
+    cx2.fillText(short ? G.stack.length + '/' + ROUTE.minCrates : hud.stackTxt, SAFE_L + 98, baseY);
     cx2.textAlign = 'center';
+    if (cl) {
+      cx2.font = '900 11px system-ui, sans-serif';
+      cx2.fillText(cl, SAFE_L + 54, bot - 26, 98);
+    }
+    const toss = tossRect();
+    if (toss) {
+      const free = freeToss(G.parcel?.type);
+      const active = free || G.refuseLeft > 0;
+      roundChip(toss.x, toss.y, toss.w, toss.h, 12, free ? '#55edb0' : active ? '#ffcb52' : '#142742', '#142742', 3);
+      cx2.font = '900 15px system-ui, sans-serif';
+      cx2.fillStyle = active ? '#142742' : '#ffad99';
+      cx2.fillText('↓ TOSS ' + (free ? 'FREE' : G.refuseLeft), toss.x + toss.w / 2, bot - 36, 96);
+    }
   }
   if (G.speed > 9 && G.running) {
     cx2.strokeStyle = 'rgba(255,255,255,0.18)'; cx2.lineWidth = 1.5;
@@ -2807,7 +2774,7 @@ function drawMultRing(x, y, R) {
   cx2.translate(x, y);
   const ps = 1 + 0.24 * G.ringPulse;
   cx2.scale(ps, ps);
-  cx2.fillStyle = 'rgba(16,28,48,0.42)';
+  cx2.fillStyle = '#142742';
   cx2.beginPath(); cx2.arc(0, 0, R, 0, TAU); cx2.fill();
   cx2.strokeStyle = 'rgba(255,212,71,0.45)'; cx2.lineWidth = 2;
   cx2.beginPath(); cx2.arc(0, 0, R, 0, TAU); cx2.stroke();
@@ -2821,8 +2788,9 @@ function drawMultRing(x, y, R) {
   cx2.restore();
   if (G.combo >= 2) {
     cx2.font = '900 10px system-ui, sans-serif';
-    cx2.fillStyle = 'rgba(255,255,255,0.82)';
-    cx2.fillText('COMBO ' + G.combo, x, y + R + 11);
+    roundChip(x - 31, y + R + 4, 62, 18, 7, '#142742');
+    cx2.fillStyle = '#fff';
+    cx2.fillText('COMBO ' + G.combo, x, y + R + 13, 56);
   }
 }
 
@@ -2847,12 +2815,12 @@ function drawRoute() {
   band(nCloud, nSpace, 'rgba(126,196,255,0.16)');
   band(nSpace, 1e6, 'rgba(140,110,230,0.16)');
   cx2.font = '800 10px system-ui, sans-serif';
-  cx2.textAlign = 'right';
+  cx2.textAlign = 'center';
   for (let t = 10; t <= maxF; t += 10) {
     const ty = yF(t);
-    cx2.fillStyle = 'rgba(230,240,255,0.6)';
-    cx2.fillRect(gx - 1, ty, 3, 1);
-    cx2.fillText(String(t), gx - 3, ty);
+    roundChip(gx - 2, ty - 7, gw + 4, 14, 4, '#142742');
+    cx2.fillStyle = '#fff';
+    cx2.fillText(String(t), gx + gw / 2, ty, gw);
   }
   cx2.textAlign = 'center';
   const fh = clamp(G.stack.length / maxF, 0, 1) * gh;
@@ -2889,11 +2857,11 @@ function drawRoute() {
   }
 }
 
-/* race-feed / teach-hint banners: solid pills below the top HUD, clear of the
- * tilt meter cluster (its pointer reaches ~y98) and of the skyline */
-/* below the customer sign and request rows (REQ_Y + REQ_H = 154); the hint
- * pill (left) ends above the route gauge's PASS! chip */
-function bannerYs(feed) { const oy = HUD_TOP - 14; return { feed: 175 + oy, hint: (feed ? 211 : 175) + oy }; }
+/* Reserve the road below the wheels for messages, away from the swing. */
+function bannerYs(hasHint) {
+  const hint = VH - SAFE_B - (showStackChip() ? 80 : 114);
+  return { feed: hint - (hasHint ? 34 : 0), hint };
+}
 /* a new badge: a small seal slides in at the bottom right, on the road under
  * the bike, clear of the claw's swing, the route gauge, the banners and the
  * STACK chip (bottom left); it waits while the deliver/continue buttons are up */
@@ -2913,7 +2881,10 @@ function drawBadgeToast() {
   const a = clamp(b.t / 0.3, 0, 1);
   const top = b.tierTxt ? 'NEW BADGE · ' + b.tierTxt : 'NEW BADGE';
   cx2.font = BADGE_FONT;
-  const L = badgeToastRect(VW, textW(b.name || b.txt));
+  const nameWidth = textW(b.name || b.txt);
+  cx2.font = '800 10px system-ui, sans-serif';
+  const L = badgeToastRect(VW, Math.max(nameWidth, textW(top)));
+  cx2.font = BADGE_FONT;
   let txt = b.name || b.txt;
   while (textW(txt) > L.textMax && txt.length > 4) txt = txt.slice(0, -2) + '…';
   cx2.save();
@@ -2927,53 +2898,37 @@ function drawBadgeToast() {
   cx2.fillText('★', 20, L.h / 2 + 1);
   cx2.textAlign = 'left';
   cx2.font = '800 10px system-ui, sans-serif'; cx2.fillStyle = '#9fd4ff';
-  cx2.fillText(top, 40, 12);
+  cx2.fillText(top, 40, 12, L.textMax);
   cx2.font = BADGE_FONT; cx2.fillStyle = '#ffffff';
   cx2.fillText(txt, 40, 27);
   cx2.restore();
 }
 function drawBanners() {
   cx2.textAlign = 'center'; cx2.textBaseline = 'middle';
-  const banner = (b, y, size, left, loud) => {
+  const banner = (b, y, size, loud) => {
     if (!b) return;
     const a = clamp(b.t / 0.35, 0, 1) * (loud ? 1 : 0.88);
     const age = b.max - b.t;
     const sc = age < 0.15 ? 0.75 + (age / 0.15) * 0.25 : 1;
     cx2.globalAlpha = a;
     cx2.save();
-    cx2.translate(left ? SAFE_L + 4 : VW / 2, y);
+    cx2.translate(VW / 2, y);
     cx2.scale(sc, sc);
-    cx2.textAlign = left ? 'left' : 'center';
     cx2.font = '900 ' + size + 'px system-ui, sans-serif';
-    const w = textW(b.txt);
-    roundChip(left ? 0 : -w / 2 - 11, -size * 0.85, w + 22, size * 1.65, 9,
-      loud ? 'rgba(14,24,42,0.82)' : 'rgba(14,24,42,0.48)',
+    const w = Math.min(textW(b.txt), VW - SAFE_L - SAFE_R - 24);
+    roundChip(-w / 2 - 11, -size * 0.85, w + 22, size * 1.65, 9, '#142742',
       loud ? b.col : null, loud ? 2 : 0);
     cx2.fillStyle = b.col;
-    cx2.fillText(b.txt, left ? 11 : 0, 1);
+    cx2.fillText(b.txt, 0, 1, w);
     cx2.restore();
     cx2.globalAlpha = 1;
   };
-  const B = bannerYs(!!G.feed);
+  const B = bannerYs(!!G.hint);
   /* race / fail feeds stay a bit louder; teach hints quiet unless brand-new */
   const feedLoud = !!(G.feed && /PASS|FAIL|ARRIV|CARRY|CHECKPOINT/.test(G.feed.txt));
   const hintLoud = !!(G.hint && G.hint.t > (G.hint.max || 3) - 0.8);
-  banner(G.feed, B.feed, 16, false, feedLoud);
-  banner(G.hint, B.hint, 14, true, hintLoud);
-}
-
-let muteRect = { x: 12, y: 60, w: 44, h: 44 };
-function drawMute() {
-  const { x, y, w, h } = muteRect;
-  roundChip(x, y, w, h, 12, 'rgba(16,28,48,0.42)', 'rgba(255,212,71,0.35)', 1.5);
-  cx2.fillStyle = 'rgba(255,255,255,0.75)';
-  cx2.font = '900 18px system-ui, sans-serif';
-  cx2.textAlign = 'center'; cx2.textBaseline = 'middle';
-  cx2.fillText(AUDIO.muted ? '✕' : '♪', x + w / 2, y + h / 2 + 1);
-  if (AUDIO.muted) {
-    cx2.strokeStyle = '#ff6a5e'; cx2.lineWidth = 3;
-    cx2.beginPath(); cx2.moveTo(x + 8, y + 8); cx2.lineTo(x + w - 8, y + h - 8); cx2.stroke();
-  }
+  banner(G.feed, B.feed, 16, feedLoud);
+  banner(G.hint, B.hint, 14, hintLoud);
 }
 
 /* atmosphere tint + flash + vignette, above the world, under the HUD */
@@ -3028,12 +2983,6 @@ cv.addEventListener('pointerdown', e => {
   pointer.down = true; pointer.id = e.pointerId === undefined ? 0 : e.pointerId;
   pointer.x0 = pointer.x = x; pointer.y0 = pointer.y = y; pointer.t0 = performance.now(); pointer.dragged = false;
   if (e.pointerId !== undefined && cv.setPointerCapture) { try { cv.setPointerCapture(e.pointerId); } catch (err) { /* optional */ } }
-  // the canvas mute chip is only drawn on the title/over screens; in-run mute lives in the pause menu / M
-  if (!G.running && x > muteRect.x - 6 && x < muteRect.x + muteRect.w + 6 && y > muteRect.y - 6 && y < muteRect.y + muteRect.h + 6) {
-    AUDIO.setMuted(!AUDIO.muted);
-    releasePointer();
-    return;
-  }
   if (!G.running) { tryStartFromTap(); releasePointer(); return; }
   if (G.route && (G.route.phase === 'count' || G.route.phase === 'done')) {
     skipStop(); releasePointer(); return; // a tap at the stop hurries the count / close-up along
@@ -3078,22 +3027,29 @@ function pointerEnd(e) {
   }
   if (dy > GESTURE.swipeDy && dy > Math.abs(dx) * GESTURE.swipeRatio && dt < GESTURE.swipeMs) { G.leanIn = 0; dragLean = 0; refuse(); return; }
   if (Math.abs(dy) > GESTURE.tapSlop) return; // a short flick is not a tap: never drop by accident
-  if (dt < GESTURE.tapMs) drop();
+  if (dt < GESTURE.tapMs) {
+    const toss = tossRect();
+    if (toss && inRect(toss, pointer.x0, pointer.y0)) refuse();
+    else drop();
+  }
 }
 cv.addEventListener('pointerup', e => { e.preventDefault(); pointerEnd(e); }, { passive: false });
 cv.addEventListener('pointercancel', cancelPointer);
-window.addEventListener('blur', cancelPointer);
+function pauseRide() {
+  if (G.running) openMenu();
+}
+window.addEventListener('blur', pauseRide);
 
 window.addEventListener('keydown', e => {
   firstGesture();
-  if (e.repeat) return;
+  if (e.repeat || rotateBlocked()) return;
   if (e.code === 'Escape' || e.code === 'KeyP' || e.code === 'KeyH') {
     e.preventDefault();
     if (menuOpen) closeMenu();
     else openMenu();
     return;
   }
-  if (menuOpen) return;
+  if (menuOpen || (e.target?.tagName === 'BUTTON' && (e.code === 'Space' || e.code === 'Enter'))) return;
   if (G.running && G.route && G.route.phase === 'choose' && (e.code === 'Space' || e.code === 'Enter' || e.code === 'ArrowUp')) {
     e.preventDefault(); chooseDelivery(e.code === 'ArrowUp' ? 'continue' : 'deliver'); return;
   }
@@ -3120,13 +3076,17 @@ function tryStartFromTap() {
   if (G.over) { startRun(); return; }
   if (!G.running) startRun();
 }
-titleOverlay.addEventListener('pointerdown', e => { e.preventDefault(); firstGesture(); startRun(); });
-overOverlay.addEventListener('pointerdown', e => { e.preventDefault(); firstGesture(); if (!restartLocked()) startRun(); });
-document.addEventListener('touchmove', e => { if (!inBadgeList(e.target)) e.preventDefault(); }, { passive: false });
+for (const id of ['startCta', 'retryCta']) {
+  document.getElementById(id).addEventListener('click', () => { firstGesture(); tryStartFromTap(); });
+}
+document.addEventListener('touchmove', e => {
+  if (!inBadgeList(e.target) && !e.target.closest?.('.panel')) e.preventDefault();
+}, { passive: false });
 function inBadgeList(t) { return !!(t && t.closest && t.closest('.badges')); }
 /* the end-screen badge list scrolls; touching it must not start a new run */
 document.getElementById('overBadges').addEventListener('pointerdown', e => e.stopPropagation());
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) pauseRide();
   if (!AUDIO.ctx) return;
   if (document.hidden) AUDIO.ctx.suspend().catch(() => {});
   else AUDIO.resume();
@@ -3135,6 +3095,7 @@ document.addEventListener('visibilitychange', () => {
 /* ------------------------- pause / help / settings ------------------------- */
 const menuOverlay = document.getElementById('menuOverlay');
 const pauseBtn = document.getElementById('pauseBtn');
+const muteBtn = document.getElementById('muteBtn');
 const titleMenuBtn = document.getElementById('titleMenuBtn');
 const overMenuBtn = document.getElementById('overMenuBtn');
 const resumeBtn = document.getElementById('resumeBtn');
@@ -3157,23 +3118,34 @@ function applySettingsUI() {
 }
 function openMenu() {
   if (menuOpen) return;
+  keyLean = 0;
+  cancelPointer();
+  G.dropBuf = 0;
   menuOpen = true;
   if (G.running && !G.over) G.paused = true;
   if (AUDIO.ctx) AUDIO.engine(0, false);
   const t = document.getElementById('menuTitle');
   if (t) t.textContent = G.paused ? 'PAUSED' : 'HELP & SETTINGS';
+  resumeBtn.textContent = G.paused ? 'RESUME' : 'BACK';
+  titleOverlay.inert = overOverlay.inert = pauseBtn.inert = muteBtn.inert = true;
   applySettingsUI();
   if (menuOverlay) show(menuOverlay);
-  try { if (resumeBtn && resumeBtn.focus) resumeBtn.focus(); } catch (e) { /* ok */ }
+  resumeBtn.focus?.({ preventScroll: true });
 }
 function closeMenu() {
+  if (rotateBlocked()) return;
   menuOpen = false;
   G.paused = false;
+  titleOverlay.inert = overOverlay.inert = pauseBtn.inert = muteBtn.inert = false;
   if (menuOverlay) hide(menuOverlay);
+  if (!G.running) (G.over ? overMenuBtn : titleMenuBtn).focus?.();
+}
+function tiltRatio() {
+  return G.stack.length ? G.angle / fallAngle(G.stack.at(-1)) : 0;
 }
 function syncSR(force) {
   if (!G.route) return;
-  const danger = Math.abs(G.angle) > THFALL * 0.72;
+  const danger = Math.abs(tiltRatio()) > 0.72;
   const phase = G.route.phase;
   const txt = 'Score ' + Math.floor(G.scoreF + G.bonus) + '. ' + G.stack.length + ' crates. ' +
     (phase === 'ride' ? Math.ceil(G.route.legLeft) + ' metres to stop ' + G.route.stop + '.' :
@@ -3187,7 +3159,7 @@ function bindSetting(id, type, apply) {
   if (!el || !el.addEventListener) return;
   el.addEventListener(type, ev => {
     const t = ev && ev.target ? ev.target : el;
-    apply(t.checked !== undefined ? t.checked : t.value);
+    apply(type === 'input' ? t.value : t.checked);
     applySettingsUI();
     saveSettings();
   });
@@ -3200,6 +3172,7 @@ bindSetting('setMaster', 'input', v => AUDIO.setVolume('master', Number(v) / 100
 bindSetting('setMusic', 'input', v => AUDIO.setVolume('music', Number(v) / 100));
 bindSetting('setSfx', 'input', v => AUDIO.setVolume('sfx', Number(v) / 100));
 bindSetting('setMute', 'change', v => AUDIO.setMuted(!!v));
+muteBtn.addEventListener('click', () => { firstGesture(); AUDIO.setMuted(!AUDIO.muted); });
 if (pauseBtn) pauseBtn.addEventListener('click', e => { if (e && e.stopPropagation) e.stopPropagation(); openMenu(); });
 if (resumeBtn) resumeBtn.addEventListener('click', e => { if (e && e.stopPropagation) e.stopPropagation(); closeMenu(); });
 for (const btn of [titleMenuBtn, overMenuBtn]) {
@@ -3232,9 +3205,9 @@ const api = {
   spawn(type) {
     if (!TYPES[type]) return;
     const v = { type, value: TYPES[type].value };
-    G.nextForced = type;
     if (G.parcel && G.incoming <= 0) G.parcel = v;
     else if (G.hold) G.hold = v;
+    else G.preview = v;
   },
   setSpeed(v) { const n = Number(v); if (isFinite(n)) G.speedOverride = clamp(n, 3, 22); },
   state() {
@@ -3275,20 +3248,19 @@ const api = {
       view: { S: +S.toFixed(4), VW: +VW.toFixed(1), VH: +VH.toFixed(1), safeTop: +SAFE_T.toFixed(1), safeBottom: +SAFE_B.toFixed(1) },
       webgl: !!(window.R3D && R3D.ok),
       lastPopup: G.lastPop || null,
-      holeWarn: +G.holeWarn.toFixed(2),
+      holeWarn: 0, holeSoon: 0, holeDir: 0, // legacy automation fields
       bumpKick: +G.bumpKick.toFixed(2),
-      holes: G.route ? G.route.holes.length : 0, holeSoon: G.holeSoon, holeDir: G.holeDir, slope: +G.slope.toFixed(3),
+      holes: G.route ? G.route.holes.length : 0, slope: +G.slope.toFixed(3),
       bird: G.bird ? { in: +(G.bird.tc - G.route.t).toFixed(2), hit: G.bird.hit, tnt: liveTNT(birdTarget(G.bird)) } : null,
       clumps: G.freezeClumps,
-      defuseReady: !!(G.stack.some(s => s.frozen) &&
-        ((G.parcel && G.parcel.type === 'explosive') || (G.hold && G.hold.type === 'explosive') || (G.preview && G.preview.type === 'explosive'))),
+      defuseReady: defuseReady(),
     };
   },
 };
 window.__game = api;
 
 /* ============================== main loop ========================== */
-let last = performance.now(), fpsEma = 60;
+let last = performance.now(), fpsEma = 60, redraw = true;
 try {
   // keep the best score saved under the old name (Tower Run)
   G.best = parseInt(localStorage.getItem(STORE.best) || localStorage.getItem('towerrun.best') || '0', 10) || 0;
@@ -3299,11 +3271,14 @@ G.pool = POOL;
 G.world = { CARS, PEDS, MID_B, FAR_B, PLANE, BLIMP, SHOOTS, ASTS, UFO, STATION, SATS, clouds, birds };
 loadSettings();
 AUDIO.muted = SETTINGS.muted;
+muteBtn.setAttribute('aria-pressed', String(AUDIO.muted));
 applySettingsUI();
 
 function frame(now) {
   let dt = (now - last) / 1000;
   last = now;
+  if (G.paused && !redraw) { requestAnimationFrame(frame); return; }
+  redraw = false;
   const rawDt = dt;
   if (dt > 1 / 20) dt = 1 / 20;
   fpsEma = fpsEma * 0.95 + (1 / Math.max(rawDt, 1e-4)) * 0.05;
@@ -3320,8 +3295,7 @@ function frame(now) {
     drawPassFX();
   }
   drawTints();
-  if (G.running) { drawHUD(); drawHoleWarn(); drawBirdWarn(); drawSlopeWarn(); drawClosePanel(); }
-  else drawMute();
+  if (G.running) { drawHUD(); drawBirdWarn(); drawSlopeWarn(); drawClosePanel(); }
 
   requestAnimationFrame(frame);
 }
@@ -3329,6 +3303,10 @@ function frame(now) {
 /* start in title state (not running) so the player taps in; harness calls __game.start() */
 resetRun();
 G.running = false;
+// A loaded trailer on the title screen. startRun rebuilds the one-crate base.
+for (const type of ['fragile', 'icecream']) {
+  G.stack.push({ type, value: TYPES[type].value, offset: type === 'fragile' ? 4 : -7, frozen: false, squash: 0, bob: 0 });
+}
 R3D.init();
 resize();
 if (!R3D.ok) {
@@ -3336,7 +3314,7 @@ if (!R3D.ok) {
   note.className = 'tag';
   note.style.color = '#ffb3ac';
   note.textContent = 'this browser has no WebGL: the 3D world cannot be drawn';
-  const panel = titleOverlay.querySelector('.panel');
+  const panel = titleOverlay.querySelector('.titleArt');
   if (panel) panel.appendChild(note);
 }
 api.ready = true;
