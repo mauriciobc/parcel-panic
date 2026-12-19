@@ -2858,11 +2858,7 @@ window.R3D = (function () {
     if (!camera.userData) camera.userData = {};
     camera.userData.look = look;
     /* punch: brief zoom-in on perfect landings */
-    /* speed ramp: the view widens up to +3 deg over the last stretch of a ride
-     * (top speed, from 80% of the leg), eased in and out so it never jumps */
-    const fastT = clamp(((SIM.rampP || 0) - 0.8) / 0.1, 0, 1);
-    fastFov = lerp(fastFov, fastT, 1 - Math.exp(-3 * (dt || 0.016)));
-    punchFov = 50 * (1 - SIM.zoomPunch * 0.5) + 3 * fastFov;
+    punchFov = 50 * (1 - SIM.zoomPunch * 0.5);
     if (Math.abs(camera.fov - punchFov) > 0.01) { camera.fov = punchFov; camera.updateProjectionMatrix(); }
     /* compression controller: measure the cluster top at the solved camera.
      * Overflow shrinks the displayed top (compression), slack grows it back
@@ -2896,6 +2892,13 @@ window.R3D = (function () {
     dirLight.position.set(look.x + 140, 980 + sunUp, 110);
     dirLight.target.position.set(look.x, 20 + sunUp, 40);
     dirLight.shadow.camera.updateProjectionMatrix();
+    /* speed ramp: the view widens up to +3 deg over the last stretch of a ride
+     * (top speed, from 80% of the leg), eased in and out so it never jumps.
+     * Applied after the compression and base-pin measurements above, so the
+     * tower framing is always measured at the normal FOV. */
+    const fastT = clamp(((SIM.rampP || 0) - 0.8) / 0.1, 0, 1);
+    fastFov = lerp(fastFov, fastT, 1 - Math.exp(-3 * (dt || 0.016)));
+    if (fastFov > 0.002) { camera.fov = punchFov + 3 * fastFov; camera.updateProjectionMatrix(); }
   }
 
   /* -------------------------- public API ------------------------------ */

@@ -215,10 +215,10 @@ test('bots that carry once score more per delivery but risk more', () => {
 test('legs fit the time budget: 60 s to stop 5, then +3 s per stop up to 75 s (owner, Dec 17 and Dec 19)', () => {
   const g = makeGame({ seed: 1 }); g.api.start();
   const T = g.T;
-  assert.deepStrictEqual([1, 5, 6, 8, 10, 20].map(s => T.legMaxT(s)), [60, 60, 63, 69, 75, 75]);
+  assert.deepStrictEqual([1, 5, 6, 8, 10, 20].map(s => T.legBudget(s)), [60, 60, 63, 69, 75, 75]);
   let grew = 0;
   for (let i = 0; i < 30; i++) {
-    const r = g.G.route, secs = T.legRideTime(r.legLen, 0), budget = T.legMaxT(r.stop);
+    const r = g.G.route, secs = T.legRideTime(r.legLen, 0), budget = T.legBudget(r.stop);
     assert.ok(secs <= budget + 0.05, 'stop ' + r.stop + ' rides ' + secs.toFixed(1) + ' s of ' + budget);
     const base = T.ROUTE.firstLeg + (r.stop - 1) * T.ROUTE.legStep;
     // as long as the budget allows: 10 m more would not fit, unless +50/stop caps it
@@ -240,6 +240,22 @@ test('a leg started mid-ride (failed delivery on the road) is as long as one fro
     g.G.route.stop = stop; g.G.speed = 14; T.newLeg(); const midRide = g.G.route.legLen;
     assert.strictEqual(midRide, fromStop, 'stop ' + (stop + 1));
   }
+});
+
+test('a failed delivery on the road does not brake the bike: the new leg keeps its pace', () => {
+  const g = makeGame({ seed: 6 }); g.api.start();
+  const T = g.T, calm = () => { g.G.bumpTimer = 99; g.G.bumpWarn = 0; g.G.angle = 0; g.G.omega = 0; };
+  for (const stop of [4, 12]) {
+    g.G.route.stop = stop; g.G.speed = 0; T.newLeg();           // stop 5 / 13, at full speed
+    const top = T.legSpeed(); g.G.speed = top;
+    T.failDelivery('test');                                     // mid-ride: new tower, new leg
+    assert.strictEqual(g.G.route.phase, 'ride');
+    let low = g.G.speed;
+    for (let i = 0; i < 120; i++) { g.step(1 / 30, calm); low = Math.min(low, g.G.speed); }
+    assert.ok(low >= 0.99 * top, 'stop ' + g.G.route.stop + ': speed dipped to ' + low.toFixed(2) + ' from ' + top.toFixed(2));
+  }
+  g.G.route.stop = 2; g.G.speed = 0; T.newLeg();
+  assert.strictEqual(g.G.route.rampFrom, T.ROUTE.rampStart, 'from a stop the ramp starts at 55%');
 });
 
 test('the speed ramps from 55% at the pull-away to the top speed at 80% of the leg', () => {

@@ -938,14 +938,17 @@ function countStep(n) { return Math.min(ROUTE.countStep, ROUTE.countMax / Math.m
 function legSpeed() {
   return Math.min(ROUTE.speedMax, ROUTE.speedBase + (G.route.stop - 1) * ROUTE.speedPerStop);
 }
-function rampFrac(p) {
+/* share of the top speed at a share p of the leg; from = where the ramp
+ * starts (55% after a stop; higher when a leg restarts mid-ride) */
+function rampFrac(p, from) {
+  const f = from === undefined ? ROUTE.rampStart : from;
   const x = clamp(p / ROUTE.rampEnd, 0, 1);
-  return ROUTE.rampStart + (1 - ROUTE.rampStart) * x * x * (3 - 2 * x);
+  return f + (1 - f) * x * x * (3 - 2 * x);
 }
 /* target speed at a share p (0..1) of the leg already ridden */
-function legSpeedAt(p) { return legSpeed() * rampFrac(p); }
+function legSpeedAt(p) { return legSpeed() * rampFrac(p, G.route ? G.route.rampFrom : undefined); }
 /* riding-time budget for a stop: 60 s, then +3 s per stop after stop 5, up to 75 s */
-function legMaxT(stop) {
+function legBudget(stop) {
   return Math.min(ROUTE.legMaxCap, ROUTE.legMaxT + Math.max(0, stop - ROUTE.legMaxFrom) * ROUTE.legMaxStep);
 }
 /* seconds to ride a leg of len metres from speed v0, with the same pull-away
@@ -971,13 +974,16 @@ function newLeg() {
   // timed from a standstill: a leg's length depends on the stop alone, so a
   // leg started mid-ride (a failed delivery on the road) or at the run start
   // is never longer than one that pulls away from a stop
-  const cap = ROUTE.firstLeg + (r.stop - 1) * ROUTE.legStep, budget = legMaxT(r.stop), v0 = 0;
+  const cap = ROUTE.firstLeg + (r.stop - 1) * ROUTE.legStep, budget = legBudget(r.stop);
   let lo = 0, hi = Math.floor(cap / 10);
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1;
-    if (legRideTime(mid * 10, v0) <= budget) lo = mid; else hi = mid - 1;
+    if (legRideTime(mid * 10, 0) <= budget) lo = mid; else hi = mid - 1;
   }
   r.legLen = Math.max(10, lo * 10);
+  // a leg that restarts mid-ride (failed delivery on the road) keeps its pace:
+  // the ramp starts at the current share of the top speed, never below 55%
+  r.rampFrom = clamp(G.speed / legSpeed(), ROUTE.rampStart, 1);
   r.legLeft = r.legLen;
   r.aheadWarn = false;
   let c; do { c = CUSTOMERS[(Math.random() * CUSTOMERS.length) | 0]; } while (c === r.customer && CUSTOMERS.length > 1);
@@ -1515,13 +1521,13 @@ function update(dt) {
   if (G.running) {
     const ph = G.route.phase;
     if (ph !== 'ride') G.speed = ph === 'brake' ? Math.max(0, G.speed - G.speed * dt * 4 - dt * 2) : 0; // brake at the stop
-    else if (G.speedOverride !== null) G.speed = lerp(G.speed, G.speedOverride, 1 - Math.exp(-3 * dt));
-    else { // pulls away after a stop, then ramps up toward the delivery
+    else {
       const r0 = G.route, p = r0.legLen > 0 ? 1 - r0.legLeft / r0.legLen : 0;
-      G.speed = lerp(G.speed, legSpeedAt(p), 1 - Math.exp(-1.5 * dt));
-      G.rampP = clamp(p, 0, 1);
+      G.rampP = clamp(p, 0, 1);          // render3d widens the view over the last stretch
+      if (G.speedOverride !== null) G.speed = lerp(G.speed, G.speedOverride, 1 - Math.exp(-3 * dt));
+      else G.speed = lerp(G.speed, legSpeedAt(p), 1 - Math.exp(-1.5 * dt)); // pulls away, then ramps up
     }
-    if (ph !== 'ride') G.rampP = 0;   // render3d widens the view only in the last stretch of a ride
+    if (ph !== 'ride') G.rampP = 0;
     G.dist += G.speed * dt;
     G.scoreF += G.speed * dt * 0.5;
     if (!G.over) updateRoute(dt);
