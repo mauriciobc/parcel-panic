@@ -142,6 +142,7 @@ test('render3d: the close-up holds the tower compression and turns the GLB head 
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'render3d.js'), 'utf8');
   assert.ok(/if \(!closing\) DISP\.STarget =/.test(src), 'compression held while the close-up plays');
   assert.ok(/function turnHead\(dt\)/.test(src) && /riderMixer\.update\(dt \|\| 0\.016\);\s*\n\s*turnHead\(/.test(src), 'head turn runs after the Drive clip');
+  assert.ok(/function poseThumbsUp\(/.test(src) && /turnHead\(dt \|\| 0\.016\);\s*\n\s*poseThumbsUp\(/.test(src), 'thumbs-up pose runs after the Drive clip');
   assert.ok(/r\.phase === 'done' && r\.closeUp/.test(src), 'close-up only after a delivery');
   assert.ok(/if \(closeApplied\) \{ camera\.position\.copy\(camNormal\)/.test(src), 'close-up blends from the normal pose each frame');
   assert.ok(/clamp\(\(r\.since \|\| 0\) \/ 1\.2, 0, 1\)/.test(src), 'moves in over 1.2 s by the clock');

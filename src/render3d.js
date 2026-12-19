@@ -291,6 +291,8 @@ window.R3D = (function () {
   let riderHead = null;          // GLB head bone: turns to the camera in the close-up
   let closeK = 0, countK = 0, headTurn = 0, headDroop = 0; // eased 0..1 stop-camera / head weights
   let customBikeRoot = null, customRiderRoot = null;
+  let riderArm = null, riderFore = null, riderHand = null, riderSkin = null;
+  let thumbMesh = null, thumbK = 0;
   let stackRoot, teleGood, telePerf, tickA, tickB, aimMarker, strapA, strapB, strapF;
   let droneG, droneBody, droneRotors = [], droneClaw, droneRope, droneBeam, droneCarry;
   let droneSlingL, droneSlingR, droneRim = null, droneTint = null;
@@ -1971,6 +1973,10 @@ window.R3D = (function () {
     while (bikeBody.children.length) bikeBody.remove(bikeBody.children[0]);
     if (riderMixer) { riderMixer.stopAllAction(); riderMixer = null; }
     customBikeRoot = null; customRiderRoot = null;
+    riderArm = riderFore = riderHand = riderSkin = null;
+    riderHead = null;
+    if (thumbMesh) thumbMesh.visible = false;
+    thumbK = 0;
     rider = null;
     customHero = false;
     riderG = new THREE.Group();
@@ -2084,8 +2090,15 @@ window.R3D = (function () {
         console.warn('R3D: Drive clip missing — rider bind pose only');
       }
       groundToLocalY0(rroot);
-      riderHead = null;
-      rroot.traverse(o => { if (!riderHead && o.isBone && /head$/i.test(o.name)) riderHead = o; });
+      riderHead = null; riderSkin = null;
+      rroot.traverse(o => {
+        if (!riderHead && o.isBone && /head$/i.test(o.name)) riderHead = o;
+        if (o.isSkinnedMesh) riderSkin = o;
+      });
+      riderArm = rroot.getObjectByName('mixamorigRightArm');
+      riderFore = rroot.getObjectByName('mixamorigRightForeArm');
+      riderHand = rroot.getObjectByName('mixamorigRightHand');
+      if (!thumbMesh) buildThumbMesh();
       const seat = seatRiderOnBike(bike, rroot);
       customRiderRoot = rroot;
       customHero = true;
@@ -2514,6 +2527,7 @@ window.R3D = (function () {
     riderG.position.y = ry;
     if (riderMixer) riderMixer.update(dt || 0.016);
     turnHead(dt || 0.016);
+    poseThumbsUp();
     if (rider && !rider.custom) poseRider(rider, riderMood(SIM, rider.mood), dt || 0.016, t);
     /* trailer tilts with the stack; suspension compresses a touch under load
      * (capped so the bed never drops below the stack base) */
@@ -3346,9 +3360,9 @@ window.R3D = (function () {
   /* ---------------------- stop camera: count + close-up ----------------------
    * count: the view leans toward the crate being counted (bottom to top).
    * close-up (after a delivery): the camera moves in on the rider in ~1.2 s,
-   * the rider turns to it (turnHead) and his textured grin faces the player;
-   * it eases back out as the next leg pulls away. Applied after the normal
-   * framing, so the tower compression and base pin never see it (held above). */
+   * the rider turns to it (turnHead), grins, and lifts a thumbs-up; it eases
+   * back out as the next leg pulls away. Applied after the normal framing, so
+   * the tower compression and base pin never see it (held above). */
   const CLOSE_OFF = new THREE.Vector3(120, 26, 175);   // from the head: front-right, a touch above
   const headW = new THREE.Vector3(), headS = new THREE.Vector3(), closeLook = new THREE.Vector3(), closePos = new THREE.Vector3();
   const camNormal = new THREE.Vector3();
@@ -3422,6 +3436,115 @@ window.R3D = (function () {
     if (headScared >= 0.002) QA.multiply(QB.setFromAxisAngle(AXY, Math.sin(SIM.t * 12) * 0.14 * headScared));
     if (headDroop >= 0.002) QA.multiply(QB.setFromAxisAngle(AXX, 0.38 * headDroop));
     riderHead.quaternion.copy(QP.invert().multiply(QA));
+  }
+
+  /* GLB rider has no finger bones, so the close-up thumbs-up lifts the
+   * camera-side arm off the bar (two-bone IK on top of the Drive clip) and
+   * covers the grip fist with a chunky stylized glove + thumb. Weight follows
+   * the same 1.2 s in / 0.6 s out clock as the stop camera. */
+  const TU = {
+    S: new THREE.Vector3(), E: new THREE.Vector3(), H: new THREE.Vector3(),
+    T: new THREE.Vector3(), P: new THREE.Vector3(), ST: new THREE.Vector3(),
+    N: new THREE.Vector3(), BEND: new THREE.Vector3(), ENEW: new THREE.Vector3(),
+    FROM: new THREE.Vector3(), TO: new THREE.Vector3(),
+    QA: new THREE.Quaternion(), QB: new THREE.Quaternion(), QC: new THREE.Quaternion(),
+    QARM: new THREE.Quaternion(), QFORE: new THREE.Quaternion(),
+    HEAD: new THREE.Vector3(), LOOK: new THREE.Vector3(),
+  };
+  function thumbsUpWanted() {
+    if (!SIM) return 0;
+    const r = SIM.route;
+    if (r && r.phase === 'done' && r.closeUp) return clamp((r.since || 0) / 1.2, 0, 1);
+    return clamp((SIM.closeOut || 0) / 0.6, 0, 1);
+  }
+  function buildThumbMesh() {
+    const g = new THREE.Group();
+    const glove = shade('#161616');
+    const fist = ball(1, glove); fist.scale.set(7.1, 6.0, 6.3); g.add(fist);
+    const thumb = new THREE.Mesh(cylGeo, glove); thumb.scale.set(1.9, 9.2, 1.9);
+    thumb.position.set(0.2, 7.2, 0.4); g.add(thumb);
+    const tip = ball(2.0, glove); tip.position.set(0.2, 11.8, 0.4); g.add(tip);
+    const cuff = new THREE.Mesh(cylGeo, glove); cuff.scale.set(3.0, 3.4, 3.0);
+    cuff.position.set(0, -5.2, 0); g.add(cuff);
+    g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.renderOrder = 3; } });
+    g.visible = false;
+    if (scene) scene.add(g);
+    thumbMesh = g;
+    return g;
+  }
+  function aimBone(bone, fromW, toW, pivotW) {
+    TU.FROM.copy(fromW).sub(pivotW);
+    TU.TO.copy(toW).sub(pivotW);
+    if (TU.FROM.lengthSq() < 1e-8 || TU.TO.lengthSq() < 1e-8) return;
+    TU.FROM.normalize(); TU.TO.normalize();
+    TU.QA.setFromUnitVectors(TU.FROM, TU.TO);
+    bone.parent.getWorldQuaternion(TU.QB);
+    bone.getWorldQuaternion(TU.QC);
+    TU.QA.multiply(TU.QC);
+    bone.quaternion.copy(TU.QB.invert().multiply(TU.QA));
+    bone.updateMatrixWorld(true);
+  }
+  function solveThumbArm(target, pole) {
+    riderArm.updateMatrixWorld(true);
+    riderArm.getWorldPosition(TU.S);
+    riderFore.getWorldPosition(TU.E);
+    riderHand.getWorldPosition(TU.H);
+    const lu = TU.S.distanceTo(TU.E), ll = TU.E.distanceTo(TU.H);
+    TU.ST.copy(target).sub(TU.S);
+    let d = TU.ST.length();
+    d = Math.max(Math.abs(lu - ll) + 0.05, Math.min(lu + ll - 0.05, d));
+    TU.ST.normalize();
+    TU.T.copy(TU.S).addScaledVector(TU.ST, d);
+    TU.N.crossVectors(TU.ST, TU.P.copy(pole).sub(TU.S));
+    if (TU.N.lengthSq() < 1e-6) TU.N.crossVectors(TU.ST, AXY);
+    TU.N.normalize();
+    const cosA = clamp((lu * lu + d * d - ll * ll) / (2 * lu * d), -1, 1);
+    const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
+    TU.BEND.crossVectors(TU.N, TU.ST);
+    if (TU.BEND.lengthSq() < 1e-8) TU.BEND.set(0, 0, 1);
+    TU.BEND.normalize();
+    TU.ENEW.copy(TU.S).addScaledVector(TU.ST, lu * cosA).addScaledVector(TU.BEND, lu * sinA);
+    aimBone(riderArm, TU.E, TU.ENEW, TU.S);
+    riderFore.getWorldPosition(TU.E);
+    riderHand.getWorldPosition(TU.H);
+    aimBone(riderFore, TU.H, TU.T, TU.E);
+  }
+  function poseThumbsUp() {
+    const want = thumbsUpWanted();
+    thumbK = want * want * (3 - 2 * want);
+    if (!customHero || !riderArm || !riderFore || !riderHand || !riderHead) {
+      if (thumbMesh) thumbMesh.visible = false;
+      return;
+    }
+    if (thumbK < 0.002) {
+      if (thumbMesh) thumbMesh.visible = false;
+      return;
+    }
+    if (!thumbMesh) buildThumbMesh();
+    TU.QARM.copy(riderArm.quaternion);
+    TU.QFORE.copy(riderFore.quaternion);
+    riderHead.getWorldPosition(TU.HEAD);
+    riderArm.getWorldPosition(TU.S);
+    TU.T.set(TU.HEAD.x + 1.2, TU.HEAD.y + 5.4 + Math.sin((SIM.t || 0) * 7) * 0.35 * thumbK, TU.HEAD.z + 20.5);
+    TU.P.set(TU.S.x - 6, TU.S.y - 14, TU.S.z + 16);
+    solveThumbArm(TU.T, TU.P);
+    TU.QC.copy(riderArm.quaternion);
+    riderArm.quaternion.slerpQuaternions(TU.QARM, TU.QC, thumbK);
+    TU.QC.copy(riderFore.quaternion);
+    riderFore.quaternion.slerpQuaternions(TU.QFORE, TU.QC, thumbK);
+    riderArm.updateMatrixWorld(true);
+    if (riderSkin && riderSkin.skeleton) riderSkin.skeleton.update();
+    riderHand.getWorldPosition(TU.H);
+    TU.TO.copy(TU.HEAD).sub(TU.H); TU.TO.y = 0;
+    if (TU.TO.lengthSq() > 1e-6) TU.TO.normalize(); else TU.TO.set(-1, 0, 0);
+    thumbMesh.position.copy(TU.H).addScaledVector(TU.TO, 3.6).add(TU.FROM.set(0, 1.1, 0));
+    thumbMesh.scale.setScalar(1);
+    if (camera) {
+      TU.LOOK.copy(camera.position); TU.LOOK.y = thumbMesh.position.y;
+      thumbMesh.up.set(0, 1, 0);
+      thumbMesh.lookAt(TU.LOOK);
+    }
+    thumbMesh.visible = true;
   }
 
   /* -------------------------- public API ------------------------------ */
