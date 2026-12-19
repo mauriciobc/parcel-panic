@@ -2424,7 +2424,9 @@ window.R3D = (function () {
   /* ============================ resize ================================ */
   function resize() {
     if (!ok) return;
-    W = window.innerWidth; H = window.innerHeight;
+    const vv = window.visualViewport;
+    W = (vv && vv.width > 0) ? vv.width : window.innerWidth;
+    H = (vv && vv.height > 0) ? vv.height : window.innerHeight;
     DS = viewS();
     PX = viewW() / 2 - 14;
     DPR3 = clamp(window.devicePixelRatio || 1, 1, 2);

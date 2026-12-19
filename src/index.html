@@ -19,6 +19,12 @@
     <path class="silent" d="m16 10 5 5m0-5-5 5"/>
   </svg>
 </button>
+<button id="fullBtn" class="hudbtn" type="button" aria-label="Enter fullscreen" aria-pressed="false">
+  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path class="fs-enter" d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
+    <path class="fs-exit" d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/>
+  </svg>
+</button>
 <div id="srStatus" class="sr-only" role="status" aria-live="polite"></div>
 <div id="rotate">ROTATE TO PORTRAIT</div>
 
@@ -69,6 +75,7 @@
       <div class="setrow"><label for="setMusic">MUSIC</label><input id="setMusic" type="range" min="0" max="100" step="5" value="75" aria-label="Music volume"></div>
       <div class="setrow"><label for="setSfx">SFX</label><input id="setSfx" type="range" min="0" max="100" step="5" value="90" aria-label="Effects volume"></div>
       <div class="setrow toggles"><label><input id="setMute" type="checkbox"> MUTE ALL</label></div>
+      <div class="setrow fs-row"><button id="fullMenuBtn" class="linkbtn" type="button" aria-pressed="false">FULLSCREEN</button></div>
     </div>
     <button class="cta" id="resumeBtn" type="button">RESUME</button>
   </div>

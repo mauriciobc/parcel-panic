@@ -21,6 +21,8 @@ An endless delivery run with a tower to balance. Ride, drop parcels onto the tra
 - Fixed 120 Hz balance simulation; shared terrain mapping in `src/terrain.js`
 - Safe-area-aware HUD, landscape rotate prompt, pause/help overlay, ARIA live status
 - Responsive scaling keeps the full 844-unit design floor visible on short and landscape viewports
+- Canvas fills the dynamic viewport (`dvw`/`dvh`) so mobile browser chrome never crops the HUD
+- Fullscreen toggle when the Fullscreen API is available; hidden on browsers that cannot fullscreen a page
 
 ## Development
 

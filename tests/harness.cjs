@@ -30,9 +30,11 @@ function mulberry32(a) {
   };
 }
 
+const VIEW = { w: 390, h: 844 };
 function fakeEl(id) {
   const classes = new Set(id === 'overOverlay' ? ['overlay', 'hidden'] : ['overlay']);
   const listeners = {};
+  const attrs = {};
   const el = {
     id, textContent: '', innerHTML: '', style: {}, children: [], width: 0, height: 0,
     classList: {
@@ -45,8 +47,8 @@ function fakeEl(id) {
     removeChild: () => {},
     querySelector: () => fakeEl('q'),
     querySelectorAll: () => [],
-    setAttribute: () => {}, getAttribute: () => null,
-    getBoundingClientRect: () => ({ left: 0, top: 0, width: 390, height: 844 }),
+    setAttribute: (k, v) => { attrs[k] = String(v); }, getAttribute: k => (k in attrs ? attrs[k] : null),
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: VIEW.w, height: VIEW.h }),
     getContext: () => ctx2d(),
   };
   return el;
@@ -96,16 +98,32 @@ function makeGame(opts) {
       return s >= F - K ? S - (F - s) * sTop : sLow * s;
     };
   }
+  VIEW.w = o.width || 390; VIEW.h = o.height || 844;
   const document = {
     getElementById: id => (els[id] = els[id] || fakeEl(id)),
     createElement: t => fakeEl(t),
     addEventListener: (t, f) => { (docListeners[t] = docListeners[t] || []).push(f); },
     hidden: false,
     body: fakeEl('body'),
+    documentElement: fakeEl('html'),
+    fullscreenEnabled: o.fullscreenEnabled === true,
+    fullscreenElement: null,
   };
+  if (document.fullscreenEnabled) {
+    document.documentElement.requestFullscreen = () => {
+      document.fullscreenElement = document.documentElement;
+      (docListeners.fullscreenchange || []).forEach(f => f({}));
+      return Promise.resolve();
+    };
+    document.exitFullscreen = () => {
+      document.fullscreenElement = null;
+      (docListeners.fullscreenchange || []).forEach(f => f({}));
+      return Promise.resolve();
+    };
+  }
   const sandbox = {
     console, document, R3D,
-    innerWidth: o.width || 390, innerHeight: 844, devicePixelRatio: 1,
+    innerWidth: VIEW.w, innerHeight: VIEW.h, devicePixelRatio: 1,
     addEventListener: (t, f) => { (winListeners[t] = winListeners[t] || []).push(f); },
     requestAnimationFrame: () => 0,
     performance: { now: () => clock },
@@ -148,7 +166,7 @@ function makeGame(opts) {
       cv.dispatch(type, { clientX: x, clientY: y, preventDefault() {} });
     },
     advanceClock(ms) { clock += ms; },
-    resize(w, h) { sandbox.innerWidth = w; sandbox.innerHeight = h; (winListeners.resize || []).forEach(f => f({})); },
+    resize(w, h) { VIEW.w = w; VIEW.h = h; sandbox.innerWidth = w; sandbox.innerHeight = h; (winListeners.resize || []).forEach(f => f({})); },
     win(type, e) { (winListeners[type] || []).forEach(f => f(e)); },
     doc(type, e) { (docListeners[type] || []).forEach(f => f(e)); },
     popups() { return T.POPS.filter(p => p.on).map(p => p.txt); },
