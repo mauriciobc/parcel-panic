@@ -514,13 +514,14 @@ const G = {
 
 /* ---------- particles (pooled) ---------- */
 const POOL = [];
-for (let i = 0; i < 380; i++) POOL.push({ on: false, x: 0, y: 0, vx: 0, vy: 0, r: 0, vr: 0, life: 0, max: 1, size: 3, col: '#fff', grav: 0, shape: 0, z: 24 });
+for (let i = 0; i < 380; i++) POOL.push({ on: false, x: 0, y: 0, vx: 0, vy: 0, r: 0, vr: 0, life: 0, max: 1, size: 3, col: '#fff', grav: 0, shape: 0, z: 26 });
 let poolIdx = 0;
 function spawnP(x, y, vx, vy, life, size, col, grav, shape, vr, raw, z) {
   const p = POOL[poolIdx]; poolIdx = (poolIdx + 1) % POOL.length;
   p.on = true; p.x = x; p.y = y; p.vx = vx; p.vy = vy; p.life = life; p.max = life;
   p.size = size; p.col = col; p.grav = grav || 0; p.shape = shape || 0; p.r = 0; p.vr = vr || 0;
-  p.raw = !!raw; p.z = z === undefined ? 24 : z;
+  /* z: world depth for render3d (26 = the rig's front plane; the rival passes its own) */
+  p.raw = !!raw; p.z = z === undefined ? 26 : z;
 }
 function burst(x, y, n, fn, raw) {
   for (let i = 0; i < n; i++) { POOL[poolIdx].raw = !!raw; fn(i); }

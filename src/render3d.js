@@ -1954,7 +1954,8 @@ window.R3D = (function () {
   function syncCheckpoint() {
     if (!checkpointG || !SIM.route) return;
     const r = SIM.route;
-    const active = r.phase === 'ride' || r.phase === 'brake' || r.phase === 'choose';
+    /* stays up through the whole stop (count included) so it does not blink */
+    const active = r.phase === 'ride' || r.phase === 'brake' || r.phase === 'count' || r.phase === 'choose';
     checkpointG.visible = active;
     if (!active) return;
     /* The marker approaches from the right, then settles on the far roadside
@@ -2446,7 +2447,7 @@ window.R3D = (function () {
       const a = clamp(p.life / p.max, 0, 1);
       pos[i * 3] = WX(p.x);
       pos[i * 3 + 1] = p.raw ? WY(p.y) : dispW(WY(p.y));
-      pos[i * 3 + 2] = 26;
+      pos[i * 3 + 2] = p.z === undefined ? 26 : p.z;   /* rival bursts sit at RIV_Z */
       const c = colRGB(p.col);
       col[i * 3] = c[0]; col[i * 3 + 1] = c[1]; col[i * 3 + 2] = c[2];
       siz[i] = p.shape === 2 ? p.size * 3.4 : p.size * 2.1;
