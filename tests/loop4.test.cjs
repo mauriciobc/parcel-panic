@@ -31,24 +31,28 @@ function untilPhase(g, ph, max) {
   return g.G.route.phase === ph;
 }
 
-test('first leg is 300 m, each next leg +50 m, each with a customer name', () => {
+test('each leg is longer than the one before, each with a customer name', () => {
+  // loop P1 (Dec 19): leg length comes from the stop's time budget with the
+  // pull-away and the speed ramp; legs still grow stop after stop
   const g = setup();
   const r = g.G.route;
   assert.strictEqual(r.stop, 1);
-  assert.strictEqual(r.legLen, 300);
+  assert.strictEqual(r.legLen, 270, 'first leg: 60 s from a 55% start');
   assert.ok(r.customer.length > 0);
-  g.T.newTower(); g.T.newLeg();
-  assert.strictEqual(r.stop, 2);
-  assert.strictEqual(r.legLen, 350);
-  g.T.newLeg();
-  assert.strictEqual(r.legLen, 400);
+  let prev = r.legLen;
+  for (let s = 2; s <= 5; s++) {
+    g.G.speed = 0; g.T.newTower(); g.T.newLeg();
+    assert.strictEqual(r.stop, s);
+    assert.ok(r.legLen > prev, 'stop ' + s + ': ' + r.legLen + ' m after ' + prev + ' m');
+    prev = r.legLen;
+  }
 });
 
 test('metres left fall with the ride; at 0 the bike brakes and drops are blocked', () => {
   const g = setup(['standard', 'standard', 'standard']);
   const l0 = g.G.route.legLeft;
   g.step(2);
-  assert.ok(g.G.route.legLeft < l0 - 8, 'about 6 m/s');
+  assert.ok(g.G.route.legLeft < l0 - 5, 'pulls away at about 55% of 6 m/s');
   arriveNow(g);
   g.step(1.3, () => { g.G.bumpTimer = 99; });
   assert.ok(g.G.speed < 0.5, 'stopped: ' + g.G.speed);
@@ -103,8 +107,8 @@ test('after a delivery a new tower and a new leg start, tosses reset, reputation
   arriveNow(g);
   assert.ok(untilPhase(g, 'ride', 20));
   assert.strictEqual(g.G.route.stop, 2);
-  assert.strictEqual(g.G.route.legLen, 350);
-  assert.ok(g.G.route.legLeft > 349);
+  assert.ok(g.G.route.legLen > 270, 'the next leg is longer: ' + g.G.route.legLen);
+  assert.ok(g.G.route.legLeft > g.G.route.legLen - 1);
   assert.strictEqual(g.G.stack.length, 1);
   assert.strictEqual(g.G.refuseLeft, 3);
   assert.strictEqual(g.G.route.rep, 3);

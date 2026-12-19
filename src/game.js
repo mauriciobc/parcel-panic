@@ -718,7 +718,7 @@ const RIVAL_NAMES = ['KOSTEY', 'MAYA', 'BRUNO', 'ZAZA', 'OTTO', 'LU'];
 function resetRun() {
   G.running = true; G.over = false; G.overReason = '';
   G.angle = 0; G.omega = 0; G.leanIn = 0;
-  G.speed = 6; G.speedOverride = null; G.dist = 0;
+  G.speed = ROUTE.speedBase * ROUTE.rampStart; G.speedOverride = null; G.dist = 0; G.rampP = 0;
   G.scoreF = 0; G.bonus = 0; G.combo = 0;
   G.swingPhase = rnd(0, TAU); G.parcel = null; G.reload = 0.2; G.incoming = 1;
   G.hold = nextParcel(); G.preview = nextParcel();
@@ -757,7 +757,7 @@ function startRun() {
 }
 function gameOver(reason) {
   if (G.over) return;
-  G.over = true; G.running = false; G.overReason = reason;
+  G.over = true; G.running = false; G.overReason = reason; G.rampP = 0;
   G.overAt = performance.now(); // taps right after the loss must not skip the score screen
   G.best = Math.max(G.best, Math.floor(G.scoreF + G.bonus));
   try { localStorage.setItem(STORE.best, String(G.best)); } catch (e) { /* private mode */ }
@@ -839,7 +839,10 @@ function refuse() {
  * 3 reputation points; with none left the run ends. */
 const ROUTE = {
   firstLeg: 300, legStep: 50,   // metres: first leg, then +50 per stop ...
-  legMaxT: 60,                   // ... capped at about 60 s of riding (owner's call, Dec 17)
+  legMaxT: 60,                   // ... capped at about 60 s of riding (owner's call, Dec 17) ...
+  legMaxFrom: 5, legMaxStep: 3, legMaxCap: 75, // ... then +3 s per stop after stop 5, up to 75 s (owner's call, Dec 19)
+  rampStart: 0.55,               // each leg pulls away at 55% of the stop's top speed ...
+  rampEnd: 0.8,                  // ... and reaches 100% at 80% of the leg (smooth), then holds to the brake
   rep: 3,                        // failed deliveries the run survives - 1
   minCrates: 3,                  // fewer on arrival = failed delivery
   brakeT: 1.3,                   // s to stop at the customer
@@ -931,8 +934,30 @@ function requestText() {
 function reqMult() { return G.route && G.route.request && requestStatus(G.route.request).met ? reqBonus(G.route.request) : 1; }
 const CUSTOMERS = ['ANA', 'RUI', 'DONA LIA', 'SR. JOÃO', 'BIA', 'THEO', 'NINA', 'CAIO', 'LOLA', 'DUDA', 'TIO BETO', 'MEL'];
 function countStep(n) { return Math.min(ROUTE.countStep, ROUTE.countMax / Math.max(1, n)); }
+/* the stop's top speed; inside a leg the bike ramps up to it (legSpeedAt) */
 function legSpeed() {
   return Math.min(ROUTE.speedMax, ROUTE.speedBase + (G.route.stop - 1) * ROUTE.speedPerStop);
+}
+function rampFrac(p) {
+  const x = clamp(p / ROUTE.rampEnd, 0, 1);
+  return ROUTE.rampStart + (1 - ROUTE.rampStart) * x * x * (3 - 2 * x);
+}
+/* target speed at a share p (0..1) of the leg already ridden */
+function legSpeedAt(p) { return legSpeed() * rampFrac(p); }
+/* riding-time budget for a stop: 60 s, then +3 s per stop after stop 5, up to 75 s */
+function legMaxT(stop) {
+  return Math.min(ROUTE.legMaxCap, ROUTE.legMaxT + Math.max(0, stop - ROUTE.legMaxFrom) * ROUTE.legMaxStep);
+}
+/* seconds to ride a leg of len metres from speed v0, with the same pull-away
+ * and ramp the ride uses (update(): lerp toward legSpeedAt at rate 1.5) */
+function legRideTime(len, v0) {
+  const top = legSpeed(), dt = 1 / 30, k = 1 - Math.exp(-1.5 * dt);
+  let t = 0, d = 0, v = v0 || 0;
+  while (d < len && t < 300) {
+    v = lerp(v, top * rampFrac(d / len), k);
+    d += v * dt; t += dt;
+  }
+  return t;
 }
 function carryMult(k) { return Math.pow(ROUTE.carryStep, k); }
 function heightMult(n) {
@@ -941,9 +966,18 @@ function heightMult(n) {
 function newLeg() {
   const r = G.route;
   r.stop++;
-  // +50 m per stop, but never more than about a minute at this stop's speed
-  r.legLen = Math.min(ROUTE.firstLeg + (r.stop - 1) * ROUTE.legStep,
-    Math.floor(legSpeed() * ROUTE.legMaxT / 10) * 10);
+  // +50 m per stop, but no longer than this stop's time budget allows,
+  // counting the pull-away and the speed ramp (whole 10 m)
+  // timed from a standstill: a leg's length depends on the stop alone, so a
+  // leg started mid-ride (a failed delivery on the road) or at the run start
+  // is never longer than one that pulls away from a stop
+  const cap = ROUTE.firstLeg + (r.stop - 1) * ROUTE.legStep, budget = legMaxT(r.stop), v0 = 0;
+  let lo = 0, hi = Math.floor(cap / 10);
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (legRideTime(mid * 10, v0) <= budget) lo = mid; else hi = mid - 1;
+  }
+  r.legLen = Math.max(10, lo * 10);
   r.legLeft = r.legLen;
   r.aheadWarn = false;
   let c; do { c = CUSTOMERS[(Math.random() * CUSTOMERS.length) | 0]; } while (c === r.customer && CUSTOMERS.length > 1);
@@ -1482,7 +1516,12 @@ function update(dt) {
     const ph = G.route.phase;
     if (ph !== 'ride') G.speed = ph === 'brake' ? Math.max(0, G.speed - G.speed * dt * 4 - dt * 2) : 0; // brake at the stop
     else if (G.speedOverride !== null) G.speed = lerp(G.speed, G.speedOverride, 1 - Math.exp(-3 * dt));
-    else G.speed = lerp(G.speed, legSpeed(), 1 - Math.exp(-1.5 * dt)); // pulls away again after a stop
+    else { // pulls away after a stop, then ramps up toward the delivery
+      const r0 = G.route, p = r0.legLen > 0 ? 1 - r0.legLeft / r0.legLen : 0;
+      G.speed = lerp(G.speed, legSpeedAt(p), 1 - Math.exp(-1.5 * dt));
+      G.rampP = clamp(p, 0, 1);
+    }
+    if (ph !== 'ride') G.rampP = 0;   // render3d widens the view only in the last stretch of a ride
     G.dist += G.speed * dt;
     G.scoreF += G.speed * dt * 0.5;
     if (!G.over) updateRoute(dt);

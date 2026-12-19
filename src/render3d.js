@@ -2812,6 +2812,7 @@ window.R3D = (function () {
   const SUN_LOOK_Y = 150;  // camera look height at the start; the sun rises above it
   const lookT = new THREE.Vector3();
   let punchFov = 50;
+  let fastFov = 0;             // eased 0..1 share of the speed-ramp FOV widening
   let pitchBias = 0;           // keeps the rig base pinned near y=688 at lock
   function updateCamera(dt) {
     const n = SIM.stack.length;
@@ -2857,7 +2858,11 @@ window.R3D = (function () {
     if (!camera.userData) camera.userData = {};
     camera.userData.look = look;
     /* punch: brief zoom-in on perfect landings */
-    punchFov = 50 * (1 - SIM.zoomPunch * 0.5);
+    /* speed ramp: the view widens up to +3 deg over the last stretch of a ride
+     * (top speed, from 80% of the leg), eased in and out so it never jumps */
+    const fastT = clamp(((SIM.rampP || 0) - 0.8) / 0.1, 0, 1);
+    fastFov = lerp(fastFov, fastT, 1 - Math.exp(-3 * (dt || 0.016)));
+    punchFov = 50 * (1 - SIM.zoomPunch * 0.5) + 3 * fastFov;
     if (Math.abs(camera.fov - punchFov) > 0.01) { camera.fov = punchFov; camera.updateProjectionMatrix(); }
     /* compression controller: measure the cluster top at the solved camera.
      * Overflow shrinks the displayed top (compression), slack grows it back
