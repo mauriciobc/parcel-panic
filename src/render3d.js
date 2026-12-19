@@ -2895,8 +2895,18 @@ window.R3D = (function () {
     const i = Math.min(SIM.stack.length, Math.floor(b.level));
     const cx = tiltX(i), cy = STACK_BASE + stackMapY(b.level * PH) * Math.cos(SIM.angle);
     const face = cx + BIRD_REACH;                  // beak on the crate's front face at the crossing
-    let x, y, z = 8, roll = 0;
-    if (t < 0 || !b.hit) { x = face - BIRD_V * t; y = cy + Math.sin(SIM.t * 5) * 3; }
+    let x, y, z = 8, roll = 0, rotY = 0;
+    if (b.perch) {
+      /* a percher glides in onto the top crate's lid, sits on the side it
+       * weighs on (b.dir), and flies off up and back when it leaves */
+      const n = SIM.stack.length;
+      const sx = tiltX(n) + b.dir * 16, sy = STACK_BASE + stackMapY(n * PH) * Math.cos(SIM.angle) + 9;
+      if (t < 0) { x = sx - BIRD_V * 0.6 * t; y = sy - 70 * t; }
+      else if (b.frozen) { x = sx + 30; y = sy - 260 * t * t; z = 70; roll = 0.3; }
+      else if (b.perched || b.leftAt === undefined) { x = sx; y = sy; rotY = b.dir > 0 ? Math.PI : 0; roll = SIM.angle; }
+      else { const l = r.t - b.leftAt; x = sx - 150 * l; y = sy + 130 * l; }
+    }
+    else if (t < 0 || !b.hit) { x = face - BIRD_V * t; y = cy + Math.sin(SIM.t * 5) * 3; }
     else if (b.frozen) { x = face; y = cy - 260 * t * t; z = 70; roll = 0.3; } // an ice block drops in front of the tower
     else { x = face + 90 * t; y = cy + 160 * t - 120 * t * t; roll = t * 9; }   // knocked back up and away
     const icy = !!(b.frozen && t >= 0);
@@ -2905,8 +2915,10 @@ window.R3D = (function () {
       hazBird.traverse(o => { if (o.isMesh) { o.material = icy ? ICE_M : o.userData.mat0 || o.material; } });
     }
     hazBird.position.set(x, y, z);   // world = stackRoot space shifted by STACK_BASE
-    hazBird.rotation.set(0, 0, roll);
-    const fl = icy ? 0.2 : Math.sin(SIM.t * (b.hit && t >= 0 ? 30 : 16)) * 0.7;
+    hazBird.rotation.set(0, rotY, roll);
+    const sitting = b.perched;                     // wings folded, a flap now and then
+    const fl = icy ? 0.2 : sitting ? (Math.sin(SIM.t * 3) > 0.92 ? Math.sin(SIM.t * 40) * 0.5 : -0.9)
+      : Math.sin(SIM.t * (b.hit && t >= 0 ? 30 : 16)) * 0.7;
     hazBird.userData.wings[0].rotation.x = fl; hazBird.userData.wings[1].rotation.x = -fl;
   }
 

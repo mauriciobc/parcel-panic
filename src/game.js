@@ -508,7 +508,8 @@ function updateBird(rr, n, u) {
   if (!b && rr.birds.length && rr.t >= rr.birds[0].t - ROUTE.birdLead) {
     const p = rr.birds.shift();
     if (n < ROUTE.birdMinCrates) return;
-    G.bird = { tc: p.t, level: n - 0.5, dir: -1, hit: false, crossed: false };
+    G.bird = { tc: p.t, level: n - 0.5, dir: p.perch ? (Math.random() < 0.5 ? -1 : 1) : -1, hit: false, crossed: false,
+      perch: !!p.perch, perched: false, landN: 0 };
     AUDIO.squawk();
     return;
   }
@@ -516,14 +517,40 @@ function updateBird(rr, n, u) {
   if (!b.crossed && rr.t < b.tc - ROUTE.birdCommit && n > 0) b.level = n - 0.5;
   if (!b.crossed && rr.t >= b.tc) {
     b.crossed = true;
-    if (n > 0 && b.level <= n + 0.2) hitBird(b, n, u);
+    if (b.perch) { if (n > 0 && b.level <= n + 0.2) perchBird(b, n); }
+    else if (n > 0 && b.level <= n + 0.2) hitBird(b, n, u);
   }
-  if (rr.t >= b.tc + 1.2) G.bird = null;
+  if (b.perched) {
+    // it leaves after birdPerchT s, or at once if a crate lands on it or the
+    // crate under it falls off
+    const gone = rr.t >= b.tc + ROUTE.birdPerchT || n !== b.landN;
+    if (gone) { b.perched = false; b.leftAt = rr.t; AUDIO.squawk(); }
+  }
+  const end = b.perch && b.hit ? (b.leftAt !== undefined ? b.leftAt + 1 : Infinity) : b.tc + 1.2;
+  if (rr.t >= end) G.bird = null;
+}
+/* a perching bird lands on the top crate. Soft landing: it weighs on the side
+ * the icon showed (ROUTE.birdPerchTilt on the resting lean, read in update()),
+ * for ROUTE.birdPerchT s. On ice cream or a frozen clump it freezes and drops
+ * off with no weight; on anything else (a TNT too: it lands, it does not hit)
+ * it only weighs. */
+function perchBird(b, n) {
+  b.hit = true;
+  const i = n - 1, it = G.stack[i];
+  const x = crateX(i), y = RACK_Y + G.camOff - (i + 1) * PARCEL_H;
+  if (it.type === 'icecream' || it.frozen) {
+    b.frozen = true; b.leftAt = G.route.t;
+    AUDIO.freezeSfx(); buzz(8);
+    popup(x + 20, y - 10, 'FROZEN BIRD!', '#9fe8ff', 17);
+    return;
+  }
+  b.perched = true; b.landN = n; b.level = n;
+  AUDIO.land(0.05); buzz(6);
 }
 /* the crate the bird is aimed at now, for the icon (a live TNT shows red) */
 function birdTarget(b) {
   const n = G.stack.length;
-  if (!b || !n) return null;
+  if (!b || !n || b.perch) return null; // a percher lands softly: no TNT warning needed
   return G.stack[Math.min(n - 1, Math.floor(b.level))];
 }
 function liveTNT(it) { return !!(it && it.type === 'explosive' && !it.defused && !it.cracked); }
@@ -562,7 +589,10 @@ function hitBird(b, n, u) {
 function birdHint() {
   const b = G.bird;
   if (!b || b.crossed || G.hint) return;
-  if (liveTNT(birdTarget(b)) && !SEEN.has('birdtnt')) { // the dangerous case teaches its own way out
+  if (b.perch && !SEEN.has('birdperch')) {
+    showHint('BIRD LANDS: HOLD THE LEAN', '#cfe3f5', 2.4);
+    G.hint.teach = 'birdperch';
+  } else if (liveTNT(birdTarget(b)) && !SEEN.has('birdtnt')) { // the dangerous case teaches its own way out
     showHint('BIRD ON TNT! COVER IT', '#ff8a7a', 2.4);
     G.hint.teach = 'birdtnt';
   } else if (!SEEN.has('bird')) {
@@ -609,7 +639,7 @@ const G = {
   camOff: 0, shakeT: 0, shakeMag: 0,
   freezeClumps: 0, detachCd: 0,
   holeWarn: 0, bumpKick: 0, holeBig: false, holeBehindBig: false, holeSoon: 0, holeDir: 0,
-  bird: null,              // the bird crossing now (loop P4): { tc, level, dir, hit, crossed, frozen, boom }
+  bird: null,              // the bird crossing now (loop P4): { tc, level, dir, hit, crossed, frozen, boom, perch, perched }
   noHoles: false,          // automation hook: a calm road, no potholes and no birds (tests)
   t: 0, fps: 60, milestone: 500,
   nextForced: null,
@@ -989,6 +1019,10 @@ const ROUTE = {
   birdKick: 0.8,                 // x the small pothole's jolt at the same speed and height
   birdCommit: 0.4,               // s: it follows the top until this close, then holds its height
   birdMinCrates: 4,              // a lower tower is not worth a dive: the bird does not come
+  // perching birds (owner, Dec 19: "Incluir o que pousa"): from stop 6 some
+  // birds land on the top crate for birdPerchT s and weigh on one side
+  birdPerchFrom: 6, birdPerchP: 0.35, birdPerchT: 2.0,
+  birdPerchTilt: 0.05,           // rad: where its weight moves the tower's resting lean
   heightFrom: 5, heightStep: 0.10, heightMax: 1.0, // +10% per crate above 5, up to +100%
 };
 /* customer requests (spec): each stop asks one simple thing; meeting it is
@@ -1151,7 +1185,8 @@ function planHoles(len, v0, from, stop, rand) {
 /* birds for a leg (loop P4): crossing times (s from the leg start) placed at
  * random between ROUTE.birdFirst and the time the bike is ROUTE.holeClear m
  * from the stop, never within ROUTE.birdHoleGap s of a pothole's planned jolt
- * and ROUTE.birdGap s from another bird (so at most one is on screen). */
+ * (a perching bird removes the holes planned while it sits) and far enough
+ * from another bird that at most one is on screen. */
 function birdsFor(stop) {
   return stop < ROUTE.birdFrom ? 0 : stop < 6 ? 1 : stop < 8 ? 2 : 3;
 }
@@ -1165,13 +1200,27 @@ function planBirds(holes, len, v0, from, stop, rand) {
     v = lerp(v, top * rampFrac(d / len, from), k);
     d += v * dt; t += dt;
   }
-  const t1 = t - 1.2; // the last crossing: the bird is gone (1.2 s later) before the last 60 m
-  for (let tries = 0; out.length < want && tries < 80; tries++) {
-    const c = ROUTE.birdFirst + rand() * (t1 - ROUTE.birdFirst);
-    if (c < ROUTE.birdFirst || c > t1) continue;
-    if (holes.some(h => Math.abs(h.t - c) < ROUTE.birdHoleGap)) continue;
-    if (out.some(b => Math.abs(b.t - c) < ROUTE.birdGap)) continue;
-    out.push({ t: c });
+  // a bird is on screen from birdLead s before its crossing until it leaves:
+  // 1.2 s after a hit, or birdPerchT + 1 s after it lands
+  const stay = perch => perch ? ROUTE.birdPerchT + 1 : 1.2;
+  // each bird's kind is drawn first, then a place is sought for it (a percher
+  // needs a longer quiet stretch; if none is found it comes as a plain bird)
+  const kinds = [];
+  for (let i = 0; i < want; i++) kinds.push(stop >= ROUTE.birdPerchFrom && rand() < ROUTE.birdPerchP);
+  for (let tries = 0; out.length < want && tries < 160; tries++) {
+    const perch = kinds[out.length];
+    const c = ROUTE.birdFirst + rand() * (t - stay(perch) - ROUTE.birdFirst); // gone before the last 60 m
+    if (c < ROUTE.birdFirst || c + stay(perch) > t) continue;
+    // never near a pothole's jolt: a plain bird looks for a gap between holes;
+    // a percher needs a longer one, so it clears the holes in its stretch
+    const quietTo = c + (perch ? ROUTE.birdPerchT : 0);
+    const near = h => h.t > c - ROUTE.birdHoleGap && h.t < quietTo + ROUTE.birdHoleGap;
+    if (!perch && holes.some(near)) continue;
+    // one on screen at a time: the next is called only after this one left
+    if (out.some(b => (b.t < c ? c - b.t < Math.max(ROUTE.birdGap, stay(b.perch) + ROUTE.birdLead + 0.3)
+                               : b.t - c < Math.max(ROUTE.birdGap, stay(perch) + ROUTE.birdLead + 0.3)))) continue;
+    if (perch) for (let i = holes.length - 1; i >= 0; i--) if (near(holes[i])) holes.splice(i, 1);
+    out.push({ t: c, perch });
   }
   return out.sort((a, b) => a.t - b.t);
 }
@@ -1789,7 +1838,11 @@ function update(dt) {
     const L = Math.min(4, n);
     for (let i = n - L; i < n; i++) mean += G.stack[i].offset;
     mean /= L;
-    const bias = placementTilt(mean, n);
+    // a perching bird's weight tips the tower toward its side (b.dir, the side
+    // the icon's arrow shows). The tower falls away from `bias` (it is the
+    // inverted pendulum's balance point), so the bird moves it the other way.
+    const perchW = G.bird && G.bird.perched ? -G.bird.dir * ROUTE.birdPerchTilt : 0;
+    const bias = placementTilt(mean, n) + perchW;
     const leanT = G.leanIn * (0.9 + 1.4 * Math.abs(G.leanIn));
     // self-righting spring (springK): strong centre, weak brink plateau, none past the threshold
     const a = Math.abs(G.angle);
@@ -2172,12 +2225,14 @@ function birdWarnY(level) {
 }
 function drawBirdWarn() {
   const b = G.bird, r = G.route;
-  if (!b || b.crossed || !r || r.phase !== 'ride' || G.over) return;
+  if (!b || !r || r.phase !== 'ride' || G.over) return;
+  if (b.crossed && !b.perched) return;
   const tt = b.tc - r.t;
-  const a = clamp(tt / 0.3, 0, 1) * clamp((ROUTE.birdLead - tt) / 0.15, 0, 1);
+  // a percher's icon stays up while it sits, so its side stays on screen
+  const a = b.perched ? 1 : clamp(tt / 0.3, 0, 1) * clamp((ROUTE.birdLead - tt) / 0.15, 0, 1);
   if (a <= 0) return;
   const tnt = liveTNT(birdTarget(b));   // aimed at a live TNT: red, with a TNT tag, so the player covers it
-  const x = VW - 34, y = birdWarnY(b.level), col = tnt ? '#ff5a4a' : '#cfe3f5';
+  const x = VW - 34, y = birdWarnY(b.level), col = tnt ? '#ff5a4a' : b.perch ? '#ffe08a' : '#cfe3f5';
   const pulse = 1 + 0.08 * Math.sin(G.t * (10 + (ROUTE.birdLead - tt) * 14));
   cx2.save();
   cx2.globalAlpha = a; cx2.translate(x, y); cx2.scale(pulse, pulse);
@@ -2199,6 +2254,11 @@ function drawBirdWarn() {
   cx2.strokeStyle = '#c3ccd6'; cx2.lineWidth = 3; cx2.lineCap = 'round';
   const fl = Math.sin(G.t * 18) * 4;
   cx2.beginPath(); cx2.moveTo(0, 9); cx2.lineTo(7, 1 - fl); cx2.lineTo(14, 4 - fl); cx2.stroke();
+  if (b.perch) { // it lands: legs down onto a small crate
+    cx2.strokeStyle = '#ff9a2a'; cx2.lineWidth = 2;
+    cx2.beginPath(); cx2.moveTo(-1, 15); cx2.lineTo(-2, 19); cx2.moveTo(4, 15); cx2.lineTo(5, 19); cx2.stroke();
+    cx2.fillStyle = '#c99a5e'; cx2.fillRect(-9, 19, 20, 3);
+  }
   if (tnt) {
     roundChip(-27, -34, 30, 15, 5, '#e8382c', '#ffffff');
     cx2.fillStyle = '#ffffff'; cx2.font = '900 10px system-ui, sans-serif';

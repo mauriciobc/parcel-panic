@@ -242,12 +242,111 @@ test('a tower under 4 crates gets no bird', () => {
   assert.ok(Math.abs(g.G.angle) < 1e-6);
 });
 
+/* a perching bird crossing in `inS` s, landing on side `dir` */
+function perchSky(n, inS, top, dir) {
+  const g = sky(n, 20, [], top);
+  g.G.route.birds = [{ t: inS, perch: true }];
+  const step = g.step; // the side is random at its call: pin it to `dir` until it lands
+  g.step = (sec, cb) => step(sec, () => { if (g.G.bird && !g.G.bird.crossed) g.G.bird.dir = dir; return cb && cb(); });
+  return g;
+}
+
+test('perching birds: only from stop 6, about a third of them, sitting clear of the holes', () => {
+  const T = makeGame().T;
+  for (const stop of [4, 5]) { const g = atStop(stop); for (let k = 0; k < 20; k++) assert.ok(g.T.planBirds([], 600, 0, 0.55, stop, rand).every(b => !b.perch)); }
+  let perch = 0, all = 0;
+  for (const stop of [6, 9, 13]) {
+    const g = atStop(stop), len = g.G.route.legLen;
+    for (let k = 0; k < 40; k++) {
+      const holes = g.T.planHoles(len, 0, T.ROUTE.rampStart, stop, rand);
+      const bs = g.T.planBirds(holes, len, 0, T.ROUTE.rampStart, stop, rand);
+      for (const b of bs) {
+        all++; if (!b.perch) continue; perch++;
+        for (const h of holes) assert.ok(h.t < b.t - T.ROUTE.birdHoleGap || h.t > b.t + T.ROUTE.birdPerchT + T.ROUTE.birdHoleGap, 'hole while it sits');
+      }
+      for (let i = 1; i < bs.length; i++) {
+        const prevStay = bs[i - 1].perch ? T.ROUTE.birdPerchT + 1 : 1.2;
+        assert.ok(bs[i].t - T.ROUTE.birdLead >= bs[i - 1].t + prevStay, 'one on screen at a time');
+      }
+    }
+  }
+  assert.ok(perch / all > 0.2 && perch / all < 0.5, perch + '/' + all);
+});
+
+test('a perching bird lands on the top crate and weighs on its side for 2 s, then leaves', () => {
+  for (const dir of [-1, 1]) {
+    const g = perchSky(12, 1.6, null, dir);
+    g.step(1.7, quiet(g));
+    const b = g.G.bird;
+    assert.ok(b && b.perched && b.dir === dir, 'perched on side ' + dir);
+    g.step(1.2, quiet(g)); // nobody leans
+    assert.ok(Math.sign(g.G.angle) === dir && Math.abs(g.G.angle) > 0.02, 'pulled to its side: ' + g.G.angle);
+    g.step(1, quiet(g));
+    assert.ok(!b.perched, 'left after 2 s');
+  }
+});
+
+test('holding the lean against a perched bird keeps every crate, even 30', () => {
+  for (const n of [10, 20, 30]) {
+    const g = perchSky(n, 1.6, null, 1);
+    let key = 0, landT = null;
+    const press = k => {
+      if (k === key) return;
+      if (key) g.key('keyup', key > 0 ? 'ArrowRight' : 'ArrowLeft');
+      if (k) g.key('keydown', k > 0 ? 'ArrowRight' : 'ArrowLeft');
+      key = k;
+    };
+    for (let t = 0; t < 6; t += 1 / 60) {
+      g.step(1 / 60, quiet(g));
+      if (landT === null && g.G.bird && g.G.bird.perched) landT = t;
+      if (landT !== null && t - landT >= 0.6) {
+        const a = g.G.angle, w = g.G.omega;
+        press(Math.abs(a) < 0.012 && Math.abs(w) < 0.05 ? 0 : Math.sign(a + 0.3 * w));
+      }
+    }
+    press(0);
+    assert.strictEqual(g.G.stack.length, n, n + ' crates');
+  }
+});
+
+test('a crate dropped on a perched bird scares it off at once', () => {
+  const g = perchSky(8, 1.6, null, 1);
+  g.step(1.8, quiet(g));
+  const b = g.G.bird;
+  assert.ok(b.perched);
+  g.G.stack.push(crate('standard'));
+  g.step(1 / 60, quiet(g));
+  assert.ok(!b.perched && b.leftAt !== undefined);
+});
+
+test('a perching bird lands softly: no blast on TNT, frozen on ice, no crack on fragile', () => {
+  const tnt = perchSky(8, 0.8, 'explosive', 1);
+  assert.ok(!tnt.T.liveTNT(tnt.T.birdTarget({ perch: true, level: 7.5 })), 'no red TNT warning for a percher');
+  tnt.step(1.5, () => { quiet(tnt)(); tnt.G.detachCd = 99; });
+  assert.strictEqual(tnt.G.stack.length, 8); assert.ok(tnt.G.bird.perched);
+  const ice = perchSky(8, 0.8, 'icecream', 1);
+  ice.step(1.5, quiet(ice));
+  assert.ok(ice.G.bird.frozen && !ice.G.bird.perched && Math.abs(ice.G.angle) < 1e-6);
+  const fr = perchSky(8, 0.8, 'fragile', 1);
+  fr.step(1, () => { quiet(fr)(); fr.G.detachCd = 99; });
+  assert.ok(fr.G.bird.perched && !fr.G.stack[7].cracked);
+});
+
+test('first perching bird teaches its own lesson once', () => {
+  const g = perchSky(8, 2, null, 1);
+  g.G.hint = null;
+  const seen = [];
+  for (let t = 0; t < 3; t += 1 / 60) { g.step(1 / 60, quiet(g)); if (g.G.hint && seen[seen.length - 1] !== g.G.hint.txt) seen.push(g.G.hint.txt); }
+  assert.ok(seen.includes('BIRD LANDS: HOLD THE LEAN'), seen.join(' | '));
+});
+
 test('render3d flies the bird at the top crate in the tower plane and tumbles it after a hit', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'render3d.js'), 'utf8');
   assert.ok(/function syncHazBird\(\)/.test(src) && /syncHazBird\(\);/.test(src));
   assert.ok(/const cx = tiltX\(i\), cy = STACK_BASE \+ stackMapY\(b\.level \* PH\) \* Math\.cos\(SIM\.angle\);/.test(src), 'aims at the displayed crate');
   assert.ok(/x = face - BIRD_V \* t/.test(src) && /const face = cx \+ BIRD_REACH;/.test(src), 'beak meets the crate face as it crosses (t = 0)');
   assert.ok(/else if \(b\.frozen\)/.test(src) && /ICE_M/.test(src), 'a frozen bird turns to ice and drops');
+  assert.ok(/if \(b\.perch\) \{/.test(src) && /tiltX\(n\) \+ b\.dir \* 16/.test(src), 'a percher sits on the top lid, on its side');
 });
 
 console.log(pass + ' passed');
