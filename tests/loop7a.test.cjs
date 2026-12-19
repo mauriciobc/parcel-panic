@@ -16,7 +16,7 @@ function setup(n, combo) {
   const g = makeGame({ seed: 3 }); g.api.start(); g.step(1.2);
   const G = g.G;
   G.stack = Array.from({ length: n }, () => crate());
-  G.angle = 0; G.omega = 0; G.bumpTimer = 99; G.bumpWarn = 0;
+  G.angle = 0; G.omega = 0; G.noHoles = true; G.holeWarn = 0;
   G.combo = combo || 0;
   if (G.rival) G.rival.passed = true; // keep the +200 overtake out of the landing points
   return g;

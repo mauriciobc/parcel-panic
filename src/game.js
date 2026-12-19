@@ -465,6 +465,34 @@ function crackCrate(it, x, y) {
   AUDIO.shatter(); buzz(25);
   return true;
 }
+/* a pothole under the wheel: small = the old bump kick; big = ROUTE.holeBigKick
+ * times it, and it cracks a fragile crate on top */
+function hitHole(h, n, u) {
+  const kick = Math.min(ROUTE.holeKickMax, (0.10 + G.speed * 0.008) * (1 + Math.min(n, 20) * 0.02) *
+    (1 + INSTAB.kick * u) * (h.big ? ROUTE.holeBigKick : 1)) * h.dir;
+  const room = clamp((0.24 - Math.abs(G.angle)) / 0.12, 0.25, 1);
+  G.omega += kick * room;
+  G.bumpKick = h.big ? 1.5 : 1;
+  AUDIO.land(h.big ? 0.3 : 0.15); buzz(h.big ? 18 : 8);
+  const bx2 = 40 + (VW / 2 - 14), gy2 = 769 + G.camOff;
+  burst(bx2, gy2 - 8, h.big ? 10 : 6, () => spawnP(bx2 + rnd(-24, 24), gy2 - 6, rnd(-60, 60), rnd(-120, -30), 0.5, rnd(2, 4), '#cfc4ae', 200, 0, rnd(-6, 6)));
+  const top = G.stack[n - 1];
+  if (h.big && top && top.type === 'fragile') crackCrate(top, crateX(n - 1), RACK_Y + G.camOff - (n - 0.5) * PARCEL_H);
+}
+/* first pothole ever, and first big pothole: a short lesson while it is on the
+ * edge icon. It waits for a free slot (crate lessons first), holds the slot
+ * like a crate lesson, and counts as seen only once read (TEACH_READ), so a
+ * cut hint comes back at a later hole. */
+function holeHint() {
+  const r = G.route, h = r && r.phase === 'ride' ? r.holes[0] : null;
+  if (!h || G.holeWarn > ROUTE.holeLead || G.hint) return; // never cuts a hint on screen
+  const k = h.big && !SEEN.has('bighole') ? 'bighole' : !SEEN.has('hole') ? 'hole' : null;
+  if (!k) return;
+  if (k === 'bighole') showHint('BIG POTHOLE! CRACKS FRAGILE', '#ff9a6a', 2.6);
+  else showHint('POTHOLE! LEAN AGAINST IT', '#ffd447', 2.6);
+  G.hint.teach = k;
+  AUDIO.pop();
+}
 /* the angle at which crate `it` on top falls off the tower */
 /* a taller tower is less stable (owner, Dec 17): past INSTAB.from crates the
  * pull toward the lean grows, the self-righting spring weakens, sloppy
@@ -501,8 +529,9 @@ const G = {
   stack: [],             // {type,value,offset,frozen,squash,bob}
   debris: [],            // falling parcels
   camOff: 0, shakeT: 0, shakeMag: 0,
-  freezeClumps: 0, bumpTimer: 2, detachCd: 0,
-  bumpWarn: 0, bumpKick: 0, bumpDir: 1,
+  freezeClumps: 0, detachCd: 0,
+  holeWarn: 0, bumpKick: 0, holeBig: false, holeBehindBig: false, holeSoon: 0, holeDir: 0,
+  noHoles: false,          // automation hook: no potholes (tests that need a calm road)
   t: 0, fps: 60, milestone: 500,
   nextForced: null,
   // v2: spectacle + escalation
@@ -725,12 +754,12 @@ function resetRun() {
   G.swingPhase = rnd(0, TAU); G.parcel = null; G.reload = 0.2; G.incoming = 1;
   G.hold = nextParcel(); G.preview = nextParcel();
   G.stack = [{ type: 'standard', value: 10, offset: 0, frozen: false, squash: 0, bob: 0 }];
-  G.debris.length = 0; G.camOff = 0; G.shakeT = 0; G.freezeClumps = 0; G.bumpTimer = 2; G.detachCd = 0;
-  G.bumpWarn = 0; G.bumpKick = 0; G.bumpDir = 1;
+  G.debris.length = 0; G.camOff = 0; G.shakeT = 0; G.freezeClumps = 0; G.detachCd = 0;
+  G.holeWarn = 0; G.bumpKick = 0; G.holeBig = false; G.holeBehindBig = false; G.holeSoon = 0; G.holeDir = 0;
   G.milestone = 500; G.nextForced = null; G.refuseLeft = REFUSE_MAX;
   G.route = { stop: 0, rep: ROUTE.rep, legLen: 0, legLeft: 0, customer: '', phase: 'ride', t: 0,
     countI: 0, sum: 0, total: 0, failed: false, delivered: 0, carry: 0, carried: 0,
-    request: null, requestsMet: 0, metStreak: 0, lastMet: false, reqPulse: 0, lastTower: 0 };
+    request: null, requestsMet: 0, metStreak: 0, lastMet: false, reqPulse: 0, lastTower: 0, holes: [], passed: [] };
   G.badgeRun = { got: {}, toasts: [] }; G.badgeToast = null; G.perfRun = 0;
   resetTowerBadges();
   newLeg();
@@ -861,7 +890,18 @@ const ROUTE = {
                                  // past ~12 crates, so an uncapped carry was free points
   speedBase: 6, speedPerStop: 0.7, speedMax: 14,
   bombPerStop: 0.012, bombMax: 0.12,
-  bumpPerStop: 0.05, bumpMax: 0.6, // road bumps come more often each stop
+  holePerStop: 0.05, holeMax: 0.6, // potholes come more often each stop ...
+  holeRateMax: 1.2,              // ... but never more than about one every 2 s on average
+  // potholes (loop P3): planned when a leg starts, drawn on the road, and an
+  // edge icon warns holeLead s before the wheel reaches each one
+  holeLead: 1.6, holeGap: 1.2,   // s: warning time; never two closer than this
+  holeFirst: 2.0, holeClear: 60, // none in a leg's first 2 s or its last 60 m
+  holeBigFrom: 5, holeBigP: 0.2, holeBigStep: 0.04, holeBigMax: 0.4, // big ones from stop 5
+  holeBigKick: 1.45,             // a big pothole jolts harder and cracks a fragile top
+  // no single jolt bigger than this: a centred tower whose player leans
+  // against it within 0.35 s keeps every crate, a balloon on top included
+  // (25 crates, top speed; tests/loop10). Only big holes on tall towers reach it.
+  holeKickMax: 1.05,
   heightFrom: 5, heightStep: 0.10, heightMax: 1.0, // +10% per crate above 5, up to +100%
 };
 /* customer requests (spec): each stop asks one simple thing; meeting it is
@@ -987,10 +1027,39 @@ function legRideTime(len, v0) {
   const top = legSpeed(), dt = 1 / 30, k = 1 - Math.exp(-1.5 * dt);
   let t = 0, d = 0, v = v0 || 0;
   while (d < len && t < 300) {
-    v = lerp(v, top * rampFrac(d / len), k);
+    v = lerp(v, top * rampFrac(d / len, ROUTE.rampStart), k); // timed from a stop: the ramp starts at 55%
     d += v * dt; t += dt;
   }
   return t;
+}
+/* potholes for a leg (loop P3), as distances from the leg start (m). The leg
+ * is ridden ahead in time with the same pull-away and speed ramp, so the
+ * spacing follows the old bump pace (more often at speed and with each stop,
+ * capped at ROUTE.holeRateMax so the edge icon still means something) while keeping ROUTE.holeGap seconds between two holes, none in the first
+ * ROUTE.holeFirst seconds and none in the last ROUTE.holeClear metres. Holes sit
+ * at distances, so a debug speedOverride faster than the plan shortens the gaps. */
+function holeRate(v, stop) {
+  const norm = clamp((v - 6) / 8, 0, 1);
+  return Math.min(ROUTE.holeRateMax, (0.6 + norm * 0.8) * (1 + Math.min(ROUTE.holeMax, (stop - 1) * ROUTE.holePerStop)));
+}
+function bigHoleP(stop) {
+  if (stop < ROUTE.holeBigFrom) return 0;
+  return Math.min(ROUTE.holeBigMax, ROUTE.holeBigP + (stop - ROUTE.holeBigFrom) * ROUTE.holeBigStep);
+}
+function planHoles(len, v0, from, stop, rand) {
+  rand = rand || Math.random;
+  const top = legSpeed(), dt = 1 / 30, k = 1 - Math.exp(-1.5 * dt), out = [];
+  let t = 0, d = 0, v = v0 || 0, next = ROUTE.holeFirst;
+  while (d < len && t < 300) {
+    v = lerp(v, top * rampFrac(d / len, from), k);
+    d += v * dt; t += dt;
+    if (t >= next) {
+      if (d > len - ROUTE.holeClear) break;
+      out.push({ at: d, t, big: rand() < bigHoleP(stop), dir: rand() < 0.5 ? -1 : 1 });
+      next = t + Math.max(ROUTE.holeGap, (1.6 + rand() * 1.6) / holeRate(v, stop));
+    }
+  }
+  return out;
 }
 function carryMult(k) { return Math.pow(ROUTE.carryStep, k); }
 function heightMult(n) {
@@ -1016,6 +1085,8 @@ function newLeg() {
   r.rampFrom = clamp(G.speed / legSpeed(), ROUTE.rampStart, 1);
   r.legLeft = r.legLen;
   r.aheadWarn = false;
+  r.holes = G.noHoles ? [] : planHoles(r.legLen, G.speed, r.rampFrom, r.stop);
+  r.passed = [];
   let c; do { c = CUSTOMERS[(Math.random() * CUSTOMERS.length) | 0]; } while (c === r.customer && CUSTOMERS.length > 1);
   r.customer = c;
   r.request = makeRequest(r.stop, r.request && r.request.kind);
@@ -1617,31 +1688,37 @@ function update(dt) {
     }
     G.omega += (gTorq * (Math.sin(G.angle) - Math.sin(bias)) - leanT - damp * G.omega) * dt;
     G.omega += -G.angle * k * dt;
-    // road bumps (telegraphed): a striped hump slides in with the road during
-    // the warn window, then a small fair kick rocks the pendulum even while
-    // idle — visible tension, never an instant loss from a random shock
-    // stopped at a customer: no bumps, the tower settles while it is counted
-    if (G.route.phase !== 'ride') {
-      G.bumpWarn = 0; G.bumpTimer = Math.max(G.bumpTimer, 1.2);
+    // potholes (loop P3): each jolt comes from a hole planned at the leg start,
+    // seen on the road and on the edge icon ROUTE.holeLead s ahead; the kick
+    // rocks the pendulum even while idle, scaled down near the brink so a
+    // centred tower never falls from a hole alone
+    // stopped at a customer: no holes, the tower settles while it is counted
+    const rr = G.route;
+    if (rr.phase !== 'ride') {
+      G.holeWarn = 0; G.holeSoon = 0; G.holeBig = false; G.holeBehindBig = false; G.holeDir = 0;
       G.omega *= Math.exp(-6 * dt); G.angle *= Math.exp(-3 * dt);
-    }
-    G.bumpTimer -= dt * (0.6 + norm * 0.8) * (1 + Math.min(ROUTE.bumpMax, (G.route.stop - 1) * ROUTE.bumpPerStop));
-    if (G.bumpTimer <= 0) {
-      G.bumpTimer = 1.6 + Math.random() * 1.6;
-      G.bumpWarn = 0.9; G.bumpDir = Math.random() < 0.5 ? -1 : 1;
-    }
-    if (G.bumpWarn > 0) {
-      G.bumpWarn -= dt;
-      if (G.bumpWarn <= 0) {
-        G.bumpWarn = 0;
-        const kick = (0.10 + G.speed * 0.008) * (1 + Math.min(n, 20) * 0.02) * (1 + INSTAB.kick * u) * G.bumpDir;
-        const room = clamp((0.24 - Math.abs(G.angle)) / 0.12, 0.25, 1);
-        G.omega += kick * room;
-        G.bumpKick = 1;
-        AUDIO.land(0.15); buzz(8);
-        const bx2 = 40 + (VW / 2 - 14), gy2 = 769 + G.camOff;
-        burst(bx2, gy2 - 8, 6, () => spawnP(bx2 + rnd(-24, 24), gy2 - 6, rnd(-60, 60), rnd(-120, -30), 0.5, rnd(2, 4), '#cfc4ae', 200, 0, rnd(-6, 6)));
+    } else {
+      if (G.noHoles) rr.holes.length = 0;
+      const pos = rr.legLen - rr.legLeft;
+      while (rr.holes.length && rr.holes[0].at <= pos) {
+        const h0 = rr.holes.shift();
+        hitHole(h0, n, u);
+        rr.passed.push(h0); // still drawn as it scrolls off behind the trailer
       }
+      while (rr.passed.length && (rr.passed.length > 3 || pos - rr.passed[0].at > 40)) rr.passed.shift();
+      const h = rr.holes[0];
+      // seconds until the wheel reaches a hole: from the planned time (the ride
+      // follows the plan, so this holds while the bike still pulls away after a
+      // stop); distance / speed only under a debug speedOverride or for a hole
+      // placed by hand without a planned time (tests)
+      const sp = Math.max(0.5, G.speed);
+      const eta = q => G.speedOverride !== null || q.t === undefined ? (q.at - pos) / sp : Math.max(0.001, q.t - rr.t);
+      G.holeWarn = h ? eta(h) : 0;
+      // holes inside the warning window: the icon stays up while any is, so a
+      // hole close behind another still gets the full warning
+      let soon = 0, behindBig = false;
+      for (const q of rr.holes) { if (eta(q) > ROUTE.holeLead) break; if (soon++) behindBig = behindBig || q.big; }
+      G.holeSoon = soon; G.holeBig = !!(h && h.big); G.holeBehindBig = behindBig; G.holeDir = h ? h.dir : 0;
     }
     G.bumpKick = Math.max(0, G.bumpKick - dt * 4);
     G.omega = clamp(G.omega, -3, 3);
@@ -1669,6 +1746,7 @@ function update(dt) {
       }
     }
     teachTypes();
+    holeHint(); // after the crate lessons, which keep the hint slot first
     // synergy teach hints (once per run, in the player's terms)
     const nxt = G.parcel || G.hold || G.preview;
     if (nxt) {
@@ -1911,6 +1989,54 @@ function heart(x, y, r) {
   cx2.fill();
 }
 /* the delivery result, fixed on screen while the camera is on the rider */
+/* edge icon for the next pothole (loop P3): on the right edge at road height
+ * from ROUTE.holeLead s before the wheel reaches it, because the road on a
+ * portrait screen shows less than that at top speed. Pulses faster as it
+ * nears; orange with a cone for a big one. A white arrow shows the side the
+ * next hole pushes the tower (owner, Dec 19: "Mostrar o lado"), so the
+ * player can lean against it before the jolt. Fades out in the last 0.3 s,
+ * when the hole is on the road. */
+/* the icon's screen y: just above the road under the rig (the 3D camera pins
+ * it near y 690 at any tower height), kept above the badge toast */
+function holeWarnY() {
+  const gy = R3D.ok && R3D.project ? R3D.project(40, 0, 0).y : 769 + G.camOff;
+  return clamp(gy - 50, VH * 0.45, badgeToastRect(VW, 0).y - 30);
+}
+function drawHoleWarn() {
+  const r = G.route, tt = G.holeWarn, two = G.holeSoon >= 2;
+  if (!r || r.phase !== 'ride' || G.over || !(tt > 0) || tt > ROUTE.holeLead) return;
+  const a = (two ? 1 : clamp(tt / 0.3, 0, 1)) * clamp((ROUTE.holeLead - tt) / 0.15, 0, 1);
+  if (a <= 0) return;
+  const big = G.holeBig, x = VW - 34, y = holeWarnY(), dir = G.holeDir || 1;
+  const col = big ? '#ff8a4a' : '#ffd447';
+  const pulse = 1 + 0.08 * Math.sin(G.t * (10 + (ROUTE.holeLead - tt) * 14));
+  cx2.save();
+  cx2.globalAlpha = a; cx2.translate(x, y); cx2.scale(pulse, pulse);
+  roundChip(-28, -23, 56, 46, 12, 'rgba(16,28,48,0.78)', col);
+  // the side the next hole pushes the tower: a white arrow over the dish
+  // (right = forward, the way the bike rides), so the player can counter it in time
+  cx2.fillStyle = '#ffffff';
+  cx2.beginPath();
+  cx2.moveTo(dir * 17, -9);
+  cx2.lineTo(dir * 6, -17); cx2.lineTo(dir * 6, -12.5);
+  cx2.lineTo(-dir * 15, -12.5); cx2.lineTo(-dir * 15, -5.5);
+  cx2.lineTo(dir * 6, -5.5); cx2.lineTo(dir * 6, -1);
+  cx2.closePath(); cx2.fill();
+  cx2.fillStyle = '#1a1512';
+  cx2.beginPath(); cx2.ellipse(0, 11, big ? 15 : 11, big ? 5.5 : 4.5, 0, 0, Math.PI * 2); cx2.fill();
+  cx2.strokeStyle = col; cx2.lineWidth = 2; cx2.stroke();
+  if (big) { // a small traffic cone beside the hole
+    cx2.fillStyle = '#ff7a2a';
+    cx2.beginPath(); cx2.moveTo(20, 1); cx2.lineTo(24.5, 17); cx2.lineTo(15.5, 17); cx2.closePath(); cx2.fill();
+    cx2.fillStyle = '#ffffff'; cx2.fillRect(17.4, 8, 5.2, 2.2);
+  }
+  if (two) { // a second hole close behind: a smaller dish on the left, orange if it is big
+    cx2.fillStyle = '#1a1512';
+    cx2.beginPath(); cx2.ellipse(-19, 15, 6, 2.6, 0, 0, Math.PI * 2); cx2.fill();
+    cx2.strokeStyle = G.holeBehindBig ? '#ff8a4a' : col; cx2.lineWidth = 1.5; cx2.stroke();
+  }
+  cx2.restore();
+}
 function drawClosePanel() {
   const r = G.route;
   if (!r || r.phase !== 'done' || !r.panel) return;
@@ -2476,8 +2602,9 @@ const api = {
       muted: AUDIO.muted,
       webgl: !!(window.R3D && R3D.ok),
       lastPopup: G.lastPop || null,
-      bumpWarn: +G.bumpWarn.toFixed(2),
+      holeWarn: +G.holeWarn.toFixed(2),
       bumpKick: +G.bumpKick.toFixed(2),
+      holes: G.route ? G.route.holes.length : 0, holeSoon: G.holeSoon, holeDir: G.holeDir,
       clumps: G.freezeClumps,
       defuseReady: !!(G.stack.some(s => s.frozen) &&
         ((G.parcel && G.parcel.type === 'explosive') || (G.hold && G.hold.type === 'explosive') || (G.preview && G.preview.type === 'explosive'))),
@@ -2513,7 +2640,7 @@ function frame(now) {
     drawPassFX();
   }
   drawTints();
-  if (G.running) { drawHUD(); drawClosePanel(); }
+  if (G.running) { drawHUD(); drawHoleWarn(); drawClosePanel(); }
   else drawMute();
 
   requestAnimationFrame(frame);

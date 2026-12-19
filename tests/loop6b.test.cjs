@@ -16,12 +16,12 @@ function setup(n, req) {
   const g = makeGame({ seed: 4 }); g.api.start(); g.step(0.5);
   if (req) { g.sandbox.makeRequest = () => Object.assign({}, req); g.G.route.request = g.sandbox.makeRequest(); }
   g.G.stack = Array(n || 1).fill(0).map(() => crate('standard'));
-  g.G.angle = 0; g.G.omega = 0; g.G.bumpTimer = 99; g.G.bumpWarn = 0;
+  g.G.angle = 0; g.G.omega = 0; g.G.noHoles = true; g.G.holeWarn = 0;
   g.G.parcel = null; g.G.incoming = 9; g.G.detachCd = 99; // nothing lands, nothing falls off
   g.G.route.legLeft = 1e6;
   return g;
 }
-const still = g => () => { g.G.bumpTimer = 99; g.G.bumpWarn = 0; g.G.incoming = 9; g.G.detachCd = 99; };
+const still = g => () => { g.G.noHoles = true; g.G.holeWarn = 0; g.G.incoming = 9; g.G.detachCd = 99; };
 
 test('checkpoint warning fires once when 60 m remain and resets on the next leg', () => {
   const g = setup(1);
@@ -131,7 +131,8 @@ test('the first 6 crates feel exactly as before (no change to the start of a tow
 test('road bumps kick a tall tower harder', () => {
   const kickAt = n => {
     const g = setup(n);
-    g.G.bumpTimer = 99; g.G.bumpWarn = 0.001; g.G.bumpDir = 1; g.G.angle = 0; g.G.omega = 0;
+    const r = g.G.route; // a small pothole right under the wheel
+    g.G.noHoles = false; r.holes = [{ at: r.legLen - r.legLeft, big: false, dir: 1 }]; g.G.angle = 0; g.G.omega = 0;
     g.step(1 / 60, () => { g.G.incoming = 9; g.G.detachCd = 99; });
     return g.G.omega;
   };

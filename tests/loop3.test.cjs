@@ -12,7 +12,7 @@ function crate(type, extra) { return Object.assign({ type, value: { standard: 10
 function setup(n) {
   const g = makeGame({ seed: 3 }); g.api.start(); g.step(1.2);
   g.G.stack = Array.from({ length: n }, () => crate('standard'));
-  g.G.angle = 0; g.G.omega = 0; g.G.bumpTimer = 99; g.G.bumpWarn = 0;
+  g.G.angle = 0; g.G.omega = 0; g.G.noHoles = true; g.G.holeWarn = 0;
   return g;
 }
 /* land a crate at `share` of half width from the drawn centre */
@@ -136,7 +136,7 @@ test('a cracked crate counts half at delivery (no claw-back on landing points)',
   assert.strictEqual(g.G.bonus, b0, 'a non-perfect landing banks nothing, the crack takes nothing');
   g.G.route.legLeft = 0.01;
   let t = 0;
-  while (g.G.route.phase !== 'done' && t < 15) { g.step(1 / 30, () => { g.G.bumpTimer = 99; }); t += 1 / 30; }
+  while (g.G.route.phase !== 'done' && t < 15) { g.step(1 / 30, () => { g.G.noHoles = true; }); t += 1 / 30; }
   assert.strictEqual(g.G.route.total, 10 * 3 + 10, '3 standard + a cracked fragile at half');
 });
 

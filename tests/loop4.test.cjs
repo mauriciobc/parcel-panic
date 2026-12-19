@@ -16,7 +16,7 @@ function setup(types) {
   // a request nobody meets, so these numbers test the count alone (loop 6 tests requests)
   g.sandbox.makeRequest = () => ({ kind: 'crates', n: 99 }); g.G.route.request = g.sandbox.makeRequest();
   if (types) g.G.stack = types.map(t => typeof t === 'string' ? crate(t) : t);
-  g.G.angle = 0; g.G.omega = 0; g.G.bumpTimer = 99; g.G.bumpWarn = 0;
+  g.G.angle = 0; g.G.omega = 0; g.G.noHoles = true; g.G.holeWarn = 0;
   return g;
 }
 /* ride to the stop and through the count; returns bonus gained by delivery */
@@ -27,7 +27,7 @@ function arriveNow(g) {
 }
 function untilPhase(g, ph, max) {
   let t = 0;
-  while (g.G.route.phase !== ph && t < (max || 15)) { g.step(1 / 30, () => { g.G.bumpTimer = 99; }); t += 1 / 30; }
+  while (g.G.route.phase !== ph && t < (max || 15)) { g.step(1 / 30, () => { g.G.noHoles = true; }); t += 1 / 30; }
   return g.G.route.phase === ph;
 }
 
@@ -54,7 +54,7 @@ test('metres left fall with the ride; at 0 the bike brakes and drops are blocked
   g.step(2);
   assert.ok(g.G.route.legLeft < l0 - 5, 'pulls away at about 55% of 6 m/s');
   arriveNow(g);
-  g.step(1.3, () => { g.G.bumpTimer = 99; });
+  g.step(1.3, () => { g.G.noHoles = true; });
   assert.ok(g.G.speed < 0.5, 'stopped: ' + g.G.speed);
   // a crate in the claw cannot be dropped while stopped
   g.G.parcel = { type: 'standard', value: 10 }; g.G.incoming = 0;
@@ -67,7 +67,7 @@ test('metres left fall with the ride; at 0 the bike brakes and drops are blocked
 test('a stop takes about 30-60 s at the start of the route', () => {
   const g = setup(['standard', 'standard', 'standard']);
   let t = 0;
-  while (g.G.route.phase === 'ride' && t < 120) { g.step(0.5, () => { g.G.bumpTimer = 99; g.G.angle = 0; g.G.omega = 0; }); t += 0.5; }
+  while (g.G.route.phase === 'ride' && t < 120) { g.step(0.5, () => { g.G.noHoles = true; g.G.angle = 0; g.G.omega = 0; }); t += 0.5; }
   assert.ok(t >= 30 && t <= 60, 'first leg took ' + t + ' s');
 });
 
@@ -240,7 +240,7 @@ test('a missed explosive still in the air does not blast the fresh tower', () =>
   G.debris.push({ x: T.aimX() + T.PARCEL_W * 1.5, y: 200, vx: 0, vy: 60, rot: 0, vr: 0, type: 'explosive', value: 50, kind: 'lost', frozen: false, bomb: true });
   T.failDelivery('TEST');
   assert.strictEqual(G.route.rep, 2);
-  g.step(3, () => { G.bumpTimer = 99; });
+  g.step(3, () => { G.noHoles = true; });
   assert.strictEqual(G.route.rep, 2, 'no second failure');
   assert.strictEqual(G.route.stop, 2, 'stop 2 is not skipped');
   assert.strictEqual(G.stack.length, 1);
@@ -252,7 +252,7 @@ test('an explosive still falling at a tower reset cannot blast the fresh tower',
   const T = g.T, G = g.G;
   G.debris.push({ x: T.aimX(), y: 150, vx: 0, vy: 40, rot: 0, vr: 0, type: 'explosive', value: 50, kind: 'falling', frozen: false });
   T.failDelivery('TEST');
-  g.step(4, () => { G.bumpTimer = 99; G.angle = 0; G.omega = 0; });
+  g.step(4, () => { G.noHoles = true; G.angle = 0; G.omega = 0; });
   assert.strictEqual(G.route.rep, 2);
   assert.strictEqual(G.route.stop, 2);
   assert.strictEqual(G.stack.length, 1);
@@ -262,11 +262,11 @@ test('a bomb that misses during the brake goes off before the count, so the coun
   const g = setup(['standard', 'standard', 'standard']);
   const T = g.T, G = g.G;
   arriveNow(g);
-  g.step(1.2, () => { G.bumpTimer = 99; });
+  g.step(1.2, () => { G.noHoles = true; });
   G.debris.push({ x: T.aimX() + T.PARCEL_W * 1.5, y: 300, vx: 0, vy: 60, rot: 0, vr: 0, type: 'explosive', value: 50, kind: 'lost', frozen: false, bomb: true });
   let sawCount = false;
   let t = 0;
-  while (G.route.phase !== 'ride' && t < 20) { g.step(1 / 30, () => { G.bumpTimer = 99; }); if (G.route.phase === 'count') sawCount = true; t += 1 / 30; }
+  while (G.route.phase !== 'ride' && t < 20) { g.step(1 / 30, () => { G.noHoles = true; }); if (G.route.phase === 'count') sawCount = true; t += 1 / 30; }
   assert.ok(!sawCount, 'blast left 1 crate: no count');
   assert.strictEqual(G.route.delivered, 0);
   assert.strictEqual(G.route.rep, 2, 'fewer than 3 crates: failed delivery');
