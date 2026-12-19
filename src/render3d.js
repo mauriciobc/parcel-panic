@@ -41,6 +41,174 @@ window.R3D = (function () {
   const MATS = new Map();
   /* G6: world back to MeshLambert so hard sun carves faces; candy hexes stay.
    * Pass 'e' for unlit emissive (bulbs/signs). shade() = bike/rider Lambert. */
+  /* ---------------------- road relief (loop P5) ------------------------
+   * The world (road, kerbs, lanes, buildings, traffic, rival, sign, holes) is
+   * bent by a vertex-shader height ppRoadH(world x), a piecewise-linear profile
+   * of up to 16 points around the rig, so ramps show ahead as the road rising
+   * or dropping. The rig (bike, trailer, tower, crane, hazard bird) is not
+   * bent: it sits in slopeG, which turns with the slope under the trailer.
+   * x maps to route metres as the holes do: m = pos + (x + 41) / 14. */
+  const PP_N = 16;
+  const PP = { ppPts: { value: [] }, ppN: { value: 0 } };
+  for (let i = 0; i < PP_N; i++) PP.ppPts.value.push(new THREE.Vector2());
+  const PP_GLSL = [
+    'uniform vec2 ppPts[' + PP_N + '];',
+    'uniform int ppN;',
+    'float ppRoadH(float x) {',
+    '  if (ppN < 2) return 0.0;',
+    '  if (x <= ppPts[0].x) return ppPts[0].y;',
+    '  float h = ppPts[0].y;',
+    '  for (int i = 1; i < ' + PP_N + '; i++) {',
+    '    if (i >= ppN) break;',
+    '    vec2 a = ppPts[i - 1], b = ppPts[i];',
+    '    if (x <= b.x) return mix(a.y, b.y, clamp((x - a.x) / max(0.001, b.x - a.x), 0.0, 1.0));',
+    '    h = b.y;',
+    '  }',
+    '  return h;',
+    '}'].join('\n');
+  const PP_PROJECT = [
+    'vec4 ppW = vec4( transformed, 1.0 );',
+    '#ifdef USE_INSTANCING',
+    '  ppW = instanceMatrix * ppW;',
+    '#endif',
+    'ppW = modelMatrix * ppW;',
+    'ppW.y += ppRoadH( ppW.x );',
+    'vec4 mvPosition = viewMatrix * ppW;',
+    'gl_Position = projectionMatrix * mvPosition;'].join('\n');
+  const PP_WORLDPOS = [
+    '#include <worldpos_vertex>',
+    '#if defined( USE_ENVMAP ) || defined( DISTANCE ) || defined ( USE_SHADOWMAP ) || defined ( USE_TRANSMISSION ) || NUM_SPOT_LIGHT_COORDS > 0',
+    '  worldPosition.y += ppRoadH( worldPosition.x );',
+    '#endif'].join('\n');
+  const ppPatched = new Map();
+  function ppPatch(m) {
+    if (!m || m.userData.pp) return m;
+    let c = ppPatched.get(m);
+    if (!c) {
+      c = m.clone();
+      c.userData.pp = true;
+      c.onBeforeCompile = (sh) => {
+        sh.uniforms.ppPts = PP.ppPts; sh.uniforms.ppN = PP.ppN;
+        sh.vertexShader = sh.vertexShader
+          .replace('#include <common>', '#include <common>\n' + PP_GLSL)
+          .replace('#include <project_vertex>', PP_PROJECT)
+          .replace('#include <worldpos_vertex>', PP_WORLDPOS);
+      };
+      c.customProgramCacheKey = () => 'pp-relief';
+      ppPatched.set(m, c);
+    }
+    return c;
+  }
+  /* bend every mesh of the world groups (all pooled at init); a mesh that casts
+   * shadows also gets a bent depth material, so its shadow lands where it is drawn */
+  let ppDepth = null;
+  function ppScan() {
+    for (const root of [worldG, rivalG, rivalShadow, checkpointG]) {
+      if (!root) continue;
+      root.traverse(o => {
+        if (!(o.isMesh || o.isLine) || o.userData.ppDone) return;
+        o.userData.ppDone = true;
+        o.material = Array.isArray(o.material) ? o.material.map(ppPatch) : ppPatch(o.material);
+        if (o.castShadow && o.isMesh) {
+          if (!ppDepth) {
+            ppDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+            ppDepth.onBeforeCompile = (sh) => {
+              sh.uniforms.ppPts = PP.ppPts; sh.uniforms.ppN = PP.ppN;
+              sh.vertexShader = sh.vertexShader
+                .replace('#include <common>', '#include <common>\n' + PP_GLSL)
+                .replace('#include <project_vertex>', PP_PROJECT);
+            };
+            ppDepth.customProgramCacheKey = () => 'pp-relief-depth';
+          }
+          o.customDepthMaterial = ppDepth;
+        }
+      });
+    }
+  }
+  let longBox = null;
+  function longBoxGeo() { return longBox || (longBox = new THREE.BoxGeometry(1, 1, 1, 130, 1, 1)); }
+  function ppPos() {
+    const r = SIM.route;
+    return r ? Math.max(0, r.legLen - r.legLeft) : 0;
+  }
+  function profH(prof, m) {
+    if (!prof || !prof.length) return 0;
+    let h = 0;
+    for (const q of prof) { const b = Math.min(q.b, m); if (b > q.a) h += (b - q.a) * Math.tan(q.g); }
+    return h;
+  }
+  /* A new leg brings a new profile. So nothing pops (a failed delivery mid-ramp
+   * starts a flat new leg at once; at a stop the next leg's first ramp would
+   * appear ahead), the old profile keeps scrolling with the distance ridden
+   * and the world blends from it to the new one over PP_BLEND s. */
+  const PP_BLEND = 0.6;
+  let ppCur = null, ppOld = null;   // { prof, pos0, dist0 } and the blend start time
+  function relH(st, x) {           // world height at x for profile state st, relative to x 0
+    const pos = st.pos0 + (SIM.dist - st.dist0);
+    return 14 * (profH(st.prof, pos + (x + 41) / 14) - profH(st.prof, pos + 41 / 14));
+  }
+  function ppK() { return ppOld ? clamp((SIM.t - ppOld.t0) / PP_BLEND, 0, 1) : 1; }
+  /* the height of the bent world at world x, relative to the road under the rig (x 0) */
+  function hRel(x) {
+    if (!ppCur) return 0;
+    const k = ppK(), hn = relH(ppCur, x);
+    if (!ppOld || k >= 1) return hn;
+    const e = k * k * (3 - 2 * k);
+    return relH(ppOld, x) + (hn - relH(ppOld, x)) * e;
+  }
+  const ppXs = [];
+  function addBreaks(st) {
+    const pos = st.pos0 + (SIM.dist - st.dist0);
+    for (const q of st.prof) for (const m of [q.a, q.b]) {
+      const x = (m - pos) * 14 - 41;
+      if (x > -1600 && x < 2600) ppXs.push(x);
+    }
+  }
+  const rigFit = { a: 0, y: 0 };
+  const EMPTY = [];
+  const WHEEL_X = [-58, -24, 40, 116];  // trailer wheels, bike rear and front wheels
+  function syncRelief() {
+    const r = SIM.route, prof = r && r.prof;
+    const pts = PP.ppPts.value;
+    if (!r || (!SIM.running && !SIM.over)) { PP.ppN.value = 0; ppCur = ppOld = null; rigFit.a = rigFit.y = 0; return; }
+    if (SIM.over && ppCur) return;   // behind the score screen the road stays as it was
+    if (ppCur && SIM.dist < ppCur.dist0) ppCur = ppOld = null; // a new run: start flat, no blend
+    const cur = prof || EMPTY;
+    if (!ppCur || ppCur.prof !== cur) {
+      const prev = ppCur;
+      ppCur = { prof: cur, pos0: ppPos(), dist0: SIM.dist };
+      ppOld = prev ? Object.assign(prev, { t0: SIM.t }) : null;   // from flat too: the first ramps rise in
+    }
+    if (ppOld && ppK() >= 1) ppOld = null;
+    ppXs.length = 0; ppXs.push(-1600, 2600);
+    addBreaks(ppCur); if (ppOld) addBreaks(ppOld);
+    ppXs.sort((a, b) => a - b);
+    // keep the points nearest the rig if there are too many
+    while (ppXs.length > PP_N) { if (Math.abs(ppXs[0]) > Math.abs(ppXs[ppXs.length - 1])) ppXs.shift(); else ppXs.pop(); }
+    let n = 0;
+    for (let i = 0; i < ppXs.length; i++) if (!n || ppXs[i] - pts[n - 1].x > 0.5) pts[n++].set(ppXs[i], hRel(ppXs[i]));
+    PP.ppN.value = (ppCur.prof.length || ppOld) ? n : 0;
+    // the rig sits on the bent road: turned to the road between the trailer
+    // wheels (x -58) and the front wheel (x 116), lifted to touch it at both
+    const hb = hRel(-58), hf = hRel(116);
+    rigFit.a = Math.atan2(hf - hb, 174);
+    // lifted so no wheel sinks (over a crest the middle wheels would)
+    const sn = Math.sin(rigFit.a);
+    let y = -Infinity;
+    for (const x of WHEEL_X) y = Math.max(y, hRel(x) - x * sn);
+    rigFit.y = y;
+  }
+  /* the rig turns with the road under it; the camera turns half of it */
+  let slopeG = null;
+  function slopeVis() { return rigFit.a; }
+  function rotSlope(v) {
+    const a = rigFit.a;
+    if (Math.abs(a) < 1e-5 && Math.abs(rigFit.y) < 1e-3) return v;
+    const c = Math.cos(a), s = Math.sin(a), x = v.x, y = v.y;
+    v.x = x * c - y * s; v.y = x * s + y * c + rigFit.y;
+    return v;
+  }
+
   function mat(hex, opt) {
     const o = opt || '';
     const key = hex + '|' + o;
@@ -725,6 +893,11 @@ window.R3D = (function () {
     buildRival();
     buildCheckpoint();
     buildParticles();
+    slopeG = new THREE.Group(); scene.add(slopeG);
+    for (const o of [rigRoot, stackRoot, strapA, strapB, strapF, teleGood, telePerf, tickA, tickB, droneG, droneBeam, hazBird]) {
+      if (o) { scene.remove(o); slopeG.add(o); }
+    }
+    ppScan();
     resize();
     return true;
   }
@@ -746,40 +919,40 @@ window.R3D = (function () {
 
     /* G8: candy lane board — parallel bands with hard value/hue steps
      * far grass | dirt strip | sidewalk | asphalt | sidewalk | grass | hedge bed */
-    const carpet = new THREE.Mesh(new THREE.PlaneGeometry(14000, 11000), mat('#4fd63a'));
+    const carpet = new THREE.Mesh(new THREE.PlaneGeometry(14000, 11000, 350, 1), mat('#4fd63a')); // 40-unit grid like the road
     carpet.rotation.x = -Math.PI / 2; carpet.position.set(0, -1.5, 0);
     carpet.receiveShadow = true; cityG.add(carpet);
     const putLane = (w, d, hex, y, z) => {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat(hex));
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d, Math.round(w / 40), 1), mat(hex)); // the road's 40-unit grid: layers bend together
       m.rotation.x = -Math.PI / 2; m.position.set(0, y, z);
       m.receiveShadow = true; cityG.add(m); return m;
     };
-    putLane(9000, 2400, '#45c832', -0.5, -1100);   /* far deep grass */
-    putLane(9000, 260, '#4fd63a', -0.25, -992);    /* far grass lane */
-    putLane(9000, 120, '#d4a05a', 0.0, -802);      /* dirt/sand strip (2nd content) */
-    putLane(9000, 180, '#58e048', -0.1, 235);      /* near grass lane — candy green */
-    putLane(9000, 130, '#2e9e2a', -0.05, 325);     /* hedge-bed strip */
-    putLane(9000, 500, '#4fd63a', -0.2, 620);      /* outer near = grass, not dead cream */
+    putLane(9040, 2400, '#45c832', -0.5, -1100);   /* far deep grass */
+    putLane(9040, 260, '#4fd63a', -0.25, -992);    /* far grass lane */
+    putLane(9040, 120, '#d4a05a', 0.0, -802);      /* dirt/sand strip (2nd content) */
+    putLane(9040, 180, '#58e048', -0.1, 235);      /* near grass lane — candy green */
+    putLane(9040, 130, '#2e9e2a', -0.05, 325);     /* hedge-bed strip */
+    putLane(9040, 500, '#4fd63a', -0.2, 620);      /* outer near = grass, not dead cream */
 
     /* z layout: rig lane 0 | rival -560 | same-way -290 | oncoming -420 |
      * parked -530 | far curb -598 | far walk (peds, lamps) | dirt (trees, poles).
      * Everything tall lives behind the rig so the stack always reads. */
-    const road = new THREE.Mesh(new THREE.PlaneGeometry(5200, 723), roadMaterial());
+    const road = new THREE.Mesh(new THREE.PlaneGeometry(5200, 723, 130, 1), roadMaterial());
     road.rotation.x = -Math.PI / 2; road.position.set(0, 0.1, -236.5);
     road.receiveShadow = true; roadG.add(road);
     roadG.userData.road = road;
     /* curbs + paved sidewalks both sides — far walk wide enough for peds + lamps */
     for (const [cz, walkW] of [[-598, 140], [130, 96]]) {
-      const curb = new THREE.Mesh(boxGeo, mat('#d9c9a4'));
+      const curb = new THREE.Mesh(longBoxGeo(), mat('#d9c9a4'));
       curb.scale.set(5200, 5, 8); curb.position.set(0, 2.5, cz);
       roadG.add(curb);
-      const walk = new THREE.Mesh(new THREE.PlaneGeometry(5200, walkW), walkMaterial());
+      const walk = new THREE.Mesh(new THREE.PlaneGeometry(5200, walkW, 130, 1), walkMaterial());
       walk.rotation.x = -Math.PI / 2; walk.position.set(0, 0.2, cz + Math.sign(cz) * (walkW / 2 + 4));
       walk.receiveShadow = true; roadG.add(walk);
     }
     /* continuous edge lines only — tyre-wear strips stripped (silhouette hierarchy) */
     for (const sz of [-582, 114]) {
-      const edge = new THREE.Mesh(boxGeo, mat(EDGE_LINE, 't0.85')); edge.userData.edgeLine = true;
+      const edge = new THREE.Mesh(longBoxGeo(), mat(EDGE_LINE, 't0.85')); edge.userData.edgeLine = true;
       edge.scale.set(5200, 1.4, 4); edge.position.set(0, 0.45, sz); roadG.add(edge);
     }
     /* potholes (loop P3): a dark dish in the rig lane with a broken rim; a
@@ -2094,6 +2267,8 @@ window.R3D = (function () {
   function frame(dt) {
     if (!ok || !SIM) return;
     updateDisp(dt);
+    syncRelief();   // first: the rig frame and the bent road for everything below
+    if (slopeG) { slopeG.rotation.z = rigFit.a; slopeG.position.y = rigFit.y; }
     syncRig(dt);
     syncStack(dt);
     blinkTNT(SIM.t);
@@ -2491,7 +2666,8 @@ window.R3D = (function () {
       }
       s.g.visible = true;
       s.g.position.set(WX(d.x), dispW(GROUND + SIM.camOff - d.y), 24);
-      s.g.rotation.z = -d.rot;
+      rotSlope(s.g.position);              // crates come off the tower in the rig's frame
+      s.g.rotation.z = -d.rot + rigFit.a;
       if (d.kind === 'float') {
         s.g.rotation.z += Math.sin(SIM.t * 5) * 0.15;
         s.g.position.y += 14;
@@ -2510,9 +2686,9 @@ window.R3D = (function () {
       const p = POOL[i];
       if (!p.on) { alp[i] = 0; siz[i] = 0; continue; }
       const a = clamp(p.life / p.max, 0, 1);
-      pos[i * 3] = WX(p.x);
-      pos[i * 3 + 1] = p.raw ? WY(p.y) : dispW(WY(p.y));
-      pos[i * 3 + 2] = p.z === undefined ? 26 : p.z;   /* rival bursts sit at RIV_Z */
+      V2.set(WX(p.x), p.raw ? WY(p.y) : dispW(WY(p.y)), p.z === undefined ? 26 : p.z); /* rival bursts sit at RIV_Z */
+      if (V2.z < -200) V2.y += hRel(V2.x); else rotSlope(V2);  // the rival's on the bent road; the rest on the rig
+      pos[i * 3] = V2.x; pos[i * 3 + 1] = V2.y; pos[i * 3 + 2] = V2.z;
       const c = colRGB(p.col);
       col[i * 3] = c[0]; col[i * 3 + 1] = c[1]; col[i * 3 + 2] = c[2];
       siz[i] = p.shape === 2 ? p.size * 3.4 : p.size * 2.1;
@@ -2959,7 +3135,7 @@ window.R3D = (function () {
       camera.position.set(lx - d * 0.14, cy, d * 0.94);
       camera.lookAt(lx, lookY, 0);
       camera.updateMatrixWorld(true);
-      V3.set(topX, topExt, 0).project(camera);
+      rotSlope(V3.set(topX, topExt, 0)).project(camera);
       const ty = ((1 - (V3.y + 1) / 2)) * H / DS;
       V3.set(0, 0, 0).project(camera);
       const by = ((1 - (V3.y + 1) / 2)) * H / DS;
@@ -2988,9 +3164,9 @@ window.R3D = (function () {
      * Overflow shrinks the displayed top (compression), slack grows it back
      * toward the real tower top (identity) — the camera distance never does. */
     camera.updateMatrixWorld(true);
-    V3.set(topX, topExt, 0).project(camera);
+    rotSlope(V3.set(topX, topExt, 0)).project(camera);
     const tyNow = ((1 - (V3.y + 1) / 2)) * H / DS;
-    V3.set(topX, topExt - 50, 0).project(camera);
+    rotSlope(V3.set(topX, topExt - 50, 0)).project(camera);
     const tyLo = ((1 - (V3.y + 1) / 2)) * H / DS;
     const pxPerUnit = Math.max(0.2, (tyLo - tyNow) / 50);
     let st;
@@ -3027,6 +3203,8 @@ window.R3D = (function () {
     fastFov = lerp(fastFov, fastT, 1 - Math.exp(-3 * (dt || 0.016)));
     if (fastFov > 0.002) { camera.fov = punchFov + 3 * fastFov; camera.updateProjectionMatrix(); }
     stopCamera(dt || 0.016);
+    // on a slope the camera turns half of it: the ramp reads, the screen does not tilt fully
+    if (Math.abs(slopeVis()) > 1e-4) camera.rotateZ(slopeVis() * 0.5);
   }
   /* one shared white box lights the crate just counted (fades in ~0.35 s) */
   let countFlash = null;
@@ -3115,8 +3293,10 @@ window.R3D = (function () {
   }
 
   /* -------------------------- public API ------------------------------ */
-  function project(wx, wy, wz) {
-    V3.set(wx, wy, wz || 0).project(camera);
+  function project(wx, wy, wz, world) {
+    V3.set(wx, wy, wz || 0);
+    if (world || V3.z < -200) V3.y += hRel(wx); else rotSlope(V3); // the bent world (the rival's depth too), or the rig
+    V3.project(camera);
     const x = ((V3.x + 1) / 2) * W / DS;
     const y = ((1 - (V3.y + 1) / 2)) * H / DS;
     return { x, y, vis: V3.z < 1 && V3.z > -1 && x > -80 && x < VW + 80 && y > -60 && y < VH + 60 };
@@ -3132,7 +3312,7 @@ window.R3D = (function () {
   function rivalTopScreen() {
     const r = SIM.rival;
     if (!r) return { vis: false };
-    return project(RIV_WX, rivalGeom().topH - 10, RIV_Z);
+    return project(RIV_WX, rivalGeom().topH - 10, RIV_Z, true);
   }
   function info() {
     if (!ok || !renderer) return { ok: false };
@@ -3180,7 +3360,7 @@ window.R3D = (function () {
     const props = worldG.userData.props || [];
     for (let i = 0; i < props.length; i++) {
       const g = props[i];
-      const p = project(g.position.x, 12, g.position.z);
+      const p = project(g.position.x, 12, g.position.z, true);
       if (p.vis && p.x > 20 && p.x < W / DS - 20 && p.y > H / DS * 0.35 && p.y < H / DS - 30) return true;
     }
     return false;

@@ -466,10 +466,16 @@ function crackCrate(it, x, y) {
   AUDIO.shatter(); buzz(25);
   return true;
 }
+/* the biggest single jolt allowed now: ROUTE.holeKickMax on the flat, a quarter of
+ * it on any ramp: the slope's pull, and the lean held against it, leave less
+ * room before the fall edge (measured in tests/loop12) */
+function kickCap() {
+  return ROUTE.holeKickMax * (1 - ROUTE.slopeKickCut * Math.min(1, Math.abs(G.slope) / (ROUTE.slopeKickFull * Math.PI / 180)));
+}
 /* a pothole under the wheel: small = the old bump kick; big = ROUTE.holeBigKick
  * times it, and it cracks a fragile crate on top */
 function hitHole(h, n, u) {
-  const kick = Math.min(ROUTE.holeKickMax, (0.10 + G.speed * 0.008) * (1 + Math.min(n, 20) * 0.02) *
+  const kick = Math.min(kickCap(), (0.10 + G.speed * 0.008) * (1 + Math.min(n, 20) * 0.02) *
     (1 + INSTAB.kick * u) * (h.big ? ROUTE.holeBigKick : 1)) * h.dir;
   const room = clamp((0.24 - Math.abs(G.angle)) / 0.12, 0.25, 1);
   G.omega += kick * room;
@@ -576,7 +582,7 @@ function hitBird(b, n, u) {
     return;
   }
   const lever = clamp((i + 0.5) / Math.max(1, n), 0.5, 1);
-  const kick = Math.min(ROUTE.holeKickMax, ROUTE.birdKick * lever *
+  const kick = Math.min(kickCap(), ROUTE.birdKick * lever *
     (0.10 + G.speed * 0.008) * (1 + Math.min(n, 20) * 0.02) * (1 + INSTAB.kick * u)) * b.dir;
   const room = clamp((0.24 - Math.abs(G.angle)) / 0.12, 0.25, 1);
   G.omega += kick * room;
@@ -641,6 +647,8 @@ const G = {
   holeWarn: 0, bumpKick: 0, holeBig: false, holeBehindBig: false, holeSoon: 0, holeDir: 0,
   bird: null,              // the bird crossing now (loop P4): { tc, level, dir, hit, crossed, frozen, boom, perch, perched }
   noHoles: false,          // automation hook: a calm road, no potholes and no birds (tests)
+  noSlopes: false,         // automation hook: a flat road (tests)
+  slope: 0,                // rad, smoothed slope under the trailer (loop P5): > 0 climbing
   t: 0, fps: 60, milestone: 500,
   nextForced: null,
   // v2: spectacle + escalation
@@ -864,11 +872,11 @@ function resetRun() {
   G.hold = nextParcel(); G.preview = nextParcel();
   G.stack = [{ type: 'standard', value: 10, offset: 0, frozen: false, squash: 0, bob: 0 }];
   G.debris.length = 0; G.camOff = 0; G.shakeT = 0; G.freezeClumps = 0; G.detachCd = 0;
-  G.holeWarn = 0; G.bumpKick = 0; G.holeBig = false; G.holeBehindBig = false; G.holeSoon = 0; G.holeDir = 0; G.bird = null;
+  G.holeWarn = 0; G.bumpKick = 0; G.holeBig = false; G.holeBehindBig = false; G.holeSoon = 0; G.holeDir = 0; G.bird = null; G.slope = 0;
   G.milestone = 500; G.nextForced = null; G.refuseLeft = REFUSE_MAX;
   G.route = { stop: 0, rep: ROUTE.rep, legLen: 0, legLeft: 0, customer: '', phase: 'ride', t: 0,
     countI: 0, sum: 0, total: 0, failed: false, delivered: 0, carry: 0, carried: 0,
-    request: null, requestsMet: 0, metStreak: 0, lastMet: false, reqPulse: 0, lastTower: 0, holes: [], passed: [], birds: [] };
+    request: null, requestsMet: 0, metStreak: 0, lastMet: false, reqPulse: 0, lastTower: 0, holes: [], passed: [], birds: [], prof: [] };
   G.badgeRun = { got: {}, toasts: [] }; G.badgeToast = null; G.perfRun = 0;
   resetTowerBadges();
   newLeg();
@@ -1023,6 +1031,17 @@ const ROUTE = {
   // birds land on the top crate for birdPerchT s and weigh on one side
   birdPerchFrom: 6, birdPerchP: 0.35, birdPerchT: 2.0,
   birdPerchTilt: 0.05,           // rad: where its weight moves the tower's resting lean
+  // road slopes (loop P5): each leg gets a relief profile when it starts
+  slopeFrom: 3,                  // stops 1-2 are flat
+  slopeFlat0: 30, slopeClear: 100, // m: flat at the start and over the last stretch
+  slopeMinDeg: 2,                // ramps from 2 deg up to slopeMaxDeg(stop)
+  slopeMinLen: 25,               // m: shorter ramps (cut at the leg's end) are dropped
+  slopePerchMax: 4,              // deg: no bird perches while the bike is on a steeper ramp
+  slopeTilt: 0.431,              // x sin(slope): the balance point moves 0.06 rad on 8 deg
+  slopeUp: 0.15, slopeDown: 0.10, // speed: -15% up an 8 deg ramp, +10% down it
+  slopeLead: 2.0,                // s: the slope icon warns this long before a ramp
+  slopeKickCut: 0.75,            // a jolt's cap shrinks by this share on any ramp ...
+  slopeKickFull: 1,              // ... of this many degrees or more: every ramp (2 deg and up)
   heightFrom: 5, heightStep: 0.10, heightMax: 1.0, // +10% per crate above 5, up to +100%
 };
 /* customer requests (spec): each stop asks one simple thing; meeting it is
@@ -1142,13 +1161,56 @@ function legSpeedAt(p) { return legSpeed() * rampFrac(p, G.route ? G.route.rampF
 function legBudget(stop) {
   return Math.min(ROUTE.legMaxCap, ROUTE.legMaxT + Math.max(0, stop - ROUTE.legMaxFrom) * ROUTE.legMaxStep);
 }
-/* seconds to ride a leg of len metres from speed v0, with the same pull-away
- * and ramp the ride uses (update(): lerp toward legSpeedAt at rate 1.5) */
+/* road relief (loop P5). A leg's profile is a list of ramps { a, b, g }: from
+ * a to b metres the road climbs (g > 0) or drops (g < 0) at g rad; between
+ * them it is flat. slopeAt cuts it to flat over the first slopeFlat0 m and
+ * the last slopeClear m of a leg of length len. */
+function slopeMaxDeg(stop) { return stop < ROUTE.slopeFrom ? 0 : Math.min(8, stop); }
+function slopeAt(m, len, prof) {
+  prof = prof === undefined ? (G.route && G.route.prof) : prof;
+  if (!prof || !prof.length || m < ROUTE.slopeFlat0 || m > len - ROUTE.slopeClear) return 0;
+  for (const q of prof) if (m >= q.a && m < q.b) return q.g;
+  return 0;
+}
+/* road height (m) at m metres into the leg: the ramps climbed so far */
+function roadH(m, len, prof) {
+  prof = prof === undefined ? (G.route && G.route.prof) : prof;
+  if (!prof) return 0;
+  const lo = ROUTE.slopeFlat0, hi = len - ROUTE.slopeClear;
+  let h = 0;
+  for (const q of prof) {
+    const a = Math.max(q.a, lo), b = Math.min(q.b, hi, m);
+    if (b > a) h += (b - a) * Math.tan(q.g);
+  }
+  return h;
+}
+/* speed on a slope: up to -15% climbing an 8 deg ramp, +10% going down one */
+function slopeSpeed(g) {
+  const f = Math.min(1, Math.abs(g) / (8 * Math.PI / 180));
+  return g > 0 ? 1 - ROUTE.slopeUp * f : 1 + ROUTE.slopeDown * f;
+}
+function makeProfile(cap, stop, rand) {
+  rand = rand || Math.random;
+  const max = slopeMaxDeg(stop), out = [];
+  if (!max) return out;
+  let m = ROUTE.slopeFlat0 + 10 + rand() * 40, sign = rand() < 0.5 ? -1 : 1;
+  while (m < cap - ROUTE.slopeClear) {
+    const len = 40 + rand() * 50;
+    const deg = ROUTE.slopeMinDeg + rand() * (max - ROUTE.slopeMinDeg);
+    out.push({ a: m, b: Math.min(m + len, cap - ROUTE.slopeClear), g: sign * deg * Math.PI / 180 });
+    m += len + 40 + rand() * 60;  // a flat stretch between ramps
+    if (rand() < 0.75) sign = -sign; // mostly up then down, so the road does not climb away
+  }
+  return out;
+}
+/* seconds to ride a leg of len metres from speed v0, with the same pull-away,
+ * speed ramp and relief the ride uses (update(): lerp toward legSpeedAt x
+ * slopeSpeed at rate 1.5) */
 function legRideTime(len, v0) {
   const top = legSpeed(), dt = 1 / 30, k = 1 - Math.exp(-1.5 * dt);
   let t = 0, d = 0, v = v0 || 0;
   while (d < len && t < 300) {
-    v = lerp(v, top * rampFrac(d / len, ROUTE.rampStart), k); // timed from a stop: the ramp starts at 55%
+    v = lerp(v, top * rampFrac(d / len, ROUTE.rampStart) * slopeSpeed(slopeAt(d, len)), k); // timed from a stop: the ramp starts at 55%
     d += v * dt; t += dt;
   }
   return t;
@@ -1172,7 +1234,7 @@ function planHoles(len, v0, from, stop, rand) {
   const top = legSpeed(), dt = 1 / 30, k = 1 - Math.exp(-1.5 * dt), out = [];
   let t = 0, d = 0, v = v0 || 0, next = ROUTE.holeFirst;
   while (d < len && t < 300) {
-    v = lerp(v, top * rampFrac(d / len, from), k);
+    v = lerp(v, top * rampFrac(d / len, from) * slopeSpeed(slopeAt(d, len)), k);
     d += v * dt; t += dt;
     if (t >= next) {
       if (d > len - ROUTE.holeClear) break;
@@ -1197,7 +1259,7 @@ function planBirds(holes, len, v0, from, stop, rand) {
   const top = legSpeed(), dt = 1 / 30, k = 1 - Math.exp(-1.5 * dt);
   let t = 0, d = 0, v = v0 || 0;
   while (d < len - ROUTE.holeClear && t < 300) {
-    v = lerp(v, top * rampFrac(d / len, from), k);
+    v = lerp(v, top * rampFrac(d / len, from) * slopeSpeed(slopeAt(d, len)), k);
     d += v * dt; t += dt;
   }
   // a bird is on screen from birdLead s before its crossing until it leaves:
@@ -1211,6 +1273,9 @@ function planBirds(holes, len, v0, from, stop, rand) {
     const perch = kinds[out.length];
     const c = ROUTE.birdFirst + rand() * (t - stay(perch) - ROUTE.birdFirst); // gone before the last 60 m
     if (c < ROUTE.birdFirst || c + stay(perch) > t) continue;
+    // a perching bird's weight on top of a steep ramp's pull is too much: it sits on gentle road only
+    if (perch && G.route && (G.route.prof || []).some(q => Math.abs(q.g) >= ROUTE.slopePerchMax * Math.PI / 180 &&
+        q.t !== undefined && c - 0.5 < (q.tb === undefined ? Infinity : q.tb) && c + ROUTE.birdPerchT + 0.5 > q.t)) continue;
     // never near a pothole's jolt: a plain bird looks for a gap between holes;
     // a percher needs a longer one, so it clears the holes in its stretch
     const quietTo = c + (perch ? ROUTE.birdPerchT : 0);
@@ -1237,6 +1302,8 @@ function newLeg() {
   // leg started mid-ride (a failed delivery on the road) or at the run start
   // is never longer than one that pulls away from a stop
   const cap = ROUTE.firstLeg + (r.stop - 1) * ROUTE.legStep, budget = legBudget(r.stop);
+  // the relief comes first: the leg's length is timed with its ramps
+  r.prof = G.noSlopes ? [] : makeProfile(cap, r.stop);
   let lo = 0, hi = Math.floor(cap / 10);
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1;
@@ -1248,7 +1315,16 @@ function newLeg() {
   r.rampFrom = clamp(G.speed / legSpeed(), ROUTE.rampStart, 1);
   r.legLeft = r.legLen;
   r.aheadWarn = false;
+  // keep only the ramps inside the leg's sloped stretch, and time when the bike reaches each
+  r.prof = r.prof.filter(q => q.a < r.legLen - ROUTE.slopeClear).map(q => ({ a: q.a, b: Math.min(q.b, r.legLen - ROUTE.slopeClear), g: q.g }))
+    .filter(q => q.b - q.a >= ROUTE.slopeMinLen); // a ramp cut to a sliver is dropped (the length was timed with it: slightly under budget)
+  timeRamps(r);
   r.holes = G.noHoles ? [] : planHoles(r.legLen, G.speed, r.rampFrom, r.stop);
+  // no pothole on the steepest ramp of the leg
+  if (r.prof.length) {
+    const st = r.prof.reduce((x, q) => (Math.abs(q.g) > Math.abs(x.g) ? q : x));
+    r.holes = r.holes.filter(h => h.at < st.a - 3 || h.at > st.b + 3);
+  }
   r.passed = [];
   r.birds = G.noHoles ? [] : planBirds(r.holes, r.legLen, G.speed, r.rampFrom, r.stop);
   G.bird = null;
@@ -1260,6 +1336,19 @@ function newLeg() {
   r.reqPulse = 1; // the chip pops so the new ask is noticed
   r.phase = 'ride'; r.t = 0; r.countI = 0; r.sum = 0; r.total = 0;
   G.refuseLeft = REFUSE_MAX; // tosses are per leg
+}
+/* when the bike reaches each ramp's start (s from the leg start), ridden ahead
+ * with the same pull-away, speed ramp and relief: the slope icon counts down
+ * to it like the pothole icon */
+function timeRamps(r) {
+  const len = r.legLen, top = legSpeed(), dt = 1 / 30, k = 1 - Math.exp(-1.5 * dt);
+  let t = 0, d = 0, v = G.speed || 0, i = 0, j = 0;
+  while (j < r.prof.length && d < len && t < 300) {
+    v = lerp(v, top * rampFrac(d / len, r.rampFrom) * slopeSpeed(slopeAt(d, len, r.prof)), k);
+    d += v * dt; t += dt;
+    while (i < r.prof.length && d >= r.prof[i].a) r.prof[i++].t = t;    // reaches its start
+    while (j < r.prof.length && d >= r.prof[j].b) r.prof[j++].tb = t;   // leaves it
+  }
 }
 /* a fresh tower: one base crate on the trailer */
 function newTower() {
@@ -1803,7 +1892,7 @@ function update(dt) {
       const r0 = G.route, p = r0.legLen > 0 ? 1 - r0.legLeft / r0.legLen : 0;
       G.rampP = clamp(p, 0, 1);          // render3d widens the view over the last stretch
       if (G.speedOverride !== null) G.speed = lerp(G.speed, G.speedOverride, 1 - Math.exp(-3 * dt));
-      else G.speed = lerp(G.speed, legSpeedAt(p), 1 - Math.exp(-1.5 * dt)); // pulls away, then ramps up
+      else G.speed = lerp(G.speed, legSpeedAt(p) * slopeSpeed(slopeAt(r0.legLen - r0.legLeft, r0.legLen)), 1 - Math.exp(-1.5 * dt)); // pulls away, ramps up, slows uphill
     }
     if (ph !== 'ride') G.rampP = 0;
     G.closeOut = Math.max(0, (G.closeOut || 0) - dt);
@@ -1842,7 +1931,15 @@ function update(dt) {
     // the icon's arrow shows). The tower falls away from `bias` (it is the
     // inverted pendulum's balance point), so the bird moves it the other way.
     const perchW = G.bird && G.bird.perched ? -G.bird.dir * ROUTE.birdPerchTilt : 0;
-    const bias = placementTilt(mean, n) + perchW;
+    // the road's slope under the trailer (loop P5): climbing pulls the tower
+    // back, going down tips it forward; the fall angle stays measured from the
+    // trailer bed. Same sign trick as the bird: the tower falls away from bias.
+    {
+      const rq = G.route, sl = rq && rq.phase === 'ride' ? slopeAt(rq.legLen - rq.legLeft, rq.legLen) : 0;
+      G.slope = lerp(G.slope, sl, 1 - Math.exp(-3 * dt));
+    }
+    const slopeW = ROUTE.slopeTilt * Math.sin(G.slope);
+    const bias = placementTilt(mean, n) + perchW + slopeW;
     const leanT = G.leanIn * (0.9 + 1.4 * Math.abs(G.leanIn));
     // self-righting spring (springK): strong centre, weak brink plateau, none past the threshold
     const a = Math.abs(G.angle);
@@ -2266,6 +2363,52 @@ function drawBirdWarn() {
   }
   cx2.restore();
 }
+/* the next ramp (loop P5): its start in s (planned, as for holes), or 0 */
+function nextRamp() {
+  const r = G.route;
+  if (!r || r.phase !== 'ride' || !r.prof || !r.prof.length) return null;
+  const pos = r.legLen - r.legLeft;
+  for (const q of r.prof) {
+    if (pos >= q.b) continue;
+    const on = pos >= q.a;
+    const eta = on ? 0 : (G.speedOverride !== null || q.t === undefined ? (q.a - pos) / Math.max(0.5, G.speed) : Math.max(0.001, q.t - r.t));
+    return { q, on, eta };
+  }
+  return null;
+}
+/* edge icon for a ramp (loop P5): left of the pothole icon, at road height,
+ * from ROUTE.slopeLead s before the ramp until 1.2 s onto it (dimmer there): a
+ * road wedge going up or down and the arrow of the side the tower is pulled
+ * (back when climbing, forward going down). Steeper ramps get a thicker wedge. */
+function drawSlopeWarn() {
+  const nr = nextRamp();
+  if (!nr || G.over || (!nr.on && nr.eta > ROUTE.slopeLead)) return;
+  const r = G.route, onFor = nr.on ? (nr.q.t === undefined ? 99 : r.t - nr.q.t) : 0;
+  if (nr.on && onFor > 1.2) return; // on the ramp the tower and the road show it; the icon goes
+  const up = nr.q.g > 0, dir = up ? -1 : 1, steep = Math.abs(nr.q.g) / (8 * Math.PI / 180);
+  const a = nr.on ? 0.6 * clamp((1.2 - onFor) / 0.3, 0, 1) : clamp((ROUTE.slopeLead - nr.eta) / 0.15, 0, 1);
+  const x = VW - 34 - 68, y = holeWarnY(), col = '#9fe8b0';  // clear of the pothole icon's pulse
+  cx2.save();
+  cx2.globalAlpha = a; cx2.translate(x, y);
+  roundChip(-28, -23, 56, 46, 12, 'rgba(16,28,48,0.78)', col);
+  cx2.fillStyle = '#ffffff';
+  cx2.beginPath();
+  cx2.moveTo(dir * 17, -9);
+  cx2.lineTo(dir * 6, -17); cx2.lineTo(dir * 6, -12.5);
+  cx2.lineTo(-dir * 15, -12.5); cx2.lineTo(-dir * 15, -5.5);
+  cx2.lineTo(dir * 6, -5.5); cx2.lineTo(dir * 6, -1);
+  cx2.closePath(); cx2.fill();
+  // the road: flat, then up or down
+  const rise = 6 + 8 * steep;
+  cx2.fillStyle = '#3b4250';
+  cx2.beginPath();
+  cx2.moveTo(-22, 16); cx2.lineTo(-6, 16);
+  cx2.lineTo(22, up ? 16 - rise : 16 + Math.min(4, rise * 0.3));
+  cx2.lineTo(22, 20); cx2.lineTo(-22, 20); cx2.closePath(); cx2.fill();
+  cx2.strokeStyle = col; cx2.lineWidth = 2;
+  cx2.beginPath(); cx2.moveTo(-22, 16); cx2.lineTo(-6, 16); cx2.lineTo(22, up ? 16 - rise : 16 + Math.min(4, rise * 0.3)); cx2.stroke();
+  cx2.restore();
+}
 function drawClosePanel() {
   const r = G.route;
   if (!r || r.phase !== 'done' || !r.panel) return;
@@ -2346,6 +2489,20 @@ function drawHUD() {
     cx2.fillStyle = G.route.legLeft <= 60 && Math.sin(G.t * 8) > 0 ? '#fff1b0'
       : G.route.legLeft <= 60 ? '#ffd447' : '#63efb1';
     rr(cx2, routeX, routeY, routeW * routeProgress, routeH, 2); cx2.fill();
+    // the leg's ramps, as wedges on the bar: up on climbs, down on descents
+    if (G.route.prof && G.route.prof.length) {
+      const L0 = Math.max(1, G.route.legLen);
+      for (const q of G.route.prof) {
+        const x0 = routeX + routeW * q.a / L0, x1 = routeX + routeW * q.b / L0;
+        const hgt = 2 + 4 * Math.min(1, Math.abs(q.g) / (8 * Math.PI / 180));
+        cx2.fillStyle = q.g > 0 ? 'rgba(159,232,176,0.95)' : 'rgba(255,212,120,0.95)';
+        cx2.beginPath();
+        if (q.g > 0) { cx2.moveTo(x0, routeY); cx2.lineTo(x1, routeY - hgt); cx2.lineTo(x1, routeY); }
+        else { cx2.moveTo(x0, routeY - hgt); cx2.lineTo(x1, routeY); cx2.lineTo(x0, routeY); }
+        cx2.closePath(); cx2.fill();
+        cx2.strokeStyle = 'rgba(5,28,24,0.9)'; cx2.lineWidth = 1; cx2.stroke(); // reads on the green fill too
+      }
+    }
     const markerX = routeX + routeW * routeProgress;
     cx2.fillStyle = '#fff7d0';
     cx2.fillRect(markerX - 1, routeY - 1, 2, 6);
@@ -2833,7 +2990,7 @@ const api = {
       lastPopup: G.lastPop || null,
       holeWarn: +G.holeWarn.toFixed(2),
       bumpKick: +G.bumpKick.toFixed(2),
-      holes: G.route ? G.route.holes.length : 0, holeSoon: G.holeSoon, holeDir: G.holeDir,
+      holes: G.route ? G.route.holes.length : 0, holeSoon: G.holeSoon, holeDir: G.holeDir, slope: +G.slope.toFixed(3),
       bird: G.bird ? { in: +(G.bird.tc - G.route.t).toFixed(2), hit: G.bird.hit, tnt: liveTNT(birdTarget(G.bird)) } : null,
       clumps: G.freezeClumps,
       defuseReady: !!(G.stack.some(s => s.frozen) &&
@@ -2870,7 +3027,7 @@ function frame(now) {
     drawPassFX();
   }
   drawTints();
-  if (G.running) { drawHUD(); drawHoleWarn(); drawBirdWarn(); drawClosePanel(); }
+  if (G.running) { drawHUD(); drawHoleWarn(); drawBirdWarn(); drawSlopeWarn(); drawClosePanel(); }
   else drawMute();
 
   requestAnimationFrame(frame);

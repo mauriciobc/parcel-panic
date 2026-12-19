@@ -213,7 +213,9 @@ test('bots that carry once score more per delivery but risk more', () => {
 });
 
 test('legs fit the time budget: 60 s to stop 5, then +3 s per stop up to 75 s (owner, Dec 17 and Dec 19)', () => {
-  const g = makeGame({ seed: 1 }); g.api.start();
+  // a flat road: ramps (loop P5) make each leg's length depend on its relief;
+  // tests/loop12 checks the budget with ramps
+  const g = makeGame({ seed: 1 }); g.G.noSlopes = true; g.api.start();
   const T = g.T;
   assert.deepStrictEqual([1, 5, 6, 8, 10, 20].map(s => T.legBudget(s)), [60, 60, 63, 69, 75, 75]);
   let grew = 0;
@@ -233,7 +235,7 @@ test('legs fit the time budget: 60 s to stop 5, then +3 s per stop up to 75 s (o
 });
 
 test('a leg started mid-ride (failed delivery on the road) is as long as one from a stop', () => {
-  const g = makeGame({ seed: 4 }); g.api.start();
+  const g = makeGame({ seed: 4 }); g.G.noSlopes = true; g.api.start(); // same (flat) relief for both
   const T = g.T;
   for (const stop of [1, 5, 12, 20]) {
     g.G.route.stop = stop; g.G.speed = 0; T.newLeg(); const fromStop = g.G.route.legLen;

@@ -26,7 +26,8 @@ test('particles keep their depth: front plane by default, rival depth when given
 
 test('render3d places each particle at its own depth', () => {
   const body = R3D.slice(R3D.indexOf('function syncParticles()'), R3D.indexOf('function syncParticles()') + 1200);
-  assert.ok(/pos\[i \* 3 \+ 2\] = p\.z === undefined \? 26 : p\.z/.test(body), 'z comes from the particle');
+  // loop P5 routes the position through V2 (the rig frame / the bent road): z still comes from the particle
+  assert.ok(/p\.z === undefined \? 26 : p\.z/.test(body) && /pos\[i \* 3 \+ 2\] = V2\.z/.test(body), 'z comes from the particle');
   assert.ok(!/pos\[i \* 3 \+ 2\] = 26;/.test(body), 'no hard-coded front plane');
 });
 

@@ -49,7 +49,7 @@ test('planned birds keep clear of potholes, of each other, of the start and of t
       placed += bs.length;
       // the time the ride from a stop reaches len - 60 m (same pull-away and ramp)
       let t = 0, d = 0, v = 0; const top = g.T.legSpeed(), k = 1 - Math.exp(-1.5 / 30);
-      while (d < len - T.ROUTE.holeClear) { v += (top * T.rampFrac(d / len, T.ROUTE.rampStart) - v) * k; d += v / 30; t += 1 / 30; }
+      while (d < len - T.ROUTE.holeClear) { v += (top * T.rampFrac(d / len, T.ROUTE.rampStart) * g.T.slopeSpeed(g.T.slopeAt(d, len)) - v) * k; d += v / 30; t += 1 / 30; }
       bs.forEach((b, i) => {
         assert.ok(b.t >= T.ROUTE.birdFirst, 'first ' + b.t);
         assert.ok(b.t + 1.2 <= t + 1e-6, 'gone before the last 60 m: ' + (b.t + 1.2).toFixed(2) + ' vs ' + t.toFixed(2));
