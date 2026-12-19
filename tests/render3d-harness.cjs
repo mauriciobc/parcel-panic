@@ -64,7 +64,12 @@ function loadR3D() {
     tnt: () => ({ live: tntLiveMat, dead: tntDeadMat }),
     buildRider, poseRider, riderMood, RIDER, EDGE_LINE, WALK_BASE, buildRig,
     rig() { if (!scene) scene = new THREE.Scene(); buildRig(); return { bikeBody, riderG, rider }; },
-    walkMaterial, syncRig, RIDER_SCARED, turnHead,
+    walkMaterial, syncRig, RIDER_SCARED, turnHead, syncCheckpoint,
+    checkpointProbe() {
+      if (!scene) scene = new THREE.Scene();
+      if (!checkpointG) buildCheckpoint();
+      return { x: () => checkpointG.position.x, visible: () => checkpointG.visible };
+    },
     customMoodProbe() {
       if (!scene) scene = new THREE.Scene();
       customHero = true;

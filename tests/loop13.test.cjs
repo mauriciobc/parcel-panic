@@ -207,6 +207,20 @@ test('perfect timing window is constant in time: wider in pixels at top speed', 
   assert.ok(land(0.60) > 0, 'the same 60% landing is PERFECT at top speed (same time window)');
 });
 
+test('the delivery-stop sign is fixed in the road and scrolls at road speed', () => {
+  const R = loadR3D();
+  R.checkpointProbe();
+  const xAt = legLeft => { R.setSim({ t: 0, route: { phase: 'ride', legLeft } }); R.syncCheckpoint(); return R.checkpointProbe().x(); };
+  const x50 = xAt(50), x48 = xAt(48);
+  assert.strictEqual(x50, 150 + 50 * 14, 'parked relative to the stop, not the rider');
+  assert.strictEqual(x50 - x48, 28, '2 m of riding scrolls the sign 2 * PPM world units');
+  R.setSim({ t: 0, route: { phase: 'count', legLeft: 0 } }); R.syncCheckpoint();
+  assert.strictEqual(R.checkpointProbe().x(), 150, 'stays planted through the stop');
+  assert.ok(R.checkpointProbe().visible(), 'visible while counting');
+  R.setSim({ t: 0, route: { phase: 'done', legLeft: 0 } }); R.syncCheckpoint();
+  assert.strictEqual(R.checkpointProbe().visible(), false, 'hidden during the delivery close-up');
+});
+
 test('shared terrain module agrees with the sim road height', () => {
   const vm = require('vm'), fs2 = require('fs');
   const s = {}; s.window = s; vm.createContext(s);

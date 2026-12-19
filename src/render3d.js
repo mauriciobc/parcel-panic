@@ -2165,11 +2165,11 @@ window.R3D = (function () {
     const active = r.phase === 'ride' || r.phase === 'brake' || r.phase === 'count' || r.phase === 'choose';
     checkpointG.visible = active;
     if (!active) return;
-    /* The marker approaches from the right, then settles on the far roadside
-     * before the warning. Keeping it behind the rider leaves the stack and
-     * bike readable when the delivery choice appears. */
+    /* Road-fixed stop sign: parked at world x=150 when the bike reaches the
+     * stop, so it scrolls in at the road's exact rate (PPM world units per
+     * metre) and stays planted while braking/counting. */
     const left = Math.max(0, r.legLeft);
-    checkpointG.position.set(150 + Math.max(0, left - 110) * 1.8, 0, -50);
+    checkpointG.position.set(150 + left * TERRAIN.PPM, 0, -50);
     const pulse = 0.5 + 0.5 * Math.sin(SIM.t * 7);
     checkpointG.userData.beacon.scale.setScalar(left < 60 ? 0.9 + pulse * 0.45 : 0.8);
   }
