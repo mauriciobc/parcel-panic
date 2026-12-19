@@ -133,10 +133,10 @@ function rr(c, x, y, w, h, r) {
 const CRATE2D = {
   standard: { w: 64, d: 34, front: '#f4a034', top: '#ffc25a', side: '#b86814' },
   fragile:  { w: 58, d: 34, front: '#b07ef0', top: '#d0a8ff', side: '#6e3eb0' },
-  icecream: { w: 50, d: 32, front: '#74caf4', top: '#a8e2ff', side: '#3486b8' },
+  icecream: { w: 50, d: 32, front: '#8bd7f7', top: '#b9ecff', side: '#3486b8' },
   balloon:  { w: 70, d: 38, front: '#84d650', top: '#b0ee78', side: '#4a9224' },
   explosive:{ w: 52, d: 34, front: '#f04438', top: '#ff7868', side: '#a01e16' },
-  ink: '#2a1c10', tape: '#ecdcb8', lidH: 14, lidOver: 3.2, skew: 0.36,
+  ink: '#24160c', tape: '#ecdcb8', lidH: 12, lidOver: 2.4, skew: 0.36,
   balloons: ['#45a8f0', '#a65ee8', '#ff8a2a', '#f0384a', '#ffd23a'],
 };
 /* NEXT tile (62 x 62, title centred at y 10): where the preview crate sits; the
@@ -514,13 +514,14 @@ const G = {
 
 /* ---------- particles (pooled) ---------- */
 const POOL = [];
-for (let i = 0; i < 380; i++) POOL.push({ on: false, x: 0, y: 0, vx: 0, vy: 0, r: 0, vr: 0, life: 0, max: 1, size: 3, col: '#fff', grav: 0, shape: 0 });
+for (let i = 0; i < 380; i++) POOL.push({ on: false, x: 0, y: 0, vx: 0, vy: 0, r: 0, vr: 0, life: 0, max: 1, size: 3, col: '#fff', grav: 0, shape: 0, z: 26 });
 let poolIdx = 0;
-function spawnP(x, y, vx, vy, life, size, col, grav, shape, vr, raw) {
+function spawnP(x, y, vx, vy, life, size, col, grav, shape, vr, raw, z) {
   const p = POOL[poolIdx]; poolIdx = (poolIdx + 1) % POOL.length;
   p.on = true; p.x = x; p.y = y; p.vx = vx; p.vy = vy; p.life = life; p.max = life;
   p.size = size; p.col = col; p.grav = grav || 0; p.shape = shape || 0; p.r = 0; p.vr = vr || 0;
-  p.raw = !!raw;
+  /* z: world depth for render3d (26 = the rig's front plane; the rival passes its own) */
+  p.raw = !!raw; p.z = z === undefined ? 26 : z;
 }
 function burst(x, y, n, fn, raw) {
   for (let i = 0; i < n; i++) { POOL[poolIdx].raw = !!raw; fn(i); }
@@ -528,12 +529,12 @@ function burst(x, y, n, fn, raw) {
 
 /* ---------- popups (pooled) ---------- */
 const POPS = [];
-for (let i = 0; i < 18; i++) POPS.push({ on: false, x: 0, y: 0, txt: '', col: '#fff', life: 0, max: 1, size: 20 });
+for (let i = 0; i < 18; i++) POPS.push({ on: false, x: 0, y: 0, txt: '', col: '#fff', life: 0, max: 1, size: 20, z: 24 });
 let popIdx = 0;
-function popup(x, y, txt, col, size, raw) {
+function popup(x, y, txt, col, size, raw, z) {
   const p = POPS[popIdx]; popIdx = (popIdx + 1) % POPS.length;
   p.on = true; p.x = x; p.y = y; p.txt = txt; p.col = col; p.life = 0.9; p.max = 0.9; p.size = size || 20;
-  p.raw = !!raw;
+  p.raw = !!raw; p.z = z === undefined ? 24 : z;
   G.lastPop = txt;
 }
 
@@ -944,6 +945,7 @@ function newLeg() {
   r.legLen = Math.min(ROUTE.firstLeg + (r.stop - 1) * ROUTE.legStep,
     Math.floor(legSpeed() * ROUTE.legMaxT / 10) * 10);
   r.legLeft = r.legLen;
+  r.aheadWarn = false;
   let c; do { c = CUSTOMERS[(Math.random() * CUSTOMERS.length) | 0]; } while (c === r.customer && CUSTOMERS.length > 1);
   r.customer = c;
   r.request = makeRequest(r.stop, r.request && r.request.kind);
@@ -1044,6 +1046,11 @@ function updateRoute(dt) {
   r.reqPulse = Math.max(0, (r.reqPulse || 0) - dt / 1.2);
   if (r.phase === 'ride') {
     r.legLeft -= G.speed * dt;
+    if (!r.aheadWarn && r.legLeft <= Math.min(60, r.legLen * 0.25)) {
+      r.aheadWarn = true;
+      showFeed('CHECKPOINT AHEAD · ' + Math.ceil(r.legLeft) + ' m', '#ffd447', 2.6);
+      AUDIO.pop();
+    }
     if (r.legLeft <= 0) { r.legLeft = 0; arrive(); }
   } else if (r.phase === 'brake') {
     // wait for crates still in the air, and for a missed bomb to go off first
@@ -1192,16 +1199,28 @@ function attach(d) {
   G.omega += Math.sign(off || rnd(-1, 1)) * Math.min(0.5, acc * 0.38 * (1 + G.speed * 0.012)) + rnd(-0.03, 0.03);
   syncSynergy();
   if (acc > (item.type === 'fragile' ? CRACK.landFragile : CRACK.landOther)) crackCrate(item, ax, ay);
-  checkMilestone();
+  checkMilestone(undefined, quality === 1);
 }
 /* milestone confetti: once per score change that crosses one or more 500s,
  * wherever the points came from (perfect drop, delivery, rival pass) */
-function checkMilestone(y) {
+function checkMilestone(y, combinePerfect) {
   const total = Math.floor(G.scoreF + G.bonus);
   if (total < G.milestone) return;
   while (G.milestone <= total) G.milestone += 500;
   const my = y !== undefined ? y : RACK_Y + G.camOff - G.stack.length * PARCEL_H - 40;
-  popup(VW / 2, my, 'MILESTONE!', '#4ee3a5', 26);
+  /* A perfect landing can cross a milestone on the same frame. Combine the
+   * two labels so they do not collide above the tower; keep the confetti and
+   * milestone sound as their own reward. */
+  const perfect = combinePerfect && POPS
+    .filter(p => p.on && /^PERFECT \+(\d+)$/.test(p.txt) && p.life > 0.72)
+    .sort((a, b) => b.life - a.life)[0];
+  if (perfect) {
+    const points = perfect.txt.match(/^PERFECT \+(\d+)$/)[1];
+    perfect.txt = 'PERFECT +' + points + ' · MILESTONE';
+    perfect.x = Math.min(VW - 64, perfect.x + 40);
+    perfect.col = '#4ee3a5'; perfect.size = 18;
+    G.lastPop = perfect.txt;
+  } else popup(VW / 2, my, 'MILESTONE!', '#4ee3a5', 26);
   burst(VW / 2, my, 26, () => spawnP(rnd(60, VW - 60), my + rnd(-130, 100), rnd(-70, 70), rnd(-40, 90), 1.1, rnd(3, 5), ['#ffd447', '#ff6a5e', '#4ee3a5', '#7fc4ff'][(Math.random() * 4) | 0], 40, 1, rnd(-9, 9)));
   AUDIO.milestone();
 }
@@ -1297,7 +1316,7 @@ function groundBlast(x, y) {
   AUDIO.boom(); buzz([60, 30, 60]);
   G.shakeT = 0.5; G.shakeMag = 13;
   burst(0, 0, 34, () => spawnP(x + rnd(-24, 24), y + rnd(-18, 6), rnd(-240, 240), rnd(-300, -20), rnd(0.5, 1.0), rnd(3, 6), ['#ff6a3e', '#ffd447', '#7a7a85', '#f04a3e'][(Math.random() * 4) | 0], 240, rnd(0, 1) | 0, rnd(-10, 10)));
-  burst(0, 0, 10, () => spawnP(x, y, rnd(-70, 70), rnd(-50, 10), 1.1, rnd(8, 13), 'rgba(90,90,100,0.5)', -40, 2, rnd(-3, 3)));
+  burst(0, 0, 10, () => spawnP(x, y, rnd(-70, 70), rnd(-50, 10), 1.1, rnd(8, 13), '#5a5a64', -40, 2, rnd(-3, 3)));
   let lost = 0;
   const stop0 = G.route.stop;
   for (let k = 0; k < 2 && G.running && !G.over && G.stack.length > 0; k++) {
@@ -1313,7 +1332,7 @@ function explode(x, y) {
   AUDIO.boom(); buzz([80, 40, 80]);
   G.shakeT = 0.7; G.shakeMag = 18;
   burst(0, 0, 46, () => spawnP(x + rnd(-30, 30), y + rnd(-30, 30), rnd(-260, 260), rnd(-320, 40), rnd(0.5, 1.1), rnd(3, 7), ['#ff6a3e', '#ffd447', '#7a7a85', '#f04a3e'][(Math.random() * 4) | 0], 240, rnd(0, 1) | 0, rnd(-10, 10)));
-  burst(0, 0, 14, () => spawnP(x, y, rnd(-80, 80), rnd(-60, 20), 1.2, rnd(8, 14), 'rgba(90,90,100,0.5)', -40, 2, rnd(-3, 3)));
+  burst(0, 0, 14, () => spawnP(x, y, rnd(-80, 80), rnd(-60, 20), 1.2, rnd(8, 14), '#5a5a64', -40, 2, rnd(-3, 3)));
   // wipe remaining stack
   const n = G.stack.length;
   for (let i = 0; i < n; i++) {
@@ -1329,7 +1348,8 @@ function explode(x, y) {
 /* ============================ rival tower =========================== */
 const RIV_FH = 42;              // rival floor height
 const RIV_W = 96;               // 1.5x parcel width
-function rivalCX() { return 168 + (VW / 2 - 14); }   // matches R3D rival world x
+const RIV_Z = window.R3D ? R3D.rivalZ : -560;
+function rivalCX() { return 228 + (VW / 2 - 14); }   // matches R3D rival world x
 /* The rival tower top rides just above the player's DISPLAYED top so the
  * race marker stays in frame at every stack height (render3d syncs the same
  * geometry); floors compact once the full-scale tower would overflow it. */
@@ -1357,7 +1377,7 @@ function updateRival(dt, pn) {
       r.adding = false; r.count++;
       const bx = rivalCX(), by = rivalTopY(G.camOff);
       if (by > -40 && by < VH + 40) {
-        burst(bx, by, 8, () => spawnP(bx + rnd(-30, 30), by + rnd(-6, 8), rnd(-60, 60), rnd(-90, -20), 0.5, rnd(2, 3.5), '#d8e6f2', 200, 0, rnd(-5, 5)), true);
+        burst(bx, by, 8, () => spawnP(bx + rnd(-30, 30), by + rnd(-6, 8), rnd(-60, 60), rnd(-90, -20), 0.5, rnd(2, 3.5), '#d8e6f2', 200, 0, rnd(-5, 5), true, RIV_Z), true);
       }
       AUDIO.crane();
     }
@@ -1385,11 +1405,11 @@ function updateRival(dt, pn) {
     G.zoomPunch = Math.max(G.zoomPunch, 0.05);
     showFeed('PASSED ' + r.name + ' +200', '#ffd447', 2.4);
     const ty = rivalTopY(G.camOff);
-    burst(rivalCX(), ty, 18, () => spawnP(rivalCX() + rnd(-40, 40), ty + rnd(-14, 10), rnd(-110, 110), rnd(-170, -40), 0.8, rnd(2.5, 4.5), ['#ffd447', '#4ee3a5', '#7fc4ff', '#ff9d6a'][(Math.random() * 4) | 0], 90, 1, rnd(-8, 8)), true);
+    burst(rivalCX(), ty, 18, () => spawnP(rivalCX() + rnd(-40, 40), ty + rnd(-14, 10), rnd(-110, 110), rnd(-170, -40), 0.8, rnd(2.5, 4.5), ['#ffd447', '#4ee3a5', '#7fc4ff', '#ff9d6a'][(Math.random() * 4) | 0], 90, 1, rnd(-8, 8), true, RIV_Z), true);
     AUDIO.fanfare(); buzz([20, 50, 20, 50, 40]);
   } else if (pn + 1 < eff && r.passed) {
     r.passed = false;
-    popup(rivalCX(), rivalTopY(G.camOff) - 36, r.name + ' AHEAD!', '#ff9d94', 17, true);
+    popup(rivalCX(), rivalTopY(G.camOff) - 36, r.name + ' AHEAD!', '#ff9d94', 17, true, RIV_Z);
   }
 }
 /* ============================== update ============================= */
@@ -1738,7 +1758,7 @@ function drawPopups() {
     // display mapping so popups ride the compressed tower, not the sim top
     const hRaw = (RACK_Y + 79) + G.camOff - p.y;
     const hy = p.raw ? hRaw : (R3D.dispW ? R3D.dispW(hRaw) : hRaw);
-    const wp = R3D.project(p.x - (VW / 2 - 14), hy + (1 - a) * 34, 24);
+    const wp = R3D.project(p.x - (VW / 2 - 14), hy + (1 - a) * 34, p.z === undefined ? 24 : p.z);
     if (!wp.vis) continue;
     cx2.globalAlpha = a;
     cx2.save();
@@ -1828,10 +1848,10 @@ function drawHUD() {
   if (!beauty) {
     const speedX = VW / 2 - mw2 / 2 - 84;
     cx2.font = '800 11px system-ui, sans-serif';
-    roundChip(speedX, row2 + 2, 68, 24, 9, 'rgba(16,28,48,0.32)');
-    cx2.fillStyle = 'rgba(191,224,255,0.55)'; cx2.fillText(hud.speedTxt, speedX + 34, row2 + 15);
-    roundChip(VW / 2 + mw2 / 2 + 14, row2 + 2, 68, 24, 9, 'rgba(16,28,48,0.32)');
-    cx2.fillStyle = 'rgba(191,224,255,0.55)'; cx2.fillText(hud.distTxt, VW / 2 + mw2 / 2 + 48, row2 + 15);
+    roundChip(speedX, row2 + 2, 68, 24, 9, 'rgba(16,28,48,0.58)');
+    cx2.fillStyle = 'rgba(225,240,255,0.9)'; cx2.fillText(hud.speedTxt, speedX + 34, row2 + 15);
+    roundChip(VW / 2 + mw2 / 2 + 14, row2 + 2, 68, 24, 9, 'rgba(16,28,48,0.58)');
+    cx2.fillStyle = 'rgba(225,240,255,0.9)'; cx2.fillText(hud.distTxt, VW / 2 + mw2 / 2 + 48, row2 + 15);
   }
   // row 3: customer / request — quieter chrome so the 3D toy reads
   if (G.route && !beauty) {
@@ -1847,14 +1867,24 @@ function drawHUD() {
       }
     }
     const L = hudLayout(VW, hud.signW).sign;
-    roundChip(L.x, L.y, L.w, L.h, 10, 'rgba(22,104,64,0.55)', 'rgba(233,255,241,0.35)', 1.5);
+    roundChip(L.x, L.y, L.w, L.h, 10, 'rgba(15,78,50,0.78)', 'rgba(233,255,241,0.52)', 1.5);
     for (let i = 0; i < ROUTE.rep; i++) {
       cx2.fillStyle = i < G.route.rep ? '#ff6a5e' : 'rgba(255,255,255,0.18)';
       heart(L.x + 14 + i * 13, L.y + L.h / 2, 4.6);
     }
     cx2.textAlign = 'left';
-    cx2.fillStyle = G.route.phase === 'ride' ? 'rgba(255,255,255,0.88)' : '#ffd447';
+    cx2.fillStyle = G.route.phase === 'ride' ? '#ffffff' : '#ffd447';
     cx2.fillText(hud.signTxt, L.x + SIGN_PAD, L.y + L.h / 2 + 1);
+    const routeProgress = clamp(1 - G.route.legLeft / Math.max(1, G.route.legLen), 0, 1);
+    const routeX = L.x + 4, routeW = L.w - 8, routeY = L.y + L.h - 5, routeH = 4;
+    cx2.fillStyle = 'rgba(5,28,24,0.78)';
+    rr(cx2, routeX, routeY, routeW, routeH, 2); cx2.fill();
+    cx2.fillStyle = G.route.legLeft <= 60 && Math.sin(G.t * 8) > 0 ? '#fff1b0'
+      : G.route.legLeft <= 60 ? '#ffd447' : '#63efb1';
+    rr(cx2, routeX, routeY, routeW * routeProgress, routeH, 2); cx2.fill();
+    const markerX = routeX + routeW * routeProgress;
+    cx2.fillStyle = '#fff7d0';
+    cx2.fillRect(markerX - 1, routeY - 1, 2, 6);
     cx2.textAlign = 'center';
     // request / fragile counter: keep when unmet or pulsing; quiet when met
     const rq = requestText();
@@ -1869,7 +1899,7 @@ function drawHUD() {
       cx2.translate(R.x + R.w / 2, R.y + R.h / 2); cx2.scale(sc, sc); cx2.translate(-(R.x + R.w / 2), -(R.y + R.h / 2));
       cx2.globalAlpha = critical ? 1 : 0.55;
       roundChip(R.x, R.y, R.w, R.h, 9,
-        met ? 'rgba(22,104,64,0.42)' : 'rgba(16,28,48,0.48)',
+        met ? 'rgba(18,88,56,0.72)' : 'rgba(16,28,48,0.72)',
         pz > 0 ? '#ffd447' : critical ? 'rgba(255,255,255,0.28)' : null, critical ? 2 : 0);
       cx2.fillStyle = met ? 'rgba(234,255,242,0.75)' : '#ffe9a8';
       cx2.fillText(rq, R.x + R.w / 2, R.y + R.h / 2 + 1, R.w - 16);
@@ -2137,7 +2167,7 @@ function drawBanners() {
   };
   const B = bannerYs(!!G.feed);
   /* race / fail feeds stay a bit louder; teach hints quiet unless brand-new */
-  const feedLoud = !!(G.feed && /PASS|FAIL|ARRIV|CARRY/.test(G.feed.txt));
+  const feedLoud = !!(G.feed && /PASS|FAIL|ARRIV|CARRY|CHECKPOINT/.test(G.feed.txt));
   const hintLoud = !!(G.hint && G.hint.t > (G.hint.max || 3) - 0.8);
   banner(G.feed, B.feed, 16, false, feedLoud);
   banner(G.hint, B.hint, 14, true, hintLoud);
@@ -2368,7 +2398,8 @@ function frame(now) {
     drawPassFX();
   }
   drawTints();
-  drawHUD();
+  if (G.running) drawHUD();
+  else drawMute();
 
   requestAnimationFrame(frame);
 }

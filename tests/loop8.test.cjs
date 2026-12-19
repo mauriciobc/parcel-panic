@@ -41,12 +41,13 @@ test('every type is the same crate: body + lid, total height 50, only width and 
   }
 });
 
-test('type reads from face contrast: lighter top, darker side, no outline hull', () => {
+test('crate faces read through contrast and seams without overlapping ink hulls', () => {
   for (const t of TYPES) {
     const g = R.buildParcel(t), P = R.PDIM[t];
     assert.strictEqual(hulls(g).length, 0, t + ' no inverted-hull outline');
     assert.ok(lum(P.top) - lum(P.front) >= 0.06, t + ' top is clearly lighter than the front');
     assert.ok(lum(P.front) - lum(P.side) >= 0.12, t + ' side is clearly darker than the front');
+    assert.ok(g.userData.seam, t + ' keeps a lid separator');
   }
 });
 

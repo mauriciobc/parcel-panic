@@ -22,6 +22,32 @@ function setup(n, req) {
   return g;
 }
 const still = g => () => { g.G.bumpTimer = 99; g.G.bumpWarn = 0; g.G.incoming = 9; g.G.detachCd = 99; };
+
+test('checkpoint warning fires once when 60 m remain and resets on the next leg', () => {
+  const g = setup(1);
+  const r = g.G.route;
+  r.phase = 'ride'; r.legLen = 300; r.legLeft = 60.05; r.aheadWarn = false;
+  g.G.speed = 6; g.G.feed = null;
+  g.step(0.1, still(g));
+  assert.ok(r.aheadWarn, 'the final 60 m triggers the warning');
+  assert.match(g.G.feed.txt, /CHECKPOINT AHEAD · 60 m/);
+  g.G.feed = null;
+  g.step(0.1, still(g));
+  assert.strictEqual(g.G.feed, null, 'the warning does not repeat every frame');
+  g.T.newLeg();
+  assert.strictEqual(g.G.route.aheadWarn, false, 'a fresh route leg gets its own warning');
+});
+
+test('a perfect landing that crosses a milestone combines both popups', () => {
+  const g = setup(1);
+  g.T.POPS.forEach(p => { p.on = false; });
+  g.G.scoreF = 0; g.G.bonus = 499; g.G.milestone = 500;
+  g.T.attach({ x: g.T.aimX(), type: 'standard', value: 10 });
+  const labels = g.popups();
+  assert.ok(labels.some(s => /^PERFECT \+\d+ · MILESTONE$/.test(s)), labels.join('|'));
+  assert.ok(!labels.includes('MILESTONE!'), 'no second label lands on top of the perfect cue');
+});
+
 /* how far the tower leans 0.6 s after a small push, no lean input */
 function drift(n, start) {
   const g = setup(n);
