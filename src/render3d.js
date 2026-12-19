@@ -14,7 +14,7 @@ window.R3D = (function () {
   const TAU = Math.PI * 2;
 
   const GROUND = 769;          // design y of ground at camOff 0
-  const STACK_BASE = 79;       // world y of parcel level 0 bottom (RACK_Y mapping)
+  const STACK_BASE = 49;       // world y of parcel level 0 bottom = deck top (769 - RACK_Y)
   const PH = 50;               // PARCEL_H
   /* ------------- split-scale display mapping (R7) -------------
    * The camera follows the tower farther before locking, then compresses
@@ -1737,14 +1737,16 @@ window.R3D = (function () {
     trailerG = new THREE.Group(); bikeG.add(trailerG);
     /* plastic toy cargo bed (deck only — bike/rider stay frozen) */
     trailerDeck = new THREE.Mesh(boxGeo, mat('#a06a34'));
-    trailerDeck.scale.set(108, 16, 50); trailerDeck.position.set(-14, 72.5, 0);
+    /* deck sits just over the wheel tops (r 16 at y 16 -> top 32; mudguards to 35):
+     * bottom 34.5, top 50.5 = STACK_BASE + 1.5 */
+    trailerDeck.scale.set(108, 16, 50); trailerDeck.position.set(-14, 42.5, 0);
     trailerDeck.castShadow = true; trailerDeck.receiveShadow = true;
     trailerG.add(trailerDeck);
     for (const sz of [-22, 22]) {
-      const rail = new THREE.Mesh(boxGeo, mat('#6a4420')); rail.scale.set(104, 15, 3); rail.position.set(-14, 86, sz); trailerG.add(rail);
+      const rail = new THREE.Mesh(boxGeo, mat('#6a4420')); rail.scale.set(104, 15, 3); rail.position.set(-14, 56, sz); trailerG.add(rail);
     }
-    const railF = new THREE.Mesh(boxGeo, mat('#6a4420')); railF.scale.set(3, 15, 47); railF.position.set(38, 86, 0); trailerG.add(railF);
-    const railB = new THREE.Mesh(boxGeo, mat('#6a4420')); railB.scale.set(3, 15, 47); railB.position.set(-66, 86, 0); trailerG.add(railB);
+    const railF = new THREE.Mesh(boxGeo, mat('#6a4420')); railF.scale.set(3, 15, 47); railF.position.set(38, 56, 0); trailerG.add(railF);
+    const railB = new THREE.Mesh(boxGeo, mat('#6a4420')); railB.scale.set(3, 15, 47); railB.position.set(-66, 56, 0); trailerG.add(railB);
     /* mudguards over the trailer wheels */
     for (const wx of [-24, -58]) {
       const guard = new THREE.Mesh(new THREE.TorusGeometry(18, 2.6, 8, 12, Math.PI), mat('#39404c'));
@@ -1760,17 +1762,17 @@ window.R3D = (function () {
     /* plank slats + corner posts + tail-lights + axle bar */
     const plankM = mat('#8a5a2e'), postM = mat('#4a2f16');
     for (const sz of [-1, 1]) {
-      for (const py of [81, 86, 91]) trailerG.add(piece(boxGeo, plankM, 100, 2.6, 1, -14, py, sz * 23.8));
-      for (const px of [-40, 12]) trailerG.add(piece(boxGeo, postM, 2.2, 15, 1.2, px, 86, sz * 24));
-      trailerG.add(piece(boxGeo, mat('#39404c'), 4, 4, 4, -66, 66, sz * 18));
-      trailerG.add(piece(sphGeo, mat('#ff3b3b', 'e'), 1.8, 2.4, 2.8, -68.4, 66, sz * 18));
+      for (const py of [51, 56, 61]) trailerG.add(piece(boxGeo, plankM, 100, 2.6, 1, -14, py, sz * 23.8));
+      for (const px of [-40, 12]) trailerG.add(piece(boxGeo, postM, 2.2, 15, 1.2, px, 56, sz * 24));
+      trailerG.add(piece(boxGeo, mat('#39404c'), 4, 4, 4, -66, 36, sz * 18));
+      trailerG.add(piece(sphGeo, mat('#ff3b3b', 'e'), 1.8, 2.4, 2.8, -68.4, 36, sz * 18));
       trailerG.add(tube(-58, 16, sz * 4.6, -24, 16, sz * 4.6, 1.3, mat('#aab2be')));
     }
-    for (const sz of [-1, 1]) for (const px of [38, -66]) trailerG.add(piece(cylGeo, postM, 2.4, 18, 2.4, px, 86, sz * 23));
-    for (const py of [81, 91]) trailerG.add(piece(boxGeo, plankM, 1, 2.6, 44, -67.8, py, 0));
+    for (const sz of [-1, 1]) for (const px of [38, -66]) trailerG.add(piece(cylGeo, postM, 2.4, 18, 2.4, px, 56, sz * 23));
+    for (const py of [51, 61]) trailerG.add(piece(boxGeo, plankM, 1, 2.6, 44, -67.8, py, 0));
     /* hitch: tongue from bike rear axle up to the deck front */
-    bikeG.add(tube(40, 21, 0, 40, 60, 0, 2.6, shade('#54371b')));
-    bikeG.add(at(ball(3.4, shade('#39404c')), 40, 62, 0));
+    bikeG.add(tube(40, 21, 0, 40, 34, 0, 2.6, shade('#54371b')));
+    bikeG.add(at(ball(3.4, shade('#39404c')), 40, 36, 0));
 
     /* motorcycle body (bobs on its suspension) — shade() keeps Lambert; meshes frozen */
     bikeBody = new THREE.Group(); bikeG.add(bikeBody);
@@ -2965,7 +2967,7 @@ window.R3D = (function () {
 
   return {
     init, resize, frame, project, stackTopScreen, rivalTopScreen, carryScreen, info,
-    rivalZ: RIV_Z,
+    rivalZ: RIV_Z, stackBase: STACK_BASE, ground: GROUND,
     forceQuality, streetReady, heroTune,
     disp: DISP, dispW, mapY: stackMapY,
     get ok() { return ok; },

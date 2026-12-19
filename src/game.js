@@ -423,7 +423,7 @@ function buzz(pattern) {
 
 /* ============================== state ============================== */
 const PARCEL_W = 64, PARCEL_H = 50;
-const RACK_Y = 690;            // design-space rack top (world y=0 here)
+const RACK_Y = 720;            // design-space rack top = trailer deck top (769 - 720 = 49 world, R3D STACK_BASE)
 const PXM = 14;                // world pixels per meter
 const THFALL = 0.30;           // tilt (rad) where the top parcel detaches
 const THHARD = 0.55;           // instant collapse
@@ -1354,7 +1354,7 @@ function rivalCX() { return 228 + (VW / 2 - 14); }   // matches R3D rival world 
  * race marker stays in frame at every stack height (render3d syncs the same
  * geometry); floors compact once the full-scale tower would overflow it. */
 function rivalCapH() {
-  return (window.R3D && R3D.disp ? 79 + (R3D.disp.S || 0) : RACK_Y) + 90;
+  return (window.R3D && R3D.disp ? (769 - RACK_Y) + (R3D.disp.S || 0) : RACK_Y) + 90;
 }
 function rivalFloorH() {
   const eff = rivalEff();
@@ -1608,7 +1608,7 @@ function update(dt) {
 
   // camera
   const topUn = RACK_Y - G.stack.length * PARCEL_H;
-  const target = Math.max(0, 320 - topUn);
+  const target = Math.max(0, (RACK_Y - 370) - topUn);   // same scroll point as when the rack sat at 690
   G.camOff = lerp(G.camOff, target, 1 - Math.exp(-6 * dt));
 
   // biome escalation tracks the tower height: visible within a normal run
@@ -1756,7 +1756,7 @@ function drawPopups() {
     const sc = age < 0.16 ? 0.5 + (age / 0.16) * 0.65 : 1.15 - Math.min(1, (age - 0.16) / 0.14) * 0.15;
     // anchor stored in design-with-cam space; project through the split-scale
     // display mapping so popups ride the compressed tower, not the sim top
-    const hRaw = (RACK_Y + 79) + G.camOff - p.y;
+    const hRaw = 769 + G.camOff - p.y;   // design -> world height (ground at 769)
     const hy = p.raw ? hRaw : (R3D.dispW ? R3D.dispW(hRaw) : hRaw);
     const wp = R3D.project(p.x - (VW / 2 - 14), hy + (1 - a) * 34, p.z === undefined ? 24 : p.z);
     if (!wp.vis) continue;
