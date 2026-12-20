@@ -2,57 +2,46 @@
  * (MIT, Lochie Axon). Game code calls HAPTICS.play(kind); this file owns
  * presets, throttling, the on/off switch, user-gesture unlock, and silent
  * fallbacks when the device or test harness cannot vibrate.
+ *
+ * Patterns are solid millisecond pulses. web-haptics PWM-chops any pulse
+ * whose intensity is below 1 into ~20 ms fragments; Android linear motors
+ * never spin up for those 2–14 ms slices, so every vibration is sent at
+ * intensity 1 and navigator.vibrate receives the durations unchanged.
  */
 'use strict';
 (function (root) {
   const PATTERNS = {
-    ui: 'selection',
-    drop: 'light',
-    land: 'medium',
-    perfect: [
-      { duration: 12, intensity: 0.45 },
-      { delay: 36, duration: 20, intensity: 0.9 },
-    ],
-    wobble: 'soft',
-    miss: 'warning',
-    hole: 'rigid',
-    holeBig: [
-      { duration: 28, intensity: 1 },
-      { delay: 28, duration: 18, intensity: 0.7 },
-    ],
-    bird: 'nudge',
-    perch: 'light',
-    checkpoint: 'selection',
-    success: 'success',
-    error: 'error',
-    collapse: 'heavy',
-    gameover: 'error',
-    crack: 'medium',
-    blast: 'heavy',
-    badge: 'nudge',
-    fuse: 'nudge',
+    ui: [18],
+    drop: [22],
+    land: [28],
+    perfect: [22, 40, 38],
+    wobble: [30],
+    miss: [40, 40, 40],
+    hole: [28],
+    holeBig: [45, 35, 35],
+    bird: [30, 35, 25],
+    perch: [18],
+    checkpoint: [25],
+    success: [35, 45, 60],
+    error: [55, 40, 55, 40, 75],
+    collapse: [70, 35, 70],
+    gameover: [55, 40, 55, 40, 75],
+    crack: [25],
+    blast: [70, 35, 70],
+    badge: [20, 50, 20],
+    fuse: [18, 30, 18],
   };
 
-  /* Minimum gap between pulses of the same family, so a busy road never
-   * turns into a continuous buzz. High-priority cues always cut through. */
+  /* Minimum gap between pulses of the same kind, so a busy road never
+   * turns into a continuous buzz. Other kinds never share this cooldown,
+   * so a UI tap cannot swallow the drop or land that follows it. */
   const GAP_MS = {
     ui: 40, drop: 45, land: 50, perfect: 50, wobble: 50, miss: 70,
     hole: 90, holeBig: 90, bird: 80, perch: 80, checkpoint: 50,
     crack: 60, blast: 80, badge: 80, fuse: 80, default: 45,
   };
-  const PRIORITY = {
-    ui: 0, drop: 1, perch: 1, checkpoint: 1, badge: 1, fuse: 1,
-    land: 2, perfect: 2, wobble: 2, hole: 2,
-    miss: 3, holeBig: 3, bird: 3, crack: 3,
-    blast: 4, collapse: 4, success: 4,
-    error: 5, gameover: 5,
-  };
 
-  const FALLBACK = {
-    selection: 8, light: 12, medium: 20, heavy: 32, soft: 28, rigid: 10,
-    success: [20, 40, 28], warning: [24, 50, 18], error: [28, 30, 28, 30, 36],
-    nudge: [30, 40, 16],
-  };
+  const FALLBACK_MS = 18;
 
   function now() {
     try {
@@ -91,13 +80,14 @@
       const nav = root.navigator;
       if (!nav || typeof nav.vibrate !== 'function') return false;
       let pattern = input;
-      if (typeof input === 'string') pattern = FALLBACK[input] || 16;
+      if (typeof input === 'string') pattern = FALLBACK_MS;
+      else if (typeof input === 'number') pattern = input;
       else if (Array.isArray(input) && input.length && typeof input[0] === 'object') {
         pattern = [];
         for (let i = 0; i < input.length; i++) {
           const v = input[i] || {};
           if (v.delay) pattern.push(v.delay);
-          pattern.push(v.duration || 16);
+          pattern.push(v.duration || FALLBACK_MS);
         }
       }
       nav.vibrate(pattern);
@@ -110,6 +100,7 @@
     unlocked: false,
     lastKind: '',
     lastAt: -1e12,
+    lastAtByKind: Object.create(null),
     lastInput: null,
     plays: 0,
     skipped: 0,
@@ -148,20 +139,20 @@
         if (!gestureReady()) { this.skipped++; return false; }
         const input = PATTERNS[kind] || PATTERNS.ui;
         const t = now();
-        const pri = PRIORITY[kind] || 0;
-        const lastPri = PRIORITY[this.lastKind] || 0;
         const gap = GAP_MS[kind] || GAP_MS.default;
-        if (this.plays && (t - this.lastAt) < gap && pri <= lastPri) {
+        const lastSame = this.lastAtByKind[kind];
+        if (lastSame != null && (t - lastSame) < gap) {
           this.skipped++;
           return false;
         }
         this.lastKind = kind;
         this.lastAt = t;
+        this.lastAtByKind[kind] = t;
         this.lastInput = input;
         this.plays++;
         const h = engine();
         if (h && typeof h.trigger === 'function') {
-          const p = h.trigger(input);
+          const p = h.trigger(input, { intensity: 1 });
           if (p && typeof p.then === 'function') p.catch(function () {});
           return true;
         }

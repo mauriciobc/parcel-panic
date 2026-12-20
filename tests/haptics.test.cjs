@@ -51,11 +51,30 @@ test('vendored web-haptics is a local classic script with MIT attribution', () =
   assert.doesNotMatch(HTML, /cdn\.|unpkg\.|jsdelivr/);
 });
 
+function vibrateArray(v) {
+  /* Patterns are built inside a vm context, so copy them into this realm
+   * before assert.deepEqual; otherwise Node treats the arrays as unequal. */
+  return Array.from(Array.isArray(v) ? v : [v]);
+}
+
+function assertSolidPulse(kind, v) {
+  const arr = vibrateArray(v);
+  assert.ok(arr.length >= 1, kind + ' should produce a vibrate pattern');
+  assert.equal(arr.length % 2, 1, kind + ' must end on an on-pulse, not a trailing off-pause: ' + JSON.stringify(arr));
+  for (let i = 0; i < arr.length; i++) {
+    assert.equal(typeof arr[i], 'number', kind + ' vibrate entries must be milliseconds');
+    assert.ok(arr[i] >= 15, kind + ' has a sub-15 ms PWM fragment at [' + i + ']: ' + JSON.stringify(arr));
+    if (i % 2 === 0) {
+      assert.ok(arr[i] >= 18 && arr[i] <= 80, kind + ' on-pulse must stay in the 18–80 ms solid range: ' + JSON.stringify(arr));
+    }
+  }
+}
+
 test('haptics module plays named presets and records the last kind', () => {
   const m = loadModule();
   assert.equal(m.H.play('land'), true);
   assert.equal(m.H.lastKind, 'land');
-  assert.equal(m.H.lastInput, 'medium');
+  assert.deepEqual(vibrateArray(m.H.lastInput), [28]);
   assert.ok(m.vibes.length >= 1, 'vibrate should fire when the API exists');
   m.tick(80);
   assert.equal(m.H.play('perfect'), true);
@@ -64,6 +83,40 @@ test('haptics module plays named presets and records the last kind', () => {
   m.tick(80);
   assert.equal(m.H.play('holeBig'), true);
   assert.notEqual(m.H.lastInput, m.H.patterns.hole);
+});
+
+test('every pattern reaches navigator.vibrate as solid un-chopped pulses', () => {
+  const expected = {
+    ui: [18],
+    drop: [22],
+    land: [28],
+    perfect: [22, 40, 38],
+    hole: [28],
+    holeBig: [45, 35, 35],
+    bird: [30, 35, 25],
+    success: [35, 45, 60],
+    error: [55, 40, 55, 40, 75],
+    gameover: [55, 40, 55, 40, 75],
+    collapse: [70, 35, 70],
+    blast: [70, 35, 70],
+  };
+
+  for (const withLib of [true, false]) {
+    const m = loadModule({ withLib });
+    const kinds = Object.keys(m.H.patterns);
+    assert.ok(kinds.length >= 12, 'gameplay kinds should all be registered');
+    for (const kind of kinds) {
+      m.H.lastAtByKind = Object.create(null);
+      m.H.plays = 0;
+      m.vibes.length = 0;
+      assert.equal(m.H.play(kind), true, kind + ' should play');
+      assert.equal(m.vibes.length, 1, kind + ' should call navigator.vibrate once');
+      assertSolidPulse(kind, m.vibes[0]);
+      if (expected[kind]) {
+        assert.deepEqual(vibrateArray(m.vibes[0]), expected[kind], kind + ' vibrate array');
+      }
+    }
+  }
 });
 
 test('disabled haptics skip playback and cancel vibration', () => {
@@ -77,11 +130,25 @@ test('disabled haptics skip playback and cancel vibration', () => {
   assert.equal(m.H.play('ui'), true);
 });
 
-test('rapid low-priority pulses are throttled; error still cuts through', () => {
+test('rapid same-kind pulses are throttled; a different kind still plays', () => {
   const m = loadModule();
   assert.equal(m.H.play('hole'), true);
   assert.equal(m.H.play('hole'), false, 'second hole inside the gap is dropped');
-  assert.equal(m.H.play('error'), true, 'error has higher priority');
+  assert.equal(m.H.play('error'), true, 'error is a different kind and still plays');
+});
+
+test('a UI tap never swallows the drop or land that follows it', () => {
+  const m = loadModule();
+  assert.equal(m.H.play('ui'), true);
+  assert.equal(m.H.play('drop'), true, 'drop must fire right after a UI tap');
+  assert.deepEqual(vibrateArray(m.vibes.at(-1)), [22]);
+  m.tick(50);
+  assert.equal(m.H.play('ui'), true);
+  assert.equal(m.H.play('land'), true, 'land must fire right after a UI tap');
+  assert.deepEqual(vibrateArray(m.vibes.at(-1)), [28]);
+  m.tick(50);
+  assert.equal(m.H.play('drop'), true, 'drop is not blocked by the earlier land');
+  assert.equal(m.H.play('land'), true, 'land is not blocked by the earlier drop');
 });
 
 test('play waits for a user gesture when the browser exposes userActivation', () => {
