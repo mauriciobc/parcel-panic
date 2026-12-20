@@ -1507,7 +1507,7 @@ function arrive() {
   r.phase = 'brake'; r.t = 0;
   showFeed('ARRIVING: ' + r.customer, '#ffd447', 1.6);
 }
-/* how long the rider's reaction lasts (s): thumbs up on a delivery, dejected on a failure */
+/* how long the rider's reaction lasts (s): a wave on a delivery, dejected on a failure */
 const RIDER_MOOD = { happy: ROUTE.closeT, sad: 2.2 };   // the reaction holds through the whole close-up, then clears as the leg starts
 function failDelivery(reason) {
   const r = G.route;
@@ -1637,7 +1637,7 @@ function updateRoute(dt) {
       r.panel = [{ t: 'DELIVERED +' + r.total, c: '#4ee3a5', s: 26 }];
       popup(VW / 2, top, 'DELIVERED +' + r.total, '#4ee3a5', 26);
       G.mood = { k: 'happy', t: RIDER_MOOD.happy };
-      r.closeUp = true; // render3d: camera moves in on the rider, who turns, smiles and gives a thumbs-up
+      r.closeUp = true; // render3d: camera moves in on the rider, who turns, smiles and waves
       let line = top + 28;
       const sub = (txt, col) => { popup(VW / 2, line, txt, col, 16); r.panel.push({ t: txt, c: col, s: 16 }); line += 26; };
       if (hm > 1) sub(r.sum + ' × ' + hm.toFixed(1) + ' HEIGHT', '#bfe0ff');

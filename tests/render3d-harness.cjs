@@ -83,7 +83,7 @@ function loadR3D() {
       syncTelegraph();
       return { aimMarker, droneBeam, telePerf };
     },
-    walkMaterial, syncRig, RIDER_SCARED, turnHead, syncCheckpoint, thumbsUpWanted, poseThumbsUp, buildThumbMesh,
+    walkMaterial, syncRig, RIDER_SCARED, turnHead, syncCheckpoint, closeUpGestureWanted, poseCloseUpWave,
     checkpointProbe() {
       if (!scene) scene = new THREE.Scene();
       if (!checkpointG) buildCheckpoint();
@@ -97,7 +97,7 @@ function loadR3D() {
       headHappy = 0; headScared = 0; headDroop = 0; headTurn = 0; closeK = 0;
       return riderHead;
     },
-    thumbsUpProbe() {
+    waveProbe() {
       if (!scene) scene = new THREE.Scene();
       if (!camera) {
         camera = new THREE.PerspectiveCamera(50, 390 / 844, 4, 12000);
@@ -111,9 +111,8 @@ function loadR3D() {
       riderFore = mk('mixamorigRightForeArm', 4.5, -3.1, 4.8);
       riderHand = mk('mixamorigRightHand', 7.7, -1.1, 2.7);
       root.add(riderHead); root.add(riderArm); riderArm.add(riderFore); riderFore.add(riderHand);
-      if (!thumbMesh) buildThumbMesh();
       root.updateMatrixWorld(true);
-      return { root, arm: riderArm, fore: riderFore, hand: riderHand, head: riderHead, thumb: thumbMesh };
+      return { root, arm: riderArm, fore: riderFore, hand: riderHand, head: riderHead };
     },
     setSim(o) { SIM = o; },
   };

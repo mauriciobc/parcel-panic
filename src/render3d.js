@@ -292,7 +292,7 @@ window.R3D = (function () {
   let closeK = 0, countK = 0, headTurn = 0, headDroop = 0; // eased 0..1 stop-camera / head weights
   let customBikeRoot = null, customRiderRoot = null;
   let riderArm = null, riderFore = null, riderHand = null, riderSkin = null;
-  let thumbMesh = null, thumbK = 0;
+  let waveK = 0;
   let stackRoot, teleGood, telePerf, tickA, tickB, aimMarker, strapA, strapB, strapF;
   let droneG, droneBody, droneRotors = [], droneClaw, droneRope, droneBeam, droneCarry;
   let droneSlingL, droneSlingR, droneRim = null, droneTint = null;
@@ -1975,8 +1975,7 @@ window.R3D = (function () {
     customBikeRoot = null; customRiderRoot = null;
     riderArm = riderFore = riderHand = riderSkin = null;
     riderHead = null;
-    if (thumbMesh) thumbMesh.visible = false;
-    thumbK = 0;
+    waveK = 0;
     rider = null;
     customHero = false;
     riderG = new THREE.Group();
@@ -2098,7 +2097,6 @@ window.R3D = (function () {
       riderArm = rroot.getObjectByName('mixamorigRightArm');
       riderFore = rroot.getObjectByName('mixamorigRightForeArm');
       riderHand = rroot.getObjectByName('mixamorigRightHand');
-      if (!thumbMesh) buildThumbMesh();
       const seat = seatRiderOnBike(bike, rroot);
       customRiderRoot = rroot;
       customHero = true;
@@ -2527,7 +2525,7 @@ window.R3D = (function () {
     riderG.position.y = ry;
     if (riderMixer) riderMixer.update(dt || 0.016);
     turnHead(dt || 0.016);
-    poseThumbsUp();
+    poseCloseUpWave();
     if (rider && !rider.custom) poseRider(rider, riderMood(SIM, rider.mood), dt || 0.016, t);
     /* trailer tilts with the stack; suspension compresses a touch under load
      * (capped so the bed never drops below the stack base) */
@@ -3360,9 +3358,9 @@ window.R3D = (function () {
   /* ---------------------- stop camera: count + close-up ----------------------
    * count: the view leans toward the crate being counted (bottom to top).
    * close-up (after a delivery): the camera moves in on the rider in ~1.2 s,
-   * the rider turns to it (turnHead), grins, and lifts a thumbs-up; it eases
-   * back out as the next leg pulls away. Applied after the normal framing, so
-   * the tower compression and base pin never see it (held above). */
+   * the rider turns to it (turnHead), grins, and waves; it eases back out as
+   * the next leg pulls away. Applied after the normal framing, so the tower
+   * compression and base pin never see it (held above). */
   const CLOSE_OFF = new THREE.Vector3(120, 26, 175);   // from the head: front-right, a touch above
   const headW = new THREE.Vector3(), headS = new THREE.Vector3(), closeLook = new THREE.Vector3(), closePos = new THREE.Vector3();
   const camNormal = new THREE.Vector3();
@@ -3438,39 +3436,27 @@ window.R3D = (function () {
     riderHead.quaternion.copy(QP.invert().multiply(QA));
   }
 
-  /* GLB rider has no finger bones, so the close-up thumbs-up lifts the
-   * camera-side arm off the bar (two-bone IK on top of the Drive clip) and
-   * covers the grip fist with a chunky stylized glove + thumb. Weight follows
-   * the same 1.2 s in / 0.6 s out clock as the stop camera. */
+  /* GLB rider has no finger bones (LeftHand / RightHand are leaves), so the
+   * close-up gesture is a pure-armature wave: the camera-side arm lifts off
+   * the bar, the wrist turns the palm toward the camera, and the forearm
+   * rocks in a small wave. Weight follows the same 1.2 s in / 0.6 s out
+   * clock as the stop camera. */
   const TU = {
     S: new THREE.Vector3(), E: new THREE.Vector3(), H: new THREE.Vector3(),
     T: new THREE.Vector3(), P: new THREE.Vector3(), ST: new THREE.Vector3(),
     N: new THREE.Vector3(), BEND: new THREE.Vector3(), ENEW: new THREE.Vector3(),
-    FROM: new THREE.Vector3(), TO: new THREE.Vector3(),
+    FROM: new THREE.Vector3(), TO: new THREE.Vector3(), FINGER: new THREE.Vector3(),
+    PALM: new THREE.Vector3(), SIDE: new THREE.Vector3(),
     QA: new THREE.Quaternion(), QB: new THREE.Quaternion(), QC: new THREE.Quaternion(),
-    QARM: new THREE.Quaternion(), QFORE: new THREE.Quaternion(),
+    QARM: new THREE.Quaternion(), QFORE: new THREE.Quaternion(), QHAND: new THREE.Quaternion(),
+    M: new THREE.Matrix4(),
     HEAD: new THREE.Vector3(), LOOK: new THREE.Vector3(),
   };
-  function thumbsUpWanted() {
+  function closeUpGestureWanted() {
     if (!SIM) return 0;
     const r = SIM.route;
     if (r && r.phase === 'done' && r.closeUp) return clamp((r.since || 0) / 1.2, 0, 1);
     return clamp((SIM.closeOut || 0) / 0.6, 0, 1);
-  }
-  function buildThumbMesh() {
-    const g = new THREE.Group();
-    const glove = shade('#161616');
-    const fist = ball(1, glove); fist.scale.set(7.1, 6.0, 6.3); g.add(fist);
-    const thumb = new THREE.Mesh(cylGeo, glove); thumb.scale.set(1.9, 9.2, 1.9);
-    thumb.position.set(0.2, 7.2, 0.4); g.add(thumb);
-    const tip = ball(2.0, glove); tip.position.set(0.2, 11.8, 0.4); g.add(tip);
-    const cuff = new THREE.Mesh(cylGeo, glove); cuff.scale.set(3.0, 3.4, 3.0);
-    cuff.position.set(0, -5.2, 0); g.add(cuff);
-    g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.renderOrder = 3; } });
-    g.visible = false;
-    if (scene) scene.add(g);
-    thumbMesh = g;
-    return g;
   }
   function aimBone(bone, fromW, toW, pivotW) {
     TU.FROM.copy(fromW).sub(pivotW);
@@ -3484,7 +3470,7 @@ window.R3D = (function () {
     bone.quaternion.copy(TU.QB.invert().multiply(TU.QA));
     bone.updateMatrixWorld(true);
   }
-  function solveThumbArm(target, pole) {
+  function solveWaveArm(target, pole) {
     riderArm.updateMatrixWorld(true);
     riderArm.getWorldPosition(TU.S);
     riderFore.getWorldPosition(TU.E);
@@ -3509,42 +3495,62 @@ window.R3D = (function () {
     riderHand.getWorldPosition(TU.H);
     aimBone(riderFore, TU.H, TU.T, TU.E);
   }
-  function poseThumbsUp() {
-    const want = thumbsUpWanted();
-    thumbK = want * want * (3 - 2 * want);
-    if (!customHero || !riderArm || !riderFore || !riderHand || !riderHead) {
-      if (thumbMesh) thumbMesh.visible = false;
-      return;
-    }
-    if (thumbK < 0.002) {
-      if (thumbMesh) thumbMesh.visible = false;
-      return;
-    }
-    if (!thumbMesh) buildThumbMesh();
+  /* Right-hand bone: +Y runs along the fingers, +Z toward the thumb, and the
+   * palm faces local -X (on the bars the back of the hand, +X, points up).
+   * Aim the palm at the camera, fingers up, then rock around the palm axis. */
+  function orientWaveWrist(wave) {
+    riderHand.parent.updateMatrixWorld(true);
+    riderHand.getWorldPosition(TU.H);
+    TU.PALM.copy(camera.position).sub(TU.H);
+    if (TU.PALM.lengthSq() < 1e-8) TU.PALM.set(0, 0, 1);
+    TU.PALM.normalize();
+    TU.FINGER.set(0, 1, 0).addScaledVector(TU.PALM, -TU.PALM.y);
+    if (TU.FINGER.lengthSq() < 1e-6) TU.FINGER.set(1, 0, 0);
+    TU.FINGER.normalize();
+    TU.QA.setFromAxisAngle(TU.PALM, wave);
+    TU.FINGER.applyQuaternion(TU.QA);
+    TU.SIDE.copy(TU.PALM).negate();
+    TU.N.crossVectors(TU.SIDE, TU.FINGER);
+    if (TU.N.lengthSq() < 1e-8) TU.N.set(0, 0, 1);
+    TU.N.normalize();
+    TU.FINGER.crossVectors(TU.N, TU.SIDE).normalize();
+    TU.M.makeBasis(TU.SIDE, TU.FINGER, TU.N);
+    TU.QA.setFromRotationMatrix(TU.M);
+    riderHand.parent.getWorldQuaternion(TU.QB);
+    riderHand.quaternion.copy(TU.QB.invert().multiply(TU.QA));
+    riderHand.updateMatrixWorld(true);
+  }
+  function poseCloseUpWave() {
+    const want = closeUpGestureWanted();
+    waveK = want * want * (3 - 2 * want);
+    if (!customHero || !riderArm || !riderFore || !riderHand || !riderHead) return;
+    if (waveK < 0.002) return;
     TU.QARM.copy(riderArm.quaternion);
     TU.QFORE.copy(riderFore.quaternion);
+    TU.QHAND.copy(riderHand.quaternion);
     riderHead.getWorldPosition(TU.HEAD);
     riderArm.getWorldPosition(TU.S);
-    TU.T.set(TU.HEAD.x + 1.2, TU.HEAD.y + 5.4 + Math.sin((SIM.t || 0) * 7) * 0.35 * thumbK, TU.HEAD.z + 20.5);
+    TU.LOOK.copy(camera.position).sub(TU.HEAD);
+    if (TU.LOOK.lengthSq() < 1e-8) TU.LOOK.set(0, 0, 1);
+    TU.LOOK.normalize();
+    TU.SIDE.crossVectors(TU.LOOK, AXY);
+    if (TU.SIDE.lengthSq() < 1e-6) TU.SIDE.set(1, 0, 0);
+    TU.SIDE.normalize();
+    const sway = Math.sin((SIM.t || 0) * 8.2) * 1.05 * waveK;
+    TU.T.copy(TU.HEAD).addScaledVector(TU.SIDE, 13.6 + sway).addScaledVector(TU.LOOK, 23);
+    TU.T.y += 6.6;
     TU.P.set(TU.S.x - 6, TU.S.y - 14, TU.S.z + 16);
-    solveThumbArm(TU.T, TU.P);
+    solveWaveArm(TU.T, TU.P);
+    const wave = Math.sin((SIM.t || 0) * 8.2) * 0.24 * waveK;
+    orientWaveWrist(wave);
     TU.QC.copy(riderArm.quaternion);
-    riderArm.quaternion.slerpQuaternions(TU.QARM, TU.QC, thumbK);
+    riderArm.quaternion.slerpQuaternions(TU.QARM, TU.QC, waveK);
     TU.QC.copy(riderFore.quaternion);
-    riderFore.quaternion.slerpQuaternions(TU.QFORE, TU.QC, thumbK);
+    riderFore.quaternion.slerpQuaternions(TU.QFORE, TU.QC, waveK);
+    TU.QC.copy(riderHand.quaternion);
+    riderHand.quaternion.slerpQuaternions(TU.QHAND, TU.QC, waveK);
     riderArm.updateMatrixWorld(true);
     if (riderSkin && riderSkin.skeleton) riderSkin.skeleton.update();
-    riderHand.getWorldPosition(TU.H);
-    TU.TO.copy(TU.HEAD).sub(TU.H); TU.TO.y = 0;
-    if (TU.TO.lengthSq() > 1e-6) TU.TO.normalize(); else TU.TO.set(-1, 0, 0);
-    thumbMesh.position.copy(TU.H).addScaledVector(TU.TO, 3.6).add(TU.FROM.set(0, 1.1, 0));
-    thumbMesh.scale.setScalar(1);
-    if (camera) {
-      TU.LOOK.copy(camera.position); TU.LOOK.y = thumbMesh.position.y;
-      thumbMesh.up.set(0, 1, 0);
-      thumbMesh.lookAt(TU.LOOK);
-    }
-    thumbMesh.visible = true;
   }
 
   /* -------------------------- public API ------------------------------ */
