@@ -305,7 +305,9 @@ window.R3D = (function () {
   let sunMesh, moonMesh, planetMesh, planetRing, auroraPlanes = [], nebulaSprites = [], stationG;
   let starsPts, shootPool = [], asteroidMeshes = [], ufoG, satMeshes = [];
   let cloudPuffs = null;       // InstancedMesh for all cloud blobs
-  let dashesInst = null, crossInst = null, farInst = null, far2Inst = null;
+  let dashesInst = null, crossInst = null, farBlds = null;
+  const SKY_W = 12;             // background gradient columns (sun-side halo)
+  const SKY_SUN_T = 0.41;       // sun azimuth as a fraction across the screen
   let poleInst = null, armInst = null, blobInst = null, wires = null;
   let debrisPool = [];         // pooled parcel meshes for falling cargo
   let particles = null;        // THREE.Points for POOL particles
@@ -936,8 +938,9 @@ window.R3D = (function () {
     renderer.shadowMap.autoUpdate = false; // refreshed every other frame in frame()
 
     scene = new THREE.Scene();
-    // A two-stop sky: saturated overhead, sunlit haze on the horizon.
-    scene.background = new THREE.DataTexture(new Uint8Array(8), 1, 2);
+    // A 12-stop sky: saturated overhead, sunlit haze on the horizon, plus a
+    // horizontal warm halo around the sun's screen azimuth (see updateEnvironment).
+    scene.background = new THREE.DataTexture(new Uint8Array(SKY_W * 2 * 4), SKY_W, 2);
     scene.background.magFilter = THREE.LinearFilter;
     scene.fog = new THREE.Fog(0x8ec8ea, 1400, 5200);
     camera = new THREE.PerspectiveCamera(50, 390 / 844, 4, 12000);
@@ -1299,27 +1302,51 @@ window.R3D = (function () {
       bldG.add(g);
       worldG.userData.mids.push({ g, x: b.x * 3.4, w });
     }
-    /* far skyline: short candy blocks so sun still carves silhouettes */
-    farInst = new THREE.InstancedMesh(boxGeo, new THREE.MeshLambertMaterial({ color: '#ffffff' }), SIM.world.FAR_B.length);
-    for (let i = 0; i < SIM.world.FAR_B.length; i++) {
-      const b = SIM.world.FAR_B[i];
-      M4.makeScale(b.w, b.h * 1.1, 22);
-      M4.setPosition(0, b.h * 0.55, 0);
-      farInst.setMatrixAt(i, M4);
+    /* far skyline: candy blocks with a window rhythm and a setback top so the
+     * backdrop reads as a city, not slabs; deeper tones survive the fog */
+    farBlds = [];
+    {
+      const farTex = farWindowTexture();
+      const FARC = ['#d9806e', '#6fbf97', '#9d86cf', '#cfb56e', '#d9906e', '#7fbfae', '#a99ad4', '#cfbc7e', '#6fbf97', '#d9887a', '#9d86cf'];
+      const F2C = ['#d9906e', '#7fbfae', '#a99ad4', '#cfbc7e', '#e0a58f', '#8fc7b4', '#b9a6dd', '#d9c48a'];
+      const matCache = new Map();
+      const farMats = (hex) => {
+        let e = matCache.get(hex);
+        if (!e) {
+          const plain = new THREE.MeshLambertMaterial({ color: hex });
+          const front = new THREE.MeshLambertMaterial({ color: hex, map: farTex });
+          e = [plain, plain, plain, plain, front, plain]; // +x -x +y -y +z -z
+          matCache.set(hex, e);
+        }
+        return e;
+      };
+      /* base block + offset setback top: two-step silhouette against the sky */
+      const block = (w, h, hex) => {
+        const g = new THREE.Group();
+        const bh = h * 0.72;
+        const base = new THREE.Mesh(boxGeo, farMats(hex));
+        base.scale.set(w, bh, 120); base.position.y = bh / 2;
+        g.add(base);
+        const tw = w * (0.46 + ((w | 0) % 3) * 0.09);
+        const top = new THREE.Mesh(boxGeo, farMats(hex));
+        top.scale.set(tw, h - bh, 120);
+        top.position.set((w - tw) * 0.26, bh + (h - bh) / 2, 0);
+        g.add(top);
+        return g;
+      };
+      for (const b of SIM.world.FAR_B) {
+        const g = block(b.w * 6, 500 + b.h * 8, FARC[farBlds.length % FARC.length]);
+        g.position.z = FAR_Z;
+        bldG.add(g);
+        farBlds.push({ g, x: b.x * 3.2, wrap: 8096, off: 3000 });
+      }
+      for (let i = 0; i < 8; i++) {
+        const g = block((44 + (i * 41) % 32) * 9, 700 + ((i * 29) % 52) * 12, F2C[i]);
+        g.position.z = FAR2_Z;
+        bldG.add(g);
+        farBlds.push({ g, x: i * 1000, wrap: 8000, off: 3000 });
+      }
     }
-    farInst.frustumCulled = false;
-    farInst.position.z = FAR_Z;
-    const FARC = ['#e8a898', '#9ed4b5', '#c5b4e0', '#e8d698', '#e8a898', '#a8d4c0', '#d2bce8', '#e8d8a8', '#9ed4b5', '#e8b4a0', '#c5b4e0'];
-    for (let i = 0; i < SIM.world.FAR_B.length; i++) farInst.setColorAt(i, COL.set(FARC[i % FARC.length]));
-    farInst.instanceColor.needsUpdate = true;
-    farInst.instanceMatrix.needsUpdate = true;
-    bldG.add(farInst);
-    far2Inst = new THREE.InstancedMesh(boxGeo, new THREE.MeshLambertMaterial({ color: '#ffffff' }), 8);
-    far2Inst.frustumCulled = false;
-    far2Inst.position.z = FAR2_Z;
-    for (let i = 0; i < 8; i++) far2Inst.setColorAt(i, COL.set(['#f0c0b0', '#b8e0cc', '#d8c8ec', '#f0e4b0', '#f0c0b0', '#c0e0d0', '#e0d0f0', '#f0e8c0'][i]));
-    far2Inst.instanceColor.needsUpdate = true;
-    bldG.add(far2Inst);
 
     /* stylized low-poly toy vehicles (+X = front, wheels touch y = 0) */
     const buildCar = (colHex, isTruck, variant) => {
@@ -1431,14 +1458,16 @@ window.R3D = (function () {
     blobInst.frustumCulled = false;
     cityG.add(blobInst);
 
-    /* sky life: sun/moon, plane, blimp, birds */
+    /* sky life: sun/moon, plane, blimp, birds.
+     * The sun sits just above the frame edge: its halo bleeds warm light over
+     * the skyline while the disk stays clear of the HUD. */
     sunMesh = new THREE.Mesh(new THREE.SphereGeometry(73, 12, 10), mat('#ffec96', 'e'));
-    sunMesh.position.set(419, 1436, -3400); scene.add(sunMesh);
+    sunMesh.position.set(419, 1150, -3400); scene.add(sunMesh);
     const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture('rgba(255,236,150,'), transparent: true, opacity: 0.8, depthWrite: false, fog: false }));
-    glow.scale.set(497, 497, 1); glow.position.copy(sunMesh.position); scene.add(glow);
+    glow.scale.set(760, 760, 1); glow.position.copy(sunMesh.position); scene.add(glow);
     sunMesh.userData.glow = glow;
     moonMesh = new THREE.Mesh(new THREE.SphereGeometry(106, 12, 10), new THREE.MeshBasicMaterial({ map: moonTexture(), fog: false }));
-    moonMesh.position.set(425, 1452, -3380); moonMesh.visible = false; scene.add(moonMesh);
+    moonMesh.position.set(425, 1166, -3380); moonMesh.visible = false; scene.add(moonMesh);
 
     worldG.userData.plane = buildPlane();
     worldG.userData.blimp = buildBlimp();
@@ -1478,11 +1507,11 @@ window.R3D = (function () {
     }
     /* cloud puffs: one instanced mesh for every soft blob in the scene */
     cloudPuffs = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 12, 9),
-      new THREE.MeshLambertMaterial({ color: '#ffffff', emissive: '#bcd2e8', emissiveIntensity: 0.6, fog: false }), 70);
+      new THREE.MeshLambertMaterial({ color: '#ffffff', emissive: '#bcd2e8', emissiveIntensity: 0.6, fog: false }), 104);
     cloudPuffs.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     cloudPuffs.frustumCulled = false;
     scene.add(cloudPuffs);
-    for (let i = 0; i < 70; i++) cloudPuffs.setColorAt(i, COL.set('#ffffff'));
+    for (let i = 0; i < 104; i++) cloudPuffs.setColorAt(i, COL.set('#ffffff'));
     cloudPuffs.instanceColor.needsUpdate = true;
 
     /* cloud sea */
@@ -1564,6 +1593,22 @@ window.R3D = (function () {
 
   /* facade painted in world units (origin bottom-centre, y up): one window
    * row per storey, lit shop windows + door on the ground floor */
+  /* shared window rhythm for the far skyline: white wall so the candy block
+   * colour shows through, panes in slate or warm lamplight */
+  function farWindowTexture() {
+    const cv = document.createElement('canvas'); cv.width = 128; cv.height = 256;
+    const g = cv.getContext('2d');
+    g.fillStyle = '#ffffff'; g.fillRect(0, 0, 128, 256);
+    const cols = 4, rows = 9, cw = 128 / cols, rh = 256 / rows;
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const lit = ((r * 5 + c * 11) % 7) < 2;
+      g.fillStyle = lit ? '#ffe9b8' : '#8fa4c4';
+      g.fillRect(c * cw + 9, r * rh + 7, cw - 18, rh - 14);
+    }
+    const t = new THREE.CanvasTexture(cv);
+    if ('colorSpace' in t) t.colorSpace = THREE.SRGBColorSpace; else t.encoding = THREE.sRGBEncoding;
+    return t;
+  }
   function buildingTexture(b, n, w) {
     const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64 * n;
     const g = cv.getContext('2d');
@@ -1620,8 +1665,8 @@ window.R3D = (function () {
     gr.addColorStop(1, 'rgba(' + cols[0] + ',0)');
     g.fillStyle = gr; g.fillRect(0, 0, 256, 64);
     // faint streaks (vertical bars read as rain if too strong)
-    g.fillStyle = 'rgba(255,255,255,0.05)';
-    for (let k = 0; k < 10; k++) g.fillRect(k * 26 + (i * 9) % 13, 0, 2, 64);
+    g.fillStyle = 'rgba(255,255,255,0.022)';
+    for (let k = 0; k < 8; k++) g.fillRect(k * 32 + (i * 9) % 13, 0, 2, 64);
     const t = new THREE.CanvasTexture(cv);
     t.wrapS = THREE.RepeatWrapping; t.repeat.x = 3;
     return t;
@@ -2791,20 +2836,44 @@ window.R3D = (function () {
     const cityA = clamp(1 - (depth - 0.48) / 0.22, 0, 1);
     const f1 = clamp(depth / 0.3, 0, 1), f2 = clamp((depth - 0.3) / 0.7, 0, 1);
 
-    /* sky + fog + light */
-    mix3(SKYC[0], SKYCL[0], SKYS[0], f1, f2, COL);
+    /* sky + fog + light: vertical day→dusk→space mix per column, with a warm
+     * halo around the sun's screen azimuth so the sky carries a light story */
     const pixels = scene.background.image.data;
-    COL.multiplyScalar(0.88 * 255).toArray(pixels, 4);
-    pixels[7] = 255;
-    mix3(SKYC[2], SKYCL[2], SKYS[2], f1, f2, COL);
-    /* Blue aerial perspective separates the traffic from the playable lane. */
-    scene.fog.color.copy(COL).lerp(WHITEC, 0.18 * cityA);
-    COL.lerp(WHITEC, 0.42 * cityA).multiplyScalar(255).toArray(pixels, 0);
-    pixels[3] = 255;
+    mix3(SKYC[0], SKYCL[0], SKYS[0], f1, f2, COL);          // zenith
+    const zR = COL.r, zG = COL.g, zB = COL.b;
+    mix3(SKYC[2], SKYCL[2], SKYS[2], f1, f2, COL);          // horizon
+    /* Blue aerial perspective separates the traffic from the playable lane.
+     * Fog follows the sky itself: the horizon pulled toward the zenith blue,
+     * so fogged geometry dissolves into the sky instead of bleaching white. */
+    scene.fog.color.setRGB(
+      COL.r + (zR - COL.r) * 0.45 * cityA,
+      COL.g + (zG - COL.g) * 0.45 * cityA,
+      COL.b + (zB - COL.b) * 0.45 * cityA);
+    const hzR = COL.r + (1 - COL.r) * 0.36 * cityA;         // horizon haze
+    const hzG = COL.g + (1 - COL.g) * 0.36 * cityA;
+    const hzB = COL.b + (1 - COL.b) * 0.36 * cityA;
+    const warmK = (1 - st) * 0.85;                          // halo dies into night
+    for (let i = 0; i < SKY_W; i++) {
+      const dt2 = i / (SKY_W - 1) - SKY_SUN_T;
+      const g = Math.exp(-(dt2 * dt2) / 0.055) * warmK;
+      const kH = 0.52 * g, kZ = 0.16 * g;
+      const o = i * 4;
+      pixels[o]     = (hzR + (1.00 - hzR) * kH) * 255;
+      pixels[o + 1] = (hzG + (0.80 - hzG) * kH) * 255;
+      pixels[o + 2] = (hzB + (0.56 - hzB) * kH) * 255;
+      pixels[o + 3] = 255;
+      const p = SKY_W * 4 + o;
+      pixels[p]     = (zR * 0.88 + (1.00 - zR * 0.88) * kZ) * 255;
+      pixels[p + 1] = (zG * 0.88 + (0.87 - zG * 0.88) * kZ) * 255;
+      pixels[p + 2] = (zB * 0.88 + (0.70 - zB * 0.88) * kZ) * 255;
+      pixels[p + 3] = 255;
+    }
     scene.background.needsUpdate = true;
     const dist = camera.position.distanceTo(camera.userData && camera.userData.look ? camera.userData.look : camera.position);
     scene.fog.near = lerp(dist * 1.35, dist + 60, cityA);
-    scene.fog.far = lerp(dist * 1.35 + 4200 + st * 700, dist + 1750, cityA);
+    /* city fog keeps three readable layers: mid ~1/3 washed, far ~1/2, far2
+     * nearly sky — silhouettes hold instead of bleaching to white slabs */
+    scene.fog.far = lerp(dist * 1.35 + 4200 + st * 700, dist + 3600, cityA);
     hemi.intensity = lerp(0.78, 0.28, st);
     hemi.color.copy(mix3(SKYC[1], SKYCL[1], SKYS[1], f1, f2, COL2));
     dirLight.intensity = lerp(1.15, 0.55, st);
@@ -2939,21 +3008,7 @@ window.R3D = (function () {
       it.g.position.x = wrap(it.x - d, 6970) - 2600;
       putBlob(it.g.position.x, MID_Z, it.w * 0.6, 130);
     }
-    for (let i = 0; i < SIM.world.FAR_B.length; i++) {
-      const b = SIM.world.FAR_B[i], H = 500 + b.h * 8;
-      M4.makeScale(b.w * 6, H, 120);
-      const fx = wrap(b.x * 3.2 - d, 8096) - 3000;
-      M4.setPosition(fx, H / 2, 0);
-      farInst.setMatrixAt(i, M4);
-    }
-    farInst.instanceMatrix.needsUpdate = true;
-    for (let i = 0; i < 8; i++) {
-      const H = 700 + ((i * 29) % 52) * 12;
-      M4.makeScale((44 + (i * 41) % 32) * 9, H, 120);
-      M4.setPosition(wrap(i * 1000 - d, 8000) - 3000, H / 2, 0);
-      far2Inst.setMatrixAt(i, M4);
-    }
-    far2Inst.instanceMatrix.needsUpdate = true;
+    for (const f of farBlds) f.g.position.x = wrap(f.x - d, f.wrap) - f.off;
     /* parked cars along the far curb */
     const parkCars = worldG.userData.parkCars;
     for (let i = 0; i < parkCars.length; i++) {
@@ -3034,7 +3089,7 @@ window.R3D = (function () {
     const clA = 1 - st;
     let pi = 0;
     const put = (x, y, z, s, tint, sy = 0.6) => {
-      if (pi >= 70) return;
+      if (pi >= 104) return;
       Q4.identity();
       M4.compose(V1.set(x, y, z), Q4, V2.set(s, s * sy, s));
       cloudPuffs.setMatrixAt(pi, M4);

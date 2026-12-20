@@ -816,7 +816,7 @@ const hud = { score: -1, scoreTxt: '0', speed: -1, speedTxt: '', dist: -1, distT
 
 /* ============================ background =========================== */
 const clouds = [];
-for (let i = 0; i < 9; i++) clouds.push({ x: Math.random() * 900, y: 60 + Math.random() * 260, s: 0.55 + Math.random() * 0.9, sp: 4 + Math.random() * 7 });
+for (let i = 0; i < 12; i++) clouds.push({ x: Math.random() * 900, y: 60 + Math.random() * 260, s: 0.62 + Math.random() * 0.95 + (i % 3 === 0 ? 0.5 : 0), sp: 4 + Math.random() * 7 });
 const birds = [];
 for (let i = 0; i < 3; i++) birds.push({ t: Math.random() * 10, on: false, x: 0, y: 0, vx: 0 });
 let birdTimer = 4;
