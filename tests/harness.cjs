@@ -14,6 +14,8 @@ const vm = require('vm');
 
 const SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'game.js'), 'utf8');
 const TERRAIN_SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'terrain.js'), 'utf8');
+const HAPTICS_LIB_SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'vendor', 'web-haptics.js'), 'utf8');
+const HAPTICS_SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'haptics.js'), 'utf8');
 const EXPORTS = [
   'G', 'TYPES', 'update', 'drop', 'attach', 'detachTop', 'clawX', 'stackTopX', 'aimX', 'levelX', 'crateX', 'refuse', 'groundBlast', 'SEEN', 'STORE', 'crateWorth', 'CRACK', 'fallAngle', 'syncSynergy', 'ROUTE', 'newLeg', 'newTower', 'failDelivery', 'heightMult', 'legSpeed', 'legSpeedAt', 'legBudget', 'legRideTime', 'rampFrac', 'planHoles', 'hitHole', 'planBirds', 'birdsFor', 'slopeAt', 'slopeSpeed', 'roadH', 'makeProfile', 'slopeMaxDeg', 'nextRamp', 'timeRamps', 'drawSlopeWarn', 'kickCap', 'birdWarnY', 'liveTNT', 'birdTarget', 'holeRate', 'bigHoleP', 'roadWarnY', 'typeWeight', 'explode', 'hudLayout', 'countStep', 'resetRival', 'SIGN_Y', 'REQ_Y', 'drawHUD', 'makeRequest', 'requestStatus', 'requestLabel', 'requestText', 'reqMult', 'REQUEST', 'carryLabel', 'chooseDelivery', 'carryMult', 'chooseLayout', 'hud', 'canCarry', 'deliverPreview', 'continuePreview', 'showStackChip', 'deliveryWorth', 'VW', 'VH', 'S', 'GAUGE', 'bannerYs', 'deliverSub', 'continueSub', 'INSTAB', 'instability', 'freeToss', 'drawBanners', 'showFeed', 'showHint', 'drawRoute', 'teachTypes', 'reqBonus', 'TEACH', 'TALL_HINT_U', 'springK', 'placementTilt', 'COMBO', 'comboMult', 'comboProg', 'BADGES', 'BADGE', 'award', 'badgesOnDelivery', 'badgeListHTML', 'tierFor', 'gameOver', 'crackCrate', 'drawBadgeToast', 'badgeToastRect', 'badgeToastHidden', 'inBadgeList', 'resetRun', 'RACK_Y', 'PARCEL_H', 'PARCEL_W', 'aimX', 'drawParcelBody', 'CRATE2D', 'NEXT_PV', 'cx2',
   'resetRun', 'startRun', 'gameOver', 'api', 'THFALL', 'THHARD', 'PARCEL_W',
@@ -45,6 +47,8 @@ function fakeEl(id) {
     dispatch: (t, e) => (listeners[t] || []).forEach(f => f(e)),
     appendChild: c => { el.children.push(c); return c; },
     removeChild: () => {},
+    remove: () => {},
+    click: () => { el._clicks = (el._clicks || 0) + 1; },
     querySelector: () => fakeEl('q'),
     querySelectorAll: () => [],
     setAttribute: (k, v) => { attrs[k] = String(v); }, getAttribute: k => (k in attrs ? attrs[k] : null),
@@ -121,21 +125,24 @@ function makeGame(opts) {
       return Promise.resolve();
     };
   }
+  const vibes = [];
   const sandbox = {
     console, document, R3D,
     innerWidth: VIEW.w, innerHeight: VIEW.h, devicePixelRatio: 1,
     addEventListener: (t, f) => { (winListeners[t] = winListeners[t] || []).push(f); },
     requestAnimationFrame: () => 0,
+    cancelAnimationFrame: () => {},
     performance: { now: () => clock },
     localStorage: {
       getItem: k => (store.has(k) ? store.get(k) : null),
       setItem: (k, v) => store.set(k, String(v)),
       removeItem: k => store.delete(k),
     },
-    navigator: { vibrate: () => true },
+    navigator: o.noVibrate ? {} : { vibrate: p => { vibes.push(p); return true; } },
     setTimeout: () => 0, clearTimeout: () => {},
   };
   sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
   /* the page reads its overlay elements through the implicit id globals */
   for (const id of ['titleOverlay', 'overOverlay', 'overReason', 'overScore', 'overBest', 'startCta', 'retryCta', 'gl', 'game']) {
     sandbox[id] = document.getElementById(id);
@@ -143,12 +150,14 @@ function makeGame(opts) {
   const ctx = vm.createContext(sandbox);
   vm.runInContext('Math.random = (' + mulberry32.toString() + ')(' + ((o.seed || 1) >>> 0) + ');', ctx);
   vm.runInContext(TERRAIN_SRC, ctx, { filename: 'terrain.js' });
+  vm.runInContext(HAPTICS_LIB_SRC, ctx, { filename: 'web-haptics.js' });
+  vm.runInContext(HAPTICS_SRC, ctx, { filename: 'haptics.js' });
   vm.runInContext(SRC + '\n;globalThis.__T = {' +
     EXPORTS.map(n => `${n}: (typeof ${n} !== 'undefined' ? ${n} : undefined)`).join(',') +
     '};', ctx, { filename: 'game.js' });
   const T = sandbox.__T;
   const g = {
-    T, G: T.G, api: T.api, els, store, sandbox,
+    T, G: T.G, api: T.api, els, store, sandbox, vibes,
     now: () => clock,
     /* advance the simulation by `sec` seconds at 60 Hz (clock moves too) */
     step(sec, onTick) {

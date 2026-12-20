@@ -557,9 +557,14 @@ const MUSIC = {
     o.connect(g); g.connect(this.gain); o.start(t0); o.stop(t0 + dur + 0.06);
   },
 };
-function buzz(pattern) {
-  if (!SETTINGS.haptics) return;
-  try { if (navigator.vibrate) navigator.vibrate(pattern); } catch (e) { /* no haptics */ }
+function buzz(kind) {
+  try {
+    if (!SETTINGS.haptics) return;
+    if (window.HAPTICS) HAPTICS.play(kind);
+  } catch (e) { /* no haptics: desktop, Node harness, unsupported browser */ }
+}
+function syncHapticsSetting() {
+  try { if (window.HAPTICS) HAPTICS.setEnabled(!!SETTINGS.haptics); } catch (e) { /* ignore */ }
 }
 
 /* ============================== state ============================== */
@@ -609,7 +614,7 @@ function crackCrate(it, x, y) {
   // drawn on the crate itself, below the landing and MULTIPLIER popups
   popup(x, y + 4, 'CRACKED! ½', it.type === 'fragile' ? '#e3b7ff' : '#ffcf9e', 18);
   burst(x, y, 6, () => spawnP(x + rnd(-14, 14), y + rnd(-10, 10), rnd(-60, 60), rnd(-90, -20), 0.5, rnd(1.5, 3), '#3a2a1c', 180, 0, rnd(-6, 6)));
-  AUDIO.shatter(); buzz(25);
+  AUDIO.shatter(); buzz('crack');
   return true;
 }
 /* Birds push less on a ramp, where the slope already pulls on the stack. */
@@ -619,6 +624,7 @@ function kickCap() {
 /* Only the suspension reacts. The player never has to steer around a pothole. */
 function hitHole(h) {
   G.bumpKick = h.big ? 1.5 : 1;
+  buzz(h.big ? 'holeBig' : 'hole');
   if (!h.big) return;
   AUDIO.land(0.15);
   const x = VW / 2 - 14 - 41, y = 769 + G.camOff - 6;
@@ -672,12 +678,12 @@ function perchBird(b, n) {
   const x = crateX(i), y = RACK_Y + G.camOff - (i + 1) * PARCEL_H;
   if (it.type === 'icecream' || it.frozen) {
     b.frozen = true; b.leftAt = G.route.t;
-    AUDIO.freezeSfx(); buzz(8);
+    AUDIO.freezeSfx(); buzz('perch');
     popup(x + 20, y - 10, 'FROZEN BIRD!', '#9fe8ff', 17);
     return;
   }
   b.perched = true; b.landN = n; b.level = n;
-  AUDIO.land(0.05); buzz(6);
+  AUDIO.land(0.05); buzz('perch');
 }
 /* the crate the bird is aimed at now, for the icon (a live TNT shows red) */
 function birdTarget(b) {
@@ -702,7 +708,7 @@ function hitBird(b, n, u) {
   }
   if (it.type === 'icecream' || it.frozen) {
     b.frozen = true;
-    AUDIO.freezeSfx(); buzz(8);
+    AUDIO.freezeSfx(); buzz('perch');
     popup(x, y - 18, 'FROZEN BIRD!', '#9fe8ff', 17);
     burst(x, y, 8, () => spawnP(x + rnd(-10, 10), y + rnd(-8, 8), rnd(-50, 50), rnd(-80, -10), 0.6, rnd(2, 3.5), '#dff6ff', 160, 1, rnd(-4, 4)));
     return;
@@ -712,7 +718,7 @@ function hitBird(b, n, u) {
     (0.10 + G.speed * 0.008) * (1 + Math.min(n, 20) * 0.02) * (1 + INSTAB.kick * u)) * b.dir;
   const room = clamp((0.24 - Math.abs(G.angle)) / 0.12, 0.25, 1);
   G.omega += kick * room;
-  AUDIO.land(0.1); AUDIO.squawk(); buzz(10);
+  AUDIO.land(0.1); AUDIO.squawk(); buzz('bird');
   burst(x, y, 10, () => spawnP(x + rnd(-10, 10), y + rnd(-10, 10), rnd(-40, 90), rnd(-90, -10), rnd(0.9, 1.5), rnd(3, 5), Math.random() < 0.5 ? '#eef1f4' : '#9aa4b0', 60, 1, rnd(-4, 4)));
   if (it.type === 'fragile') crackCrate(it, crateX(i), y);
 }
@@ -941,7 +947,7 @@ function nextBadgeToast() {
   const run = G.badgeRun;
   const n = run && run.toasts.shift();
   G.badgeToast = n ? { txt: n.txt, name: n.name, tierTxt: n.tierTxt, tier: n.tier, t: BADGE.toastT, max: BADGE.toastT } : null;
-  if (n) { AUDIO.badge(); buzz([10, 30, 10]); }
+  if (n) { AUDIO.badge(); buzz('badge'); }
 }
 /* per-tower facts the badges read; a new tower starts them over */
 function resetTowerBadges() { G.towerBadge = { lost: 0, cracked: 0, fragCracked: 0, defused: 0 }; }
@@ -1046,7 +1052,7 @@ function gameOver(reason) {
   G.overAt = performance.now(); // taps right after the loss must not skip the score screen
   G.best = Math.max(G.best, Math.floor(G.scoreF + G.bonus));
   try { localStorage.setItem(STORE.best, String(G.best)); } catch (e) { /* private mode */ }
-  AUDIO.gameover(); buzz(220);
+  AUDIO.gameover(); buzz('gameover');
   overReason.textContent = reason;
   overScore.textContent = String(Math.floor(G.scoreF + G.bonus));
   overBest.textContent = 'BEST ' + G.best + ' · STOP ' + (G.route ? G.route.stop : 1) + ' · ' + Math.floor(G.dist) + ' M';
@@ -1093,6 +1099,7 @@ function fireDrop() {
   G.parcel = null;
   G.reload = 0.45;
   AUDIO.click(); AUDIO.whoosh();
+  buzz('drop');
   return true;
 }
 function drop() {
@@ -1115,7 +1122,7 @@ function refuse() {
   const free = freeToss(G.parcel.type);
   if (G.refuseLeft <= 0 && !free) {
     popup(clawX(), droneBaseY() + 40, 'NO TOSSES LEFT', '#ffb3ac', 17);
-    AUDIO.click(); buzz(30);
+    AUDIO.click(); buzz('miss');
     return false;
   }
   if (!free) G.refuseLeft--;
@@ -1522,7 +1529,7 @@ function failDelivery(reason) {
   }
   showFeed('DELIVERY FAILED · ' + r.rep + ' LEFT', '#ff8f7a', 2.4);
   G.flashT = 0.2; G.flashCol = '#ffb3a0';
-  AUDIO.rearm();
+  AUDIO.rearm(); buzz('error');
   newTower();
   newLeg();
 }
@@ -1540,10 +1547,10 @@ function chooseDelivery(kind, auto) {
     for (const it of G.stack) it.carry = (it.carry || 0) + 1; // only the load carried past
     newLeg();
     showFeed('CARRYING ' + G.stack.length + ' CRATES · ×' + fmtMult(carryMult(r.carry)), '#ffb347', 2.2);
-    AUDIO.rearm(); buzz(25);
+    AUDIO.rearm(); if (!auto) buzz('checkpoint');
   } else {
     r.phase = 'count'; r.t = 0; r.since = 0; r.countI = 0; r.sum = 0; r.plainSum = 0; r.skip = false; r.closeUp = false;
-    if (!auto) AUDIO.click();
+    if (!auto) { AUDIO.click(); buzz('checkpoint'); }
   }
   return true;
 }
@@ -1648,7 +1655,7 @@ function updateRoute(dt) {
       POP_HIDE = false;
       if (r.skip) AUDIO.tally(n - 1, n);
       checkMilestone(top - 34);
-      AUDIO.fanfare(); buzz([20, 40, 20]);
+      AUDIO.fanfare(); buzz('success');
       r.phase = 'done'; r.t = 0; r.since = 0;
     }
   } else if (r.phase === 'done') {
@@ -1710,7 +1717,7 @@ function attach(d) {
       });
       popup(ax, ay - 66, allIce ? 'FUSED +30' : 'FROZEN +30', '#b5f2ff', 21);
       G.bonus += 30;
-      AUDIO.freezeSfx(); buzz([10, 30, 10]);
+      AUDIO.freezeSfx(); buzz('fuse');
     }
   }
   // scoring: chained multiplier, combo kept alive by decent landings
@@ -1729,7 +1736,7 @@ function attach(d) {
     spawnP(ax, ay, 0, 0, 0.45, 22, '#ffe98a', 0, 3, 0); // shock ring
     G.flashT = 0.14; G.flashCol = '#fff7d0';
     G.zoomPunch = 0.04;
-    AUDIO.perfect(G.combo); buzz([12, 40, 12]);
+    AUDIO.perfect(G.combo); buzz('perfect');
   } else if (acc < GOOD_ACC) {
     // spec: points come from delivery; only perfect drops score on landing.
     // The cue shows what the crate will be worth at the stop.
@@ -1737,13 +1744,13 @@ function attach(d) {
     G.combo++; G.perfRun = 0;
     pts = 0;
     popup(ax, ay - 30, 'GOOD · ' + item.value, '#ffffff', 18);
-    AUDIO.land(0.7); buzz(15);
+    AUDIO.land(0.7); buzz('land');
   } else {
     quality = 0.3;
     G.combo = 0; G.perfRun = 0;
     pts = 0;
     popup(ax, ay - 30, 'OK · ' + item.value, '#d8e6ff', 16);
-    AUDIO.land(0.2); buzz(30);
+    AUDIO.land(0.2); buzz('wobble');
   }
   G.bonus += pts;
   if (pts > 0) G.scorePulse = 1;
@@ -1813,7 +1820,7 @@ function syncSynergy() {
         it.defused = true;
         if (!defused) {
           popup(px, topY, 'DEFUSED', '#9fe8ff', 22);
-          AUDIO.defuse(); buzz(20);
+          AUDIO.defuse(); buzz('land');
           defused = true;
         }
         if (G.towerBadge && ++G.towerBadge.defused >= BADGE.fuse) award('fuse');
@@ -1822,7 +1829,7 @@ function syncSynergy() {
         it.defused = false;
         popup(px, py - 34, 'RE-ARMED!', '#ff8f7a', 21);
         G.flashT = 0.16; G.flashCol = '#ffb3a0';
-        AUDIO.rearm(); buzz([40, 40, 40]);
+        AUDIO.rearm(); buzz('miss');
       }
     } else { // fragile
       if (near && !it.insulated) {
@@ -1858,7 +1865,7 @@ function detachTop(reason) {
   G.combo = 0;
   G.omega = -Math.sign(G.angle || sway) * 0.4; // losing the top mass lets the stack swing back upright
   G.shakeT = 0.3; G.shakeMag = 6;
-  AUDIO.fall(); buzz(60);
+  AUDIO.fall(); buzz('collapse');
 
   if (top.type === 'explosive' && !top.defused && !top.cracked) { explode(x, y); return; }
   if (top.type === 'balloon') {
@@ -1883,7 +1890,7 @@ function detachTop(reason) {
  * the top 2 crates fly off, the run continues (spec: base fix 2) */
 function groundBlast(x, y) {
   if (!G.running || G.over) return; // the run already ended: no late blast
-  AUDIO.boom(); buzz([60, 30, 60]);
+  AUDIO.boom(); buzz('blast');
   G.shakeT = 0.5; G.shakeMag = 13;
   burst(0, 0, 34, () => spawnP(x + rnd(-24, 24), y + rnd(-18, 6), rnd(-240, 240), rnd(-300, -20), rnd(0.5, 1.0), rnd(3, 6), ['#ff6a3e', '#ffd447', '#7a7a85', '#f04a3e'][(Math.random() * 4) | 0], 240, rnd(0, 1) | 0, rnd(-10, 10)));
   burst(0, 0, 10, () => spawnP(x, y, rnd(-70, 70), rnd(-50, 10), 1.1, rnd(8, 13), '#5a5a64', -40, 2, rnd(-3, 3)));
@@ -1899,7 +1906,7 @@ function groundBlast(x, y) {
 }
 
 function explode(x, y) {
-  AUDIO.boom(); buzz([80, 40, 80]);
+  AUDIO.boom(); buzz('error');
   G.shakeT = 0.7; G.shakeMag = 18;
   burst(0, 0, 46, () => spawnP(x + rnd(-30, 30), y + rnd(-30, 30), rnd(-260, 260), rnd(-320, 40), rnd(0.5, 1.1), rnd(3, 7), ['#ff6a3e', '#ffd447', '#7a7a85', '#f04a3e'][(Math.random() * 4) | 0], 240, rnd(0, 1) | 0, rnd(-10, 10)));
   burst(0, 0, 14, () => spawnP(x, y, rnd(-80, 80), rnd(-60, 20), 1.2, rnd(8, 14), '#5a5a64', -40, 2, rnd(-3, 3)));
@@ -1979,7 +1986,7 @@ function updateRival(dt, pn) {
       showFeed('PASSED ' + r.name + ' +200', '#ffd447', 2.4);
       const ty = rivalTopY(G.camOff);
       burst(rivalCX(), ty, 18, () => spawnP(rivalCX() + rnd(-40, 40), ty + rnd(-14, 10), rnd(-110, 110), rnd(-170, -40), 0.8, rnd(2.5, 4.5), ['#ffd447', '#4ee3a5', '#7fc4ff', '#ff9d6a'][(Math.random() * 4) | 0], 90, 1, rnd(-8, 8), true, RIV_Z), true);
-      AUDIO.fanfare(); buzz([20, 50, 20, 50, 40]);
+      AUDIO.fanfare(); buzz('badge');
     } else showFeed('AHEAD OF ' + r.name, '#ffd447', 1.6);
   } else if (pn + 1 < eff && r.passed) {
     r.passed = false;
@@ -2271,7 +2278,7 @@ function update(dt) {
           if (G.towerBadge) G.towerBadge.lost++;
           G.omega += dir * 0.16;
           G.shakeT = 0.22; G.shakeMag = 3;
-          AUDIO.fall(); buzz(40);
+          AUDIO.fall(); buzz('miss');
           /* a missed explosive keeps falling and goes off on the street:
            * the blast knocks the top 2 crates off, the run goes on */
           const live = d.type === 'explosive' && !d.defused;
@@ -2984,6 +2991,11 @@ const GESTURE = { tapMs: 600, tapSlop: 18, dragX: 16, tapJitterMs: 240, tapJitte
 let dragLean = 0, keyLean = 0;
 function firstGesture() {
   AUDIO.init(); AUDIO.resume();
+  try { if (window.HAPTICS) HAPTICS.unlock(); } catch (e) { /* ignore */ }
+}
+function uiTap() {
+  firstGesture();
+  buzz('ui');
 }
 function releasePointer() {
   const id = pointer.id;
@@ -3093,11 +3105,11 @@ const RESTART_LOCK_MS = 900;
 function restartLocked() { return G.over && performance.now() - (G.overAt || 0) < RESTART_LOCK_MS; }
 function tryStartFromTap() {
   if (restartLocked()) return;
-  if (G.over) { startRun(); return; }
-  if (!G.running) startRun();
+  if (G.over) { buzz('ui'); startRun(); return; }
+  if (!G.running) { buzz('ui'); startRun(); }
 }
 for (const id of ['startCta', 'retryCta']) {
-  document.getElementById(id).addEventListener('click', () => { firstGesture(); tryStartFromTap(); });
+  document.getElementById(id).addEventListener('click', () => { uiTap(); tryStartFromTap(); });
 }
 document.addEventListener('touchmove', e => {
   if (!inBadgeList(e.target) && !e.target.closest?.('.panel')) e.preventDefault();
@@ -3191,13 +3203,17 @@ function bindSetting(id, type, apply) {
 bindSetting('setShake', 'input', v => { SETTINGS.shake = clamp(Number(v) / 100, 0, 1); });
 bindSetting('setFlash', 'change', v => { SETTINGS.flash = !!v; });
 bindSetting('setMotion', 'change', v => { SETTINGS.motion = !!v; });
-bindSetting('setHaptics', 'change', v => { SETTINGS.haptics = !!v; });
+bindSetting('setHaptics', 'change', v => {
+  SETTINGS.haptics = !!v;
+  syncHapticsSetting();
+  if (SETTINGS.haptics) { firstGesture(); buzz('ui'); }
+});
 bindSetting('setMaster', 'input', v => AUDIO.setVolume('master', Number(v) / 100));
 bindSetting('setMusic', 'input', v => AUDIO.setVolume('music', Number(v) / 100));
 bindSetting('setSfx', 'input', v => AUDIO.setVolume('sfx', Number(v) / 100));
 bindSetting('setMute', 'change', v => AUDIO.setMuted(!!v));
-muteBtn.addEventListener('click', () => { firstGesture(); AUDIO.setMuted(!AUDIO.muted); });
-if (pauseBtn) pauseBtn.addEventListener('click', e => { if (e && e.stopPropagation) e.stopPropagation(); openMenu(); });
+muteBtn.addEventListener('click', () => { uiTap(); AUDIO.setMuted(!AUDIO.muted); });
+if (pauseBtn) pauseBtn.addEventListener('click', e => { if (e && e.stopPropagation) e.stopPropagation(); uiTap(); openMenu(); });
 
 /* Fullscreen API with vendor prefixes. iOS Safari cannot fullscreen a page,
  * so the button stays hidden instead of throwing. */
@@ -3255,7 +3271,7 @@ for (const btn of [fullBtn, fullMenuBtn]) {
   btn.addEventListener('pointerdown', e => { if (e && e.stopPropagation) e.stopPropagation(); });
   btn.addEventListener('click', e => {
     if (e && e.stopPropagation) e.stopPropagation();
-    firstGesture();
+    uiTap();
     toggleFullscreen();
   });
 }
@@ -3263,11 +3279,11 @@ document.addEventListener('fullscreenchange', onFullscreenChange);
 document.addEventListener('webkitfullscreenchange', onFullscreenChange);
 document.addEventListener('MSFullscreenChange', onFullscreenChange);
 syncFullscreenBtn();
-if (resumeBtn) resumeBtn.addEventListener('click', e => { if (e && e.stopPropagation) e.stopPropagation(); closeMenu(); });
+if (resumeBtn) resumeBtn.addEventListener('click', e => { if (e && e.stopPropagation) e.stopPropagation(); uiTap(); closeMenu(); });
 for (const btn of [titleMenuBtn, overMenuBtn]) {
   if (!btn) continue;
   btn.addEventListener('pointerdown', e => { if (e && e.stopPropagation) e.stopPropagation(); });
-  btn.addEventListener('click', e => { if (e && e.stopPropagation) e.stopPropagation(); openMenu(); });
+  btn.addEventListener('click', e => { if (e && e.stopPropagation) e.stopPropagation(); uiTap(); openMenu(); });
 }
 if (menuOverlay) menuOverlay.addEventListener('pointerdown', e => { if (e && e.stopPropagation) e.stopPropagation(); });
 document.addEventListener('keydown', e => {
@@ -3359,6 +3375,7 @@ loadBadges();
 G.pool = POOL;
 G.world = { CARS, PEDS, MID_B, FAR_B, PLANE, BLIMP, SHOOTS, ASTS, UFO, STATION, SATS, clouds, birds };
 loadSettings();
+syncHapticsSetting();
 AUDIO.muted = SETTINGS.muted;
 muteBtn.setAttribute('aria-pressed', String(AUDIO.muted));
 applySettingsUI();
