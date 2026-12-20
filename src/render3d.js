@@ -1249,20 +1249,21 @@ window.R3D = (function () {
 
     /* mid skyline: punchy face vs side + 3D facade relief + toy roof details */
     worldG.userData.mids = [];
+    if (SIM.world.MID_B.length) ensureMidTones();
     for (const b of SIM.world.MID_B) {
       const g = new THREE.Group();
       const n = 2 + Math.floor((b.h - 48) / 23), w = b.w * 5, h = n * STOREY, D = 200;
       const tex = buildingTexture(b, n, w);
       const faceM = new THREE.MeshLambertMaterial({ map: tex });
-      const bodyMats = [mat(MID_TONES_D[b.tone]), mat(MID_TONES_D[b.tone]), mat(MID_TONES[b.tone]), mat(MID_TONES_D[b.tone]),
-        faceM, mat(MID_TONES_D[b.tone])];
+      const bodyMats = [mat(MID_SIDE[b.tone]), mat(MID_SIDE[b.tone]), mat(MID_FACE[b.tone]), mat(MID_SIDE[b.tone]),
+        faceM, mat(MID_SIDE[b.tone])];
       const body = new THREE.Mesh(boxGeo, bodyMats);
       body.scale.set(w, h, D); body.position.y = h / 2;
       g.add(body);
       /* shopfront: door step + canopy, awnings over the shop windows, string course */
       const trimM = mat('#e8e0d0'), fz = D / 2;
       g.add(piece(boxGeo, trimM, 100, 8, 24, 0, 4, fz + 12));
-      g.add(piece(boxGeo, mat(MID_TONES_D[b.tone]), 100, 10, 30, 0, 152, fz + 15));
+      g.add(piece(boxGeo, mat(MID_SIDE[b.tone]), 100, 10, 30, 0, 152, fz + 15));
       const awnW = w / 2 - 80;
       for (const sx of [-1, 1]) {
         for (let stripe = -2; stripe <= 2; stripe++) {
@@ -1275,7 +1276,7 @@ window.R3D = (function () {
       g.add(piece(boxGeo, trimM, w + 8, 16, D + 6, 0, STOREY, 0));
       /* stepped roof cornice / parapet */
       g.add(piece(boxGeo, trimM, w + 20, 12, D + 12, 0, h + 6, 0));
-      const cap = new THREE.Mesh(boxGeo, mat(MID_TONES[b.tone]));
+      const cap = new THREE.Mesh(boxGeo, mat(MID_FACE[b.tone]));
       cap.scale.set(w + 32, 20, D + 24); at(cap, 0, h + 22, 0); g.add(cap);
       /* rooftop details varying by b.roof */
       const roof = new THREE.Group();
@@ -1326,28 +1327,31 @@ window.R3D = (function () {
       bldG.add(g);
       worldG.userData.mids.push({ g, x: b.x * 3.4 + 245, w });
     }
-    /* Distant glass towers have their own aerial perspective: beyond fog.far
-     * the default material would flatten every building to the same colour. */
+    /* Glass towers keep the PR #13 skyline, with deeper panes so the longer
+     * sky-matched fog can haze them without flattening the silhouette. */
     const glass = cachedTex('skyline', 128, 256, g => {
       const light = g.createLinearGradient(0, 0, 0, 256);
-      light.addColorStop(0, '#99cced'); light.addColorStop(0.8, '#e3f4ff');
+      light.addColorStop(0, '#6eacd4'); light.addColorStop(0.8, '#c5e4f4');
       g.fillStyle = light; g.fillRect(0, 0, 128, 256);
-      g.fillStyle = '#f4fcff50'; g.fillRect(0, 0, 24, 256);
-      g.fillStyle = '#5583be45'; g.fillRect(104, 0, 24, 256);
+      g.fillStyle = '#e8f6ff48'; g.fillRect(0, 0, 24, 256);
+      g.fillStyle = '#3d6ea355'; g.fillRect(104, 0, 24, 256);
       for (let row = 13; row < 240; row += 21) {
         for (let col = 9; col < 118; col += 23) g.fillRect(col, row, 15, 10);
       }
-      g.fillStyle = '#ffffff40'; g.fillRect(0, 0, 128, 6);
+      g.fillStyle = '#ffffff38'; g.fillRect(0, 0, 128, 6);
     });
-    const towerM = new THREE.MeshBasicMaterial({ map: glass, fog: false });
+    const towerM = new THREE.MeshBasicMaterial({ map: glass });
     farInst = new THREE.InstancedMesh(boxGeo, towerM, SIM.world.FAR_B.length);
     farInst.frustumCulled = false;
     farInst.position.z = FAR_Z;
-    for (let i = 0; i < SIM.world.FAR_B.length; i++) farInst.setColorAt(i, COL.set(['#ebf8ff', '#ffe9ff', '#e5fffa'][i % 3]));
+    for (let i = 0; i < SIM.world.FAR_B.length; i++) farInst.setColorAt(i, COL.set(['#d5eefb', '#eadcf6', '#d2f3ee'][i % 3]));
+    farInst.instanceColor.needsUpdate = true;
     bldG.add(farInst);
-    far2Inst = new THREE.InstancedMesh(boxGeo, new THREE.MeshBasicMaterial({ color: '#c4e6f6', fog: false }), 8);
+    far2Inst = new THREE.InstancedMesh(boxGeo, new THREE.MeshBasicMaterial({ color: '#ffffff' }), 8);
     far2Inst.frustumCulled = false;
     far2Inst.position.z = FAR2_Z;
+    for (let i = 0; i < 8; i++) far2Inst.setColorAt(i, COL.set(['#b7d7ea', '#c9d4ee', '#b5e0dc', '#c5d8ea', '#b7d7ea', '#c0dce8', '#c9d4ee', '#c5d8ea'][i]));
+    far2Inst.instanceColor.needsUpdate = true;
     bldG.add(far2Inst);
 
     /* stylized low-poly toy vehicles (+X = front, wheels touch y = 0) */
@@ -1613,13 +1617,30 @@ window.R3D = (function () {
     });
   }
 
+  /* Soften candy mid-rise paint so the street, rider and stack stay in front. */
+  function muteCandy(hex, sat, haze) {
+    COL.set(hex);
+    const hsl = { h: 0, s: 0, l: 0 };
+    COL.getHSL(hsl);
+    COL.setHSL(hsl.h, hsl.s * sat, hsl.l);
+    COL.lerp(COL2.set('#8eabc0'), haze);
+    return '#' + COL.getHexString();
+  }
+  let MID_FACE = null, MID_SIDE = null;
+  function ensureMidTones() {
+    if (MID_FACE) return;
+    MID_FACE = MID_TONES.map(hex => muteCandy(hex, 0.76, 0.13));
+    MID_SIDE = MID_TONES_D.map(hex => muteCandy(hex, 0.78, 0.11));
+  }
+
   /* Paint in storey units, starting at the roof. Recessed glass, cast shadows
    * and planters are baked into the facade rather than drawn as tiny meshes. */
   function buildingTexture(b, n, w) {
+    ensureMidTones();
     const cv = document.createElement('canvas'); cv.width = w; cv.height = STOREY * n;
     const g = cv.getContext('2d');
     const wall = g.createLinearGradient(0, 0, w * 0.5, cv.height);
-    wall.addColorStop(0, MID_TONES[b.tone]); wall.addColorStop(1, MID_TONES_D[b.tone]);
+    wall.addColorStop(0, MID_FACE[b.tone]); wall.addColorStop(1, MID_SIDE[b.tone]);
     g.fillStyle = wall; g.fillRect(0, 0, w, cv.height);
     g.fillStyle = '#ffefbc26'; g.fillRect(0, 0, w, cv.height - STOREY);
     g.fillStyle = '#55395945'; g.fillRect(0, 0, w, 21); g.fillRect(w - 14, 0, 14, cv.height);
@@ -2905,11 +2926,18 @@ window.R3D = (function () {
     const pixels = scene.background.image.data;
     for (let i = 0; i < pixels.length; i++) pixels[i] = lerp(lerp(daySky[i], cloudSky[i], f1), nightSky[i], f2);
     scene.background.needsUpdate = true;
-    /* Blue aerial perspective separates the traffic from the playable lane. */
-    scene.fog.color.set('#bcdef5').lerp(COL.set('#9387cb'), st);
+    /* Fog follows the sky: horizon pulled toward zenith blue, so distant
+     * geometry dissolves into the sky instead of bleaching to flat white. */
+    const hz = 0, zn = pixels.length - 4, pull = 0.45 * cityA;
+    const fogR = pixels[hz] + (pixels[zn] - pixels[hz]) * pull;
+    const fogG = pixels[hz + 1] + (pixels[zn + 1] - pixels[hz + 1]) * pull;
+    const fogB = pixels[hz + 2] + (pixels[zn + 2] - pixels[hz + 2]) * pull;
+    scene.fog.color.setStyle('rgb(' + Math.round(fogR) + ',' + Math.round(fogG) + ',' + Math.round(fogB) + ')');
     const dist = camera.position.distanceTo(camera.userData && camera.userData.look ? camera.userData.look : camera.position);
     scene.fog.near = lerp(dist * 1.35, dist + 60, cityA);
-    scene.fog.far = lerp(dist * 1.35 + 4200 + st * 700, dist + 2520, cityA);
+    /* city fog keeps three readable layers: mid still holds hue, far is hazy,
+     * far2 is nearly sky — silhouettes hold instead of washing out */
+    scene.fog.far = lerp(dist * 1.35 + 4200 + st * 700, dist + 3600, cityA);
     hemi.intensity = lerp(0.78, 0.64, st);
     hemi.color.set('#dfedff').lerp(COL.set('#a3b5ff'), st);
     dirLight.intensity = lerp(1.15, 0.95, st);
