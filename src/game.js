@@ -25,6 +25,21 @@ const TAU = Math.PI * 2;
 /* ============================== canvas ============================= */
 const cv = document.getElementById('game');
 const cx2 = cv.getContext('2d');
+const hudGlass = document.getElementById('hudGlass');
+let hudGlassKey = '';
+/* keep the frosted glass layer glued to the top console rect (design → CSS px) */
+function syncHudGlass(show, x, y, w, h) {
+  if (!hudGlass || !hudGlass.style) return;
+  const st = hudGlass.style;
+  if (!show) { if (st.display !== 'none') st.display = 'none'; return; }
+  const l = Math.round(x * S), t = Math.round(y * S), ww = Math.round(w * S), hh = Math.round(h * S);
+  const key = l + ',' + t + ',' + ww + ',' + hh + ',' + S;
+  if (key === hudGlassKey) return;
+  hudGlassKey = key;
+  st.display = 'block';
+  st.left = l + 'px'; st.top = t + 'px'; st.width = ww + 'px'; st.height = hh + 'px';
+  st.borderRadius = Math.max(8, Math.round(16 * S)) + 'px';
+}
 /* cached text widths: drawHUD/drawBanners call these every frame for the same strings */
 const textW = (() => {
   const cache = new Map();
@@ -800,6 +815,13 @@ function popup(x, y, txt, col, size, raw, z) {
   p.raw = !!raw; p.z = z === undefined ? 24 : z;
   G.lastPop = txt;
 }
+/* loss cues share one slot above the tower: a missed crate and a lost top
+ * crate fire in the same breath, and two stacked labels block the trailer */
+const FAIL_POP = /^(MISSED!|LOST!|LOOK OUT!)$/;
+function failPopup(x, y, txt, col, size) {
+  for (const p of POPS) if (p.on && FAIL_POP.test(p.txt)) p.on = false;
+  popup(x, y, txt, col, size);
+}
 
 /* Race and tutorial messages share the space below the bike. */
 function showFeed(txt, col, dur) {
@@ -812,7 +834,7 @@ function showHint(txt, col, dur) {
 }
 
 /* cached HUD strings */
-const hud = { score: -1, scoreTxt: '0', speed: -1, speedTxt: '', dist: -1, distTxt: '', stack: -1, stackTxt: '', signTxt: '', signKey: -3, signW: -1 };
+const hud = { score: -1, scoreTxt: '0', speed: -1, speedTxt: '', stack: -1, stackTxt: '', signTxt: '', signKey: -3, signW: -1 };
 
 /* ============================ background =========================== */
 const clouds = [];
@@ -993,7 +1015,7 @@ function resetRun() {
   resetRival();
   for (const p of POOL) p.on = false;
   for (const p of POPS) p.on = false;
-  hud.score = hud.speed = hud.dist = hud.stack = -1; hud.signKey = -3;
+  hud.score = hud.speed = hud.stack = -1; hud.signKey = -3;
 }
 /* the rival race is per stop: a new rival tower starts with each new tower */
 function resetRival() {
@@ -1024,11 +1046,25 @@ function gameOver(reason) {
   if (menuOverlay) hide(menuOverlay);
   menuOpen = false;
   G.overAt = performance.now(); // taps right after the loss must not skip the score screen
-  G.best = Math.max(G.best, Math.floor(G.scoreF + G.bonus));
+  const score = Math.floor(G.scoreF + G.bonus);
+  const prevBest = G.best;
+  G.best = Math.max(prevBest, score);
   try { localStorage.setItem(STORE.best, String(G.best)); } catch (e) { /* private mode */ }
   AUDIO.gameover(); buzz(220);
-  overReason.textContent = reason;
-  overScore.textContent = String(Math.floor(G.scoreF + G.bonus));
+  /* one cause line, one meta line — the four-clause run-on wrapped to two
+   * centered lines exactly when the player needs to read what killed the run */
+  const parts = String(reason).split(' · ');
+  const rm = document.getElementById('overReasonMeta');
+  if (parts.length >= 4) {
+    overReason.textContent = parts[2];
+    if (rm) rm.textContent = [parts[0], parts[1], parts[3]].join(' · ');
+  } else {
+    overReason.textContent = reason;
+    if (rm) rm.textContent = '';
+  }
+  const nb = document.getElementById('overNewBest');
+  if (nb) nb.hidden = !(score > 0 && score >= prevBest); // a tie with BEST counts as a best
+  overScore.textContent = String(score);
   overBest.textContent = 'BEST ' + G.best + ' · STOP ' + (G.route ? G.route.stop : 1) + ' · ' + Math.floor(G.dist) + ' M';
   const ob = document.getElementById('overBadges');
   if (ob) ob.innerHTML = badgeListHTML();
@@ -1732,7 +1768,10 @@ function attach(d) {
   const newMult = comboMult(G.combo);
   if (newMult > prevMult) {
     G.ringPulse = 1;
-    popup(ax, ay - 58, 'MULTIPLIER ×' + newMult, '#4ee3a5', 21);
+    /* a milestone crossing fires on this same frame: the ring pulse carries the
+     * step so the payoff beat shows one loud label (PERFECT · MILESTONE), not
+     * two banners stacked over the tower */
+    if (Math.floor(G.scoreF + G.bonus) < G.milestone) popup(ax, ay - 58, 'MULTIPLIER ×' + newMult, '#4ee3a5', 21);
     AUDIO.comboUp(newMult);
   }
   // physics reaction
@@ -1853,7 +1892,7 @@ function detachTop(reason) {
   } else if (top.type === 'fragile') {
     popup(x, y - 26, 'SMASHED!', '#e3b7ff', 18);
   } else {
-    popup(x, y - 26, 'LOST!', '#ffb3ac', 18);
+    failPopup(x, y - 26, 'LOST!', '#ffb3ac', 18);
   }
   syncSynergy();
   if (G.stack.length === 0) failDelivery('STACK COLLAPSED!');
@@ -2255,7 +2294,7 @@ function update(dt) {
           /* a missed explosive keeps falling and goes off on the street:
            * the blast knocks the top 2 crates off, the run goes on */
           const live = d.type === 'explosive' && !d.defused;
-          popup(d.x, ty - 26, live ? 'LOOK OUT!' : 'MISSED!', live ? '#ff8a6a' : '#ffb3ac', 18);
+          failPopup(d.x, ty - 26, live ? 'LOOK OUT!' : 'MISSED!', live ? '#ff8a6a' : '#ffb3ac', 18);
           d.kind = 'lost'; d.vx = dir * 130; d.vy = -90; d.vr = dir * rnd(2, 4);
           if (live) d.bomb = true;
         } else { attach(d); continue; }
@@ -2335,8 +2374,6 @@ function update(dt) {
   if (sc !== hud.score) { hud.score = sc; hud.scoreTxt = String(sc); }
   const kmh = Math.round(G.speed * 3.6);
   if (kmh !== hud.speed) { hud.speed = kmh; hud.speedTxt = kmh + ' km/h'; }
-  const dm = Math.floor(G.dist);
-  if (dm !== hud.dist) { hud.dist = dm; hud.distTxt = dm >= 1000 ? (dm / 1000).toFixed(1) + ' km' : dm + ' m'; }
   if (G.route) {
     // rebuilt only when the stop, phase or whole metres change
     const r = G.route, lm = Math.ceil(r.legLeft);
@@ -2357,6 +2394,9 @@ function update(dt) {
  * HUD language, and draws text popups + beat rings at projected world points. */
 
 function drawPopups() {
+  /* the DELIVERED close-up owns the payoff frame: a MILESTONE peeking from
+   * behind the results panel reads as a glitch, not a reward */
+  if (G.route && G.route.phase === 'done' && G.route.panel) return;
   cx2.textAlign = 'center'; cx2.textBaseline = 'middle';
   // Resolve overlaps after projection: a tall tower compresses world space, not text.
   let floor = bannerYs(!!G.hint).feed - 18;
@@ -2375,7 +2415,7 @@ function drawPopups() {
     if (!wp.vis) continue;
     cx2.globalAlpha = Math.min(1, a * 2);
     cx2.save();
-    cx2.font = '900 ' + p.size + 'px system-ui, sans-serif';
+    cx2.font = 'italic 900 ' + p.size + 'px system-ui, sans-serif';
     const tw = textW(p.txt);
     const scale = Math.min(sc, (VW - SAFE_L - SAFE_R) / (tw + 18));
     const half = (tw / 2 + 9) * scale;
@@ -2385,10 +2425,9 @@ function drawPopups() {
     floor = y - dy - 4;
     cx2.translate(clamp(wp.x, SAFE_L + half, VW - SAFE_R - half), y);
     cx2.scale(scale, scale);
-    cx2.fillStyle = 'rgba(14,24,42,0.84)';
-    rr(cx2, -tw / 2 - 9, -p.size * 0.78, tw + 18, p.size * 1.5, Math.min(9, p.size * 0.5));
-    cx2.fill();
-    cx2.lineWidth = 3; cx2.strokeStyle = 'rgba(20,28,44,0.55)';
+    roundChip(-tw / 2 - 9, -p.size * 0.78, tw + 18, p.size * 1.5, Math.min(9, p.size * 0.5), '#142742', p.col, 2, 2);
+    cx2.lineJoin = 'round';
+    cx2.lineWidth = 4; cx2.strokeStyle = 'rgba(8,14,26,0.6)';
     cx2.strokeText(p.txt, 0, 0);
     cx2.fillStyle = p.col;
     cx2.fillText(p.txt, 0, 0);
@@ -2421,9 +2460,9 @@ function drawPassFX() {
  * The sign sits in its own row under the tilt meter (pointer ends ~y98),
  * clear of the NEXT preview and of the multiplier ring (pulses to R 31). */
 let SIGN_Y = 102;
-const SIGN_H = 26, SIGN_PAD = 52, SIGN_FONT = '900 14px system-ui, sans-serif';
+const SIGN_H = 26, SIGN_PAD = 52, SIGN_FONT = 'italic 900 14px system-ui, sans-serif';
 let REQ_Y = 132;
-const REQ_H = 24, REQ_FONT = '800 13px system-ui, sans-serif';
+const REQ_H = 24, REQ_FONT = 'italic 900 13px system-ui, sans-serif';
 function hudLayout(vw, textW, reqTextW) {
   const next = { x: vw - SAFE_R - 62, y: HUD_TOP, w: 62, h: 62 };
   const ring = { x: vw - SAFE_R - 62, y: HUD_TOP + 61, w: 62, h: 62 };
@@ -2493,8 +2532,8 @@ function drawBirdWarn() {
     cx2.fillStyle = '#c99a5e'; cx2.fillRect(-9, 19, 20, 3);
   }
   if (tnt) {
-    roundChip(-27, -34, 30, 15, 5, '#e8382c', '#ffffff');
-    cx2.fillStyle = '#ffffff'; cx2.font = '900 10px system-ui, sans-serif';
+    roundChip(-27, -34, 30, 15, 5, '#e8382c', '#ffffff', 2, 1);
+    cx2.fillStyle = '#ffffff'; cx2.font = 'italic 900 10px system-ui, sans-serif';
     cx2.textAlign = 'center'; cx2.textBaseline = 'middle'; cx2.fillText('TNT', -12, -26.5);
   }
   cx2.restore();
@@ -2554,20 +2593,85 @@ function drawClosePanel() {
   cx2.save();
   cx2.globalAlpha = a;
   cx2.translate(VW / 2, y + h / 2); cx2.scale(sc, sc); cx2.translate(-VW / 2, -(y + h / 2));
-  roundChip(x, y, w, h, 16, 'rgba(12,40,30,0.82)', 'rgba(255,212,71,0.85)', 2);
+  roundChip(x, y, w, h, 18, '#0f3a2b', '#ffd447', 3, 6);
+  rr(cx2, x + 6, y + 6, w - 12, h - 12, 13);
+  cx2.strokeStyle = 'rgba(255,255,255,0.10)'; cx2.lineWidth = 1.5; cx2.stroke();
+  cx2.fillStyle = 'rgba(255,212,71,0.85)';
+  for (const [bx, by] of [[x + 15, y + 15], [x + w - 15, y + 15], [x + 15, y + h - 15], [x + w - 15, y + h - 15]]) {
+    cx2.beginPath(); cx2.arc(bx, by, 2.2, 0, TAU); cx2.fill();
+  }
   cx2.textAlign = 'center'; cx2.textBaseline = 'middle';
   let ly = y + 10;
   for (const l of r.panel) {
-    cx2.font = '900 ' + l.s + 'px system-ui, sans-serif';
+    cx2.font = 'italic 900 ' + l.s + 'px system-ui, sans-serif';
+    cx2.shadowColor = 'rgba(4,14,10,0.6)'; cx2.shadowOffsetY = 2;
     cx2.fillStyle = l.c;
     cx2.fillText(l.t, VW / 2, ly + l.s / 2 + 2, w - 24);
     ly += l.s + 10;
   }
   cx2.restore();
 }
-function roundChip(x, y, w, h, r, fill, stroke, lw) {
-  cx2.fillStyle = fill; rr(cx2, x, y, w, h, r); cx2.fill();
-  if (stroke) { cx2.strokeStyle = stroke; cx2.lineWidth = lw || 3; cx2.stroke(); }
+/* shade a colour toward white (f>0) or black (f<0); cached, called per chip */
+const SHADE_CACHE = new Map();
+function shadeCol(col, f) {
+  const key = col + '|' + f;
+  const hit = SHADE_CACHE.get(key);
+  if (hit) return hit;
+  let r = 255, g = 255, b = 255, a = 1;
+  const hx = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(col);
+  if (hx) {
+    let h = hx[1];
+    if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+    const n = parseInt(h, 16);
+    r = (n >> 16) & 255; g = (n >> 8) & 255; b = n & 255;
+  } else {
+    const q = /^rgba?\(([^)]+)\)$/i.exec(col);
+    if (q) { const p = q[1].split(',').map(Number); r = p[0]; g = p[1]; b = p[2]; a = p.length > 3 ? p[3] : 1; }
+  }
+  if (f >= 0) { r += (255 - r) * f; g += (255 - g) * f; b += (255 - b) * f; }
+  else { const k = 1 + f; r *= k; g *= k; b *= k; }
+  const out = 'rgba(' + Math.round(r) + ',' + Math.round(g) + ',' + Math.round(b) + ',' + a + ')';
+  SHADE_CACHE.set(key, out);
+  return out;
+}
+/* arcade plaque chip: dark keyline, bevelled fill, rim light, hard base lip.
+ * Every HUD element (plate, chips, buttons, banners, popups) goes through this
+ * so the whole overlay speaks one cabinet language. */
+function roundChip(x, y, w, h, r, fill, stroke, lw, lip) {
+  const rad = Math.max(0, Math.min(r, w / 2, h / 2));
+  const lipH = lip === undefined ? 2 : lip;
+  const baseLw = lw || 2.5;
+  if (lipH > 0) {
+    rr(cx2, x, y + lipH, w, h, rad);
+    cx2.fillStyle = 'rgba(5,12,24,0.5)';
+    cx2.fill();
+  }
+  rr(cx2, x, y, w, h, rad);
+  cx2.strokeStyle = '#081326';
+  cx2.lineWidth = baseLw + 2.5;
+  cx2.stroke();
+  const gr = cx2.createLinearGradient(0, y, 0, y + h);
+  gr.addColorStop(0, shadeCol(fill, 0.2));
+  gr.addColorStop(0.5, fill);
+  gr.addColorStop(1, shadeCol(fill, -0.24));
+  cx2.fillStyle = gr;
+  cx2.fill();
+  if (h >= 18 && rad >= 4) {
+    cx2.strokeStyle = 'rgba(255,255,255,0.22)';
+    cx2.lineWidth = Math.max(1.2, Math.min(2.4, h * 0.055));
+    cx2.lineCap = 'round';
+    cx2.beginPath();
+    cx2.moveTo(x + rad + 1, y + 3.2);
+    cx2.lineTo(x + w - rad - 1, y + 3.2);
+    cx2.stroke();
+    cx2.lineCap = 'butt';
+  }
+  if (stroke) {
+    rr(cx2, x, y, w, h, rad);
+    cx2.strokeStyle = stroke;
+    cx2.lineWidth = baseLw;
+    cx2.stroke();
+  }
 }
 
 function drawHUD() {
@@ -2580,23 +2684,9 @@ function drawHUD() {
   const stats = !beauty && plate >= 96;
   const scoreW = stats ? 2 * plate - 116 : 2 * plate - 16;
   const sp = 1 + Math.max(0, G.scorePulse) * 0.07;
-  cx2.save();
-  cx2.translate(VW / 2, mTop + 22);
-  roundChip(-plate, -22, plate * 2, 44, 14, '#142742', '#ffbf39', 2);
-  if (stats) {
-    cx2.font = '800 11px system-ui, sans-serif';
-    cx2.fillStyle = '#c7e4ff';
-    cx2.fillText(hud.speedTxt, 30 - plate, 1, 48);
-    cx2.fillText(hud.distTxt, plate - 30, 1, 48);
-  }
-  cx2.scale(sp, sp);
-  cx2.font = '900 28px system-ui, sans-serif';
-  cx2.fillStyle = '#fff';
-  cx2.fillText(hud.scoreTxt, 0, 1, scoreW);
-  cx2.restore();
-  const row2 = HUD_ROW2;
-  const mw2 = 148;
-  // row 3: customer / request — quieter chrome so the 3D toy reads
+  const mw = 148, mh = 15, mx = VW / 2 - mw / 2, my = HUD_ROW2 + 2;
+  // measure the customer + request rows first: one plaque wraps every top row
+  let signR = null, reqR = null, rq = '', rMet = false, rPz = 0;
   if (G.route && !beauty) {
     cx2.font = SIGN_FONT;
     if (hud.signW < 0) {
@@ -2609,76 +2699,120 @@ function drawHUD() {
         hud.signW = textW(hud.signTxt);
       }
     }
-    const L = hudLayout(VW, hud.signW).sign;
-    roundChip(L.x, L.y, L.w, L.h, 10, '#12533f', 'rgba(233,255,241,0.8)', 1.5);
-    for (let i = 0; i < ROUTE.rep; i++) {
-      cx2.fillStyle = i < G.route.rep ? '#ff6a5e' : 'rgba(255,255,255,0.18)';
-      heart(L.x + 14 + i * 13, L.y + L.h / 2, 4.6);
-    }
-    cx2.textAlign = 'left';
-    cx2.fillStyle = G.route.phase === 'ride' ? '#ffffff' : '#ffd447';
-    cx2.fillText(hud.signTxt, L.x + SIGN_PAD, L.y + L.h / 2 - 1);
-    const routeProgress = clamp(1 - G.route.legLeft / Math.max(1, G.route.legLen), 0, 1);
-    const routeX = L.x + 4, routeW = L.w - 8, routeY = L.y + L.h - 5, routeH = 4;
-    cx2.fillStyle = 'rgba(5,28,24,0.78)';
-    rr(cx2, routeX, routeY, routeW, routeH, 2); cx2.fill();
-    cx2.fillStyle = G.route.legLeft <= 60 ? (SETTINGS.motion && Math.sin(G.t * 2) > 0 ? '#fff1b0' : '#ffd447') : '#63efb1';
-    rr(cx2, routeX, routeY, routeW * routeProgress, routeH, 2); cx2.fill();
-    const markerX = routeX + routeW * routeProgress;
-    cx2.fillStyle = '#fff7d0';
-    cx2.fillRect(markerX - 1, routeY - 1, 2, 6);
-    cx2.textAlign = 'center';
-    // request / fragile counter: keep when unmet or pulsing; quiet when met
-    const rq = requestText();
+    signR = hudLayout(VW, hud.signW).sign;
+    rq = requestText();
     if (rq) {
       cx2.font = REQ_FONT;
       const tw = textW(rq) + 46;
-      const R = hudLayout(VW, 0, tw).req;
-      const met = requestStatus(G.route.request).met;
-      const pz = G.route.reqPulse || 0, sc = 1 + 0.12 * pz * pz;
-      const critical = !met || pz > 0;
-      cx2.save();
-      cx2.translate(R.x + R.w / 2, R.y + R.h / 2); cx2.scale(sc, sc); cx2.translate(-(R.x + R.w / 2), -(R.y + R.h / 2));
-      cx2.globalAlpha = critical ? 1 : 0.96;
-      roundChip(R.x, R.y, R.w, R.h, 9,
-        met ? '#12533f' : '#142742',
-        pz > 0 ? '#ffd447' : critical ? 'rgba(255,255,255,0.42)' : null, critical ? 2 : 0);
-      cx2.fillStyle = met ? '#62f0b1' : '#ffcd53';
-      rr(cx2, R.x + 3, R.y + 3, 44, R.h - 6, 6); cx2.fill();
-      cx2.fillStyle = '#142742';
-      cx2.fillText('×' + reqBonus(G.route.request), R.x + 25, R.y + R.h / 2 + 1, 40);
-      cx2.fillStyle = met ? 'rgba(234,255,242,0.95)' : '#ffe9a8';
-      cx2.fillText(rq, R.x + R.w / 2 + 23, R.y + R.h / 2 + 1, R.w - 62);
-      cx2.restore();
+      reqR = hudLayout(VW, 0, tw).req;
+      rMet = requestStatus(G.route.request).met;
+      rPz = G.route.reqPulse || 0;
     }
   }
-  // tilt meter (balance) — keep readable
-  const mw = mw2, mh = 15, mx = VW / 2 - mw2 / 2, my = row2 + 2;
-  roundChip(mx - 4, my - 4, mw + 8, mh + 8, 10, 'rgba(16,28,48,0.72)', '#ffd447');
+  /* ONE top console: score, tilt, customer and request share a single cabinet
+   * plaque, segmented by hairlines — not a stack of four floating chips */
+  let x0 = VW / 2 - plate, x1 = VW / 2 + plate, y1 = mTop + 44;
+  x0 = Math.min(x0, mx - 4); x1 = Math.max(x1, mx + mw + 4);
+  if (signR) { x0 = Math.min(x0, signR.x); x1 = Math.max(x1, signR.x + signR.w); y1 = Math.max(y1, signR.y + signR.h); }
+  if (reqR) { x0 = Math.min(x0, reqR.x); x1 = Math.max(x1, reqR.x + reqR.w); y1 = Math.max(y1, reqR.y + reqR.h); }
+  /* minimal glass console: one soft blurred container — no rim, frame or rules.
+   * The background itself is #hudGlass (CSS backdrop blur under this canvas). */
+  const panelX = Math.max(2, x0 - 4);
+  const panelW = Math.min(VW - 2, x1 + 4) - panelX;
+  const panelY = mTop - 3;
+  const panelH = y1 + 4 - panelY;
+  syncHudGlass(!beauty, panelX, panelY, panelW, panelH);
+  cx2.save();
+  cx2.translate(VW / 2, mTop + 22);
+  if (stats) {
+    cx2.font = 'italic 900 11px system-ui, sans-serif';
+    cx2.fillStyle = '#c7e4ff';
+    cx2.fillText(hud.speedTxt, 30 - plate, 1, 48);
+    /* the sign row already carries metres-to-stop: a second bare `m` number
+     * meant something different, so the plate names the stop instead */
+    cx2.fillStyle = '#ffd447';
+    cx2.fillText('STOP ' + (G.route ? G.route.stop : 1), plate - 30, 1, 48);
+  }
+  cx2.scale(sp, sp);
+  cx2.font = 'italic 900 30px system-ui, sans-serif';
+  cx2.shadowColor = 'rgba(4,10,22,0.75)'; cx2.shadowOffsetY = 3;
+  cx2.fillStyle = '#ffffff';
+  cx2.fillText(hud.scoreTxt, 0, 1, scoreW);
+  cx2.restore();
+  // customer row: hearts + name & metres + leg progress, straight on the container
+  if (signR) {
+    const L = signR, hy = L.y + 10;
+    for (let i = 0; i < ROUTE.rep; i++) {
+      cx2.fillStyle = i < G.route.rep ? '#ff6a5e' : 'rgba(255,255,255,0.18)';
+      heart(panelX + 13 + i * 13, hy, 4.4);
+    }
+    cx2.textAlign = 'left';
+    cx2.font = SIGN_FONT;
+    cx2.fillStyle = G.route.phase === 'ride' ? '#ffffff' : '#ffd447';
+    const maxText = Math.max(40, panelX + panelW - 10 - (panelX + 52));
+    cx2.fillText(hud.signTxt, panelX + 52, hy, maxText);
+    const routeProgress = clamp(1 - G.route.legLeft / Math.max(1, G.route.legLen), 0, 1);
+    const routeX = panelX + 12, routeW = panelW - 24, routeY = L.y + L.h - 5, routeH = 3;
+    cx2.fillStyle = 'rgba(5,10,22,0.55)';
+    rr(cx2, routeX, routeY, routeW, routeH, 1.5); cx2.fill();
+    cx2.fillStyle = G.route.legLeft <= 60 ? (SETTINGS.motion && Math.sin(G.t * 2) > 0 ? '#fff1b0' : '#ffd447') : '#63efb1';
+    rr(cx2, routeX, routeY, routeW * routeProgress, routeH, 1.5); cx2.fill();
+    const markerX = routeX + routeW * routeProgress;
+    cx2.fillStyle = '#fff7d0';
+    cx2.fillRect(markerX - 1, routeY - 1, 2, 5);
+    cx2.textAlign = 'center';
+  }
+  // request row: gold bonus + what the customer wants, plain text on the container
+  if (reqR) {
+    const R = reqR;
+    const sc = 1 + 0.05 * rPz * rPz;
+    cx2.save();
+    cx2.translate(panelX + panelW / 2, R.y + R.h / 2); cx2.scale(sc, sc); cx2.translate(-(panelX + panelW / 2), -(R.y + R.h / 2));
+    cx2.globalAlpha = rMet && rPz <= 0 ? 0.9 : 1;
+    cx2.font = REQ_FONT;
+    cx2.fillStyle = rMet ? '#a9f5cf' : '#ffd447';
+    cx2.fillText('×' + reqBonus(G.route.request), panelX + 34, R.y + R.h / 2 + 1, 44);
+    const tx0 = panelX + 64, tx1 = panelX + panelW - 10;
+    cx2.fillStyle = rMet ? '#a9f5cf' : '#ffe9a8';
+    cx2.fillText(rq, (tx0 + tx1) / 2, R.y + R.h / 2, Math.max(30, tx1 - tx0));
+    cx2.restore();
+    cx2.textAlign = 'center';
+  }
+  // tilt meter — slim LED line with a small gold needle, no frame
   const half = mw / 2;
-  cx2.fillStyle = '#e04b3e'; cx2.fillRect(mx, my, mw, mh);
-  cx2.fillStyle = '#ffb03a'; cx2.fillRect(mx + half * 0.62, my, mw - half * 1.24, mh);
-  cx2.fillStyle = '#54d977'; cx2.fillRect(mx + half * 0.3, my, mw - half * 0.6, mh);
-  cx2.fillStyle = 'rgba(16,28,48,0.35)';
-  for (let i = 1; i < 8; i++) cx2.fillRect(mx + i * mw / 8, my, 1.5, mh);
+  rr(cx2, mx, my, mw, mh, 7);
+  cx2.fillStyle = 'rgba(6,14,28,0.55)'; cx2.fill();
+  const SEG = 12, gap = 2, sw = (mw - gap * (SEG - 1)) / SEG;
+  for (let i = 0; i < SEG; i++) {
+    const au = Math.abs((i + 0.5) / SEG - 0.5) * 2; // 0 centre .. 1 edge
+    const col = au > 0.66 ? '#e8564a' : au > 0.34 ? '#ffb03a' : '#54d977';
+    const sx = mx + i * (sw + gap);
+    rr(cx2, sx, my + 1.5, sw, mh - 3, 3);
+    cx2.fillStyle = col; cx2.fill();
+  }
   const tilt = tiltRatio();
-  const nx = mx + half + clamp(tilt, -1, 1) * half;
+  const nx = mx + half + clamp(tilt, -1, 1) * (half - 2);
   const danger = Math.abs(tilt) > 0.72;
-  cx2.fillStyle = '#142742';
-  cx2.fillRect(mx + half - 1, my - 3, 2, mh + 6);
-  roundChip(nx - 4, my - 4, 8, mh + 8, 4, '#fff', '#142742', 2);
+  cx2.fillStyle = 'rgba(8,18,34,0.8)';
+  cx2.fillRect(mx + half - 1, my - 1, 2, mh + 2);
+  rr(cx2, nx - 2.5, my - 3, 5, mh + 6, 2.5);
+  cx2.fillStyle = '#ffd447'; cx2.fill();
+  cx2.strokeStyle = 'rgba(8,19,38,0.85)'; cx2.lineWidth = 1.5; cx2.stroke();
   if (danger) {
-    const x = tilt > 0 ? mx + mw + 23 : mx - 23;
-    roundChip(x - 13, my - 5, 26, 26, 8, '#ac2b28', '#fff', 2);
-    cx2.font = '900 18px system-ui, sans-serif'; cx2.fillStyle = '#fff';
-    cx2.fillText(tilt > 0 ? '→' : '←', x, my + 8);
+    const ax = tilt > 0 ? Math.min(panelX + panelW - 10, mx + mw + 12) : Math.max(panelX + 10, mx - 12);
+    cx2.font = 'italic 900 15px system-ui, sans-serif'; cx2.fillStyle = '#ff8f7a';
+    cx2.fillText(tilt > 0 ? '→' : '←', ax, my + 7);
+    cx2.textAlign = 'center';
   }
   if (beauty) return;
-  // NEXT preview — softer chrome
+  // NEXT preview tile
   const nxr = VW - SAFE_R - 62, nyr = mTop;
-  roundChip(nxr, nyr, 62, 62, 14, '#142742', '#ffbf39', 2);
-  cx2.font = '900 10px system-ui, sans-serif';
-  cx2.fillStyle = 'rgba(255,212,71,0.75)'; cx2.fillText('NEXT', nxr + 31, nyr + 10);
+  roundChip(nxr, nyr, 62, 62, 14, '#142742', '#ffbf39', 3);
+  rr(cx2, nxr + 4, nyr + 4, 54, 54, 11);
+  cx2.strokeStyle = 'rgba(255,255,255,0.10)'; cx2.lineWidth = 1.5; cx2.stroke();
+  cx2.font = 'italic 900 10px system-ui, sans-serif';
+  cx2.fillStyle = '#ffd447'; cx2.fillText('NEXT', nxr + 31, nyr + 9);
+  cx2.fillStyle = 'rgba(255,212,71,0.45)'; cx2.fillRect(nxr + 19, nyr + 15, 24, 2);
   const pv = G.preview || G.hold || G.parcel;
   if (pv) {
     cx2.save();
@@ -2688,7 +2822,7 @@ function drawHUD() {
     drawParcelBody(cx2, pv.type, false);
     cx2.restore();
   } else {
-    cx2.font = '900 15px system-ui, sans-serif';
+    cx2.font = 'italic 900 15px system-ui, sans-serif';
     cx2.fillStyle = '#9fb6d8';
     cx2.fillText('…', nxr + 31, nyr + 40);
   }
@@ -2700,9 +2834,9 @@ function drawHUD() {
     if (cs.vis) {
       const pu = 0.7 + 0.3 * Math.sin(G.t * 7);
       cx2.globalAlpha = pu;
-      roundChip(cs.x - 46, cs.y - 11, 92, 24, 11, 'rgba(12,52,74,0.92)', '#9fe8ff');
-      cx2.font = '900 12px system-ui, sans-serif';
-      cx2.fillStyle = '#d5f4ff';
+      roundChip(cs.x - 46, cs.y - 11, 92, 24, 11, '#12507a', '#9fe8ff', 2.5);
+      cx2.font = 'italic 900 12px system-ui, sans-serif';
+      cx2.fillStyle = '#e2f7ff';
       cx2.fillText('❄ DEFUSE', cs.x, cs.y + 1);
       cx2.globalAlpha = 1;
     }
@@ -2710,26 +2844,30 @@ function drawHUD() {
   const cl = carryLabel();
   const bot = VH - SAFE_B;
   if (showStackChip()) {
-    roundChip(SAFE_L, bot - 58, 108, 44, 12, '#142742', '#ffbf39', 2);
+    roundChip(SAFE_L, bot - 58, 108, 44, 12, '#142742', '#ffbf39', 3, 3);
     const baseY = bot - (cl ? 44 : 36);
-    cx2.font = '900 14px system-ui, sans-serif';
-    cx2.fillStyle = 'rgba(255,255,255,0.9)'; cx2.textAlign = 'left';
+    cx2.font = 'italic 900 12px system-ui, sans-serif';
+    cx2.fillStyle = '#c7e4ff'; cx2.textAlign = 'left';
     cx2.fillText('STACK', SAFE_L + 10, baseY);
-    cx2.textAlign = 'right'; cx2.fillStyle = 'rgba(255,212,71,0.85)';
+    cx2.font = 'italic 900 18px system-ui, sans-serif';
+    cx2.textAlign = 'right'; cx2.fillStyle = '#ffd447';
     const short = G.stack.length < ROUTE.minCrates;
     cx2.fillText(short ? G.stack.length + '/' + ROUTE.minCrates : hud.stackTxt, SAFE_L + 98, baseY);
     cx2.textAlign = 'center';
     if (cl) {
-      cx2.font = '900 11px system-ui, sans-serif';
+      cx2.font = 'italic 800 11px system-ui, sans-serif';
+      cx2.fillStyle = '#ffd447';
       cx2.fillText(cl, SAFE_L + 54, bot - 26, 98);
     }
     const toss = tossRect();
     if (toss) {
       const free = freeToss(G.parcel?.type);
       const active = free || G.refuseLeft > 0;
-      roundChip(toss.x, toss.y, toss.w, toss.h, 12, free ? '#55edb0' : active ? '#ffcb52' : '#142742', '#142742', 3);
-      cx2.font = '900 15px system-ui, sans-serif';
-      cx2.fillStyle = active ? '#142742' : '#ffad99';
+      roundChip(toss.x, toss.y, toss.w, toss.h, 12,
+        free ? '#2fbf83' : active ? '#ffcb52' : '#2a4a76',
+        free ? '#c9ffe4' : active ? '#ffe9b0' : '#4f74a5', 2.5, 4);
+      cx2.font = 'italic 900 16px system-ui, sans-serif';
+      cx2.fillStyle = active ? '#142742' : '#c7e4ff';
       cx2.fillText('↓ TOSS ' + (free ? 'FREE' : G.refuseLeft), toss.x + toss.w / 2, bot - 36, 96);
     }
   }
@@ -2753,18 +2891,36 @@ function drawChoice() {
   const r = G.route;
   if (!r || r.phase !== 'choose' || G.over) return;
   const L = chooseLayout(VW, VH);
-  const btn = (q, fill, edge, l1, l2) => {
-    roundChip(q.x, q.y, q.w, q.h, 16, fill, edge);
-    cx2.fillStyle = '#fff'; cx2.textAlign = 'center';
-    cx2.font = '900 17px system-ui, sans-serif'; cx2.fillText(l1, q.x + q.w / 2, q.y + 22, q.w - 12);
-    cx2.font = '800 12px system-ui, sans-serif'; cx2.fillText(l2, q.x + q.w / 2, q.y + 41, q.w - 12);
-  };
-  btn(L.deliver, 'rgba(22,104,64,0.95)', '#e9fff1', 'DELIVER +' + deliverPreview(), deliverSub());
-  if (canCarry()) btn(L.cont, 'rgba(150,72,10,0.95)', '#ffe2b8', 'CONTINUE', continueSub());
-  else btn(L.cont, 'rgba(60,66,80,0.85)', 'rgba(255,255,255,0.35)', 'MAX CARRY', '×' + fmtMult(carryMult(r.carry)) + ' REACHED');
   const left = clamp(1 - r.t / ROUTE.chooseT, 0, 1);
-  cx2.fillStyle = 'rgba(0,0,0,0.35)'; rr(cx2, L.bar.x, L.bar.y, L.bar.w, L.bar.h, 3); cx2.fill();
-  cx2.fillStyle = '#e9fff1'; rr(cx2, L.bar.x, L.bar.y, L.bar.w * left, L.bar.h, 3); cx2.fill();
+  const urgent = left <= 0.34; // last second: the bar tints so no tap = DELIVER is visible
+  const btn = (q, fill, edge, l1, l2) => {
+    roundChip(q.x, q.y, q.w, q.h, 16, fill, edge, 3, 5);
+    cx2.textAlign = 'center';
+    cx2.save();
+    cx2.lineJoin = 'round';
+    cx2.font = 'italic 900 18px system-ui, sans-serif';
+    cx2.strokeStyle = 'rgba(6,16,28,0.55)'; cx2.lineWidth = 4;
+    cx2.strokeText(l1, q.x + q.w / 2, q.y + 22, q.w - 12);
+    cx2.fillStyle = '#ffffff'; cx2.fillText(l1, q.x + q.w / 2, q.y + 22, q.w - 12);
+    cx2.font = '800 12px system-ui, sans-serif';
+    cx2.strokeText(l2, q.x + q.w / 2, q.y + 41, q.w - 12);
+    cx2.fillStyle = 'rgba(255,255,255,0.95)'; cx2.fillText(l2, q.x + q.w / 2, q.y + 41, q.w - 12);
+    cx2.restore();
+  };
+  btn(L.deliver, '#1a7a52', urgent ? '#ffd447' : '#a9f5cf', 'DELIVER +' + deliverPreview(), deliverSub());
+  if (canCarry()) btn(L.cont, '#a3570f', '#ffe2b8', 'CONTINUE', continueSub());
+  else btn(L.cont, '#4b5568', 'rgba(255,255,255,0.35)', 'MAX CARRY', '×' + fmtMult(carryMult(r.carry)) + ' REACHED');
+  cx2.fillStyle = 'rgba(4,12,24,0.55)'; rr(cx2, L.bar.x, L.bar.y, L.bar.w, L.bar.h, 3); cx2.fill();
+  cx2.fillStyle = urgent ? '#ffd447' : '#a9f5cf'; rr(cx2, L.bar.x, L.bar.y, L.bar.w * left, L.bar.h, 3); cx2.fill();
+  /* name the countdown: no tap in 3 s delivers, and the rule now says so too */
+  const secs = Math.max(1, Math.ceil(ROUTE.chooseT - r.t));
+  const label = 'AUTO DELIVER ' + secs + '…';
+  cx2.font = 'italic 800 10px system-ui, sans-serif';
+  const lw = textW(label);
+  const lx = L.deliver.x + L.deliver.w / 2, ly = L.deliver.y + L.deliver.h + 10;
+  roundChip(lx - lw / 2 - 8, ly - 8, lw + 16, 17, 8, '#142742', urgent ? '#ffd447' : 'rgba(233,255,241,0.45)', 1.5, 1);
+  cx2.fillStyle = urgent ? '#ffd447' : '#e9fff1';
+  cx2.fillText(label, lx, ly, lw);
 }
 
 function drawMultRing(x, y, R) {
@@ -2774,24 +2930,31 @@ function drawMultRing(x, y, R) {
   cx2.translate(x, y);
   const ps = 1 + 0.24 * G.ringPulse;
   cx2.scale(ps, ps);
-  cx2.fillStyle = '#142742';
-  cx2.beginPath(); cx2.arc(0, 0, R, 0, TAU); cx2.fill();
-  cx2.strokeStyle = 'rgba(255,212,71,0.45)'; cx2.lineWidth = 2;
-  cx2.beginPath(); cx2.arc(0, 0, R, 0, TAU); cx2.stroke();
+  // cabinet dial: dark keyline, bevelled navy face, gold rim
+  cx2.beginPath(); cx2.arc(0, 0, R + 1.5, 0, TAU);
+  cx2.fillStyle = '#081326'; cx2.fill();
+  cx2.beginPath(); cx2.arc(0, 0, R, 0, TAU);
+  const dg = cx2.createLinearGradient(0, -R, 0, R);
+  dg.addColorStop(0, '#2b4a74'); dg.addColorStop(1, '#0f1f36');
+  cx2.fillStyle = dg; cx2.fill();
+  cx2.strokeStyle = '#ffbf39'; cx2.lineWidth = 2.5;
+  cx2.beginPath(); cx2.arc(0, 0, R - 1, 0, TAU); cx2.stroke();
   if (prog > 0) {
-    cx2.strokeStyle = '#4ee3a5'; cx2.lineWidth = 4;
-    cx2.beginPath(); cx2.arc(0, 0, R - 5, -Math.PI / 2, -Math.PI / 2 + prog * TAU); cx2.stroke();
+    cx2.strokeStyle = '#4ee3a5'; cx2.lineWidth = 4.5; cx2.lineCap = 'round';
+    cx2.beginPath(); cx2.arc(0, 0, R - 6, -Math.PI / 2, -Math.PI / 2 + prog * TAU); cx2.stroke();
+    cx2.lineCap = 'butt';
   }
-  cx2.font = '900 15px system-ui, sans-serif';
-  cx2.fillStyle = 'rgba(255,212,71,0.85)';
-  cx2.fillText('×' + mult, 0, 1);
-  cx2.restore();
+  cx2.textAlign = 'center'; cx2.textBaseline = 'middle';
+  cx2.font = 'italic 900 16px system-ui, sans-serif';
+  cx2.fillStyle = '#ffd447';
+  cx2.fillText('×' + mult, 0, G.combo >= 2 ? -4 : 1);
   if (G.combo >= 2) {
-    cx2.font = '900 10px system-ui, sans-serif';
-    roundChip(x - 31, y + R + 4, 62, 18, 7, '#142742');
-    cx2.fillStyle = '#fff';
-    cx2.fillText('COMBO ' + G.combo, x, y + R + 13, 56);
+    /* the count rides inside the ring — one element, not a second chip */
+    cx2.font = 'italic 900 9px system-ui, sans-serif';
+    cx2.fillStyle = 'rgba(255,255,255,0.9)';
+    cx2.fillText(String(G.combo), 0, 11, R - 6);
   }
+  cx2.restore();
 }
 
 /* ROUTE altitude gauge: height read while the tower renders compressed.
@@ -2802,8 +2965,8 @@ function drawRoute() {
   const eff = G.rival ? rivalEff() : 0;
   const maxF = Math.max(24, G.stack.length + 3, eff + 3);
   const yF = n => gy + gh - clamp(n / maxF, 0, 1) * gh;
-  /* quiet altitude rail — markers stay, chrome fades so the street reads */
-  roundChip(gx, gy, gw, gh, 8, 'rgba(16,28,48,0.34)', 'rgba(255,212,71,0.28)', 1.5);
+  /* altitude rail — markers stay, chrome stays quiet so the street reads */
+  roundChip(gx, gy, gw, gh, 8, 'rgba(13,27,49,0.66)', 'rgba(255,212,71,0.55)', 2, 0);
   /* inverse of the depth curve in update(): depth = ((stack - 12) / 20) ^ 1.25 */
   const tierN = d => 12 + 20 * Math.pow(d, 1 / 1.25);
   const nCloud = tierN(0.2), nSpace = tierN(0.62);
@@ -2814,11 +2977,11 @@ function drawRoute() {
   band(0, nCloud, 'rgba(84,217,119,0.16)');
   band(nCloud, nSpace, 'rgba(126,196,255,0.16)');
   band(nSpace, 1e6, 'rgba(140,110,230,0.16)');
-  cx2.font = '800 10px system-ui, sans-serif';
+  cx2.font = 'italic 800 10px system-ui, sans-serif';
   cx2.textAlign = 'center';
   for (let t = 10; t <= maxF; t += 10) {
     const ty = yF(t);
-    roundChip(gx - 2, ty - 7, gw + 4, 14, 4, '#142742');
+    roundChip(gx - 4, ty - 8, gw + 8, 16, 4, '#142742', 'rgba(255,212,71,0.6)', 1.2, 0);
     cx2.fillStyle = '#fff';
     cx2.fillText(String(t), gx + gw / 2, ty, gw);
   }
@@ -2845,13 +3008,13 @@ function drawRoute() {
   cx2.fillRect(gx - 1, py - 3, 8, 7);
   cx2.fillStyle = 'rgba(255,255,255,0.7)';
   cx2.fillRect(gx + 1.5, py - 3, 2.5, 7);
-  cx2.font = '900 10px system-ui, sans-serif';
-  roundChip(gx - 2, gy + gh + 6, 42, 17, 7, 'rgba(14,24,42,0.55)', 'rgba(255,212,71,0.5)', 1.2);
-  cx2.fillStyle = 'rgba(255,212,71,0.85)';
+  cx2.font = 'italic 900 10px system-ui, sans-serif';
+  roundChip(gx - 2, gy + gh + 6, 42, 17, 7, '#142742', 'rgba(255,212,71,0.65)', 1.5, 1);
+  cx2.fillStyle = '#ffd447';
   cx2.fillText('ROUTE', gx + 18, gy + gh + 14);
   if (G.passFlash > 0) {
-    cx2.font = '900 11px system-ui, sans-serif';
-    roundChip(gx - 3, gy - 24, 42, 19, 9, 'rgba(14,24,42,0.85)', '#ffd447');
+    cx2.font = 'italic 900 11px system-ui, sans-serif';
+    roundChip(gx - 3, gy - 24, 42, 19, 9, '#142742', '#ffd447', 2, 1);
     cx2.fillStyle = '#ffd447';
     cx2.fillText('PASS!', gx + 18, gy - 14);
   }
@@ -2866,7 +3029,7 @@ function bannerYs(hasHint) {
  * the bike, clear of the claw's swing, the route gauge, the banners and the
  * STACK chip (bottom left); it waits while the deliver/continue buttons are up */
 const SEAL_COL = ['#ffd447', '#d98a4a', '#cfd8e6', '#ffd447'];
-const BADGE_FONT = '900 12px system-ui, sans-serif';
+const BADGE_FONT = 'italic 900 12px system-ui, sans-serif';
 function badgeToastRect(vw, textW) {
   const h = 40, y = VH - SAFE_B - 56, minX = SAFE_L + 114 + 10; // right of the STACK chip
   const w = Math.min(textW + 46, vw - SAFE_R - minX);
@@ -2882,7 +3045,7 @@ function drawBadgeToast() {
   const top = b.tierTxt ? 'NEW BADGE · ' + b.tierTxt : 'NEW BADGE';
   cx2.font = BADGE_FONT;
   const nameWidth = textW(b.name || b.txt);
-  cx2.font = '800 10px system-ui, sans-serif';
+  cx2.font = 'italic 800 10px system-ui, sans-serif';
   const L = badgeToastRect(VW, Math.max(nameWidth, textW(top)));
   cx2.font = BADGE_FONT;
   let txt = b.name || b.txt;
@@ -2890,14 +3053,15 @@ function drawBadgeToast() {
   cx2.save();
   cx2.globalAlpha = a;
   cx2.translate(L.x + slide * (L.w + 16), L.y);
-  roundChip(0, 0, L.w, L.h, 12, 'rgba(14,24,42,0.95)', SEAL_COL[b.tier]);
+  roundChip(0, 0, L.w, L.h, 12, '#142742', SEAL_COL[b.tier], 2.5);
   cx2.fillStyle = SEAL_COL[b.tier];
   cx2.beginPath(); cx2.arc(20, L.h / 2, 13, 0, TAU); cx2.fill();
+  cx2.strokeStyle = '#081326'; cx2.lineWidth = 2; cx2.stroke();
   cx2.fillStyle = '#1a2233'; cx2.textAlign = 'center'; cx2.textBaseline = 'middle';
   cx2.font = '900 14px system-ui, sans-serif';
   cx2.fillText('★', 20, L.h / 2 + 1);
   cx2.textAlign = 'left';
-  cx2.font = '800 10px system-ui, sans-serif'; cx2.fillStyle = '#9fd4ff';
+  cx2.font = 'italic 800 10px system-ui, sans-serif'; cx2.fillStyle = '#9fd4ff';
   cx2.fillText(top, 40, 12, L.textMax);
   cx2.font = BADGE_FONT; cx2.fillStyle = '#ffffff';
   cx2.fillText(txt, 40, 27);
@@ -2905,29 +3069,37 @@ function drawBadgeToast() {
 }
 function drawBanners() {
   cx2.textAlign = 'center'; cx2.textBaseline = 'middle';
+  /* a parcel in flight owns the drop line: quiet the road banners to half
+   * so the corridor between the claw and the trailer stays readable */
+  const air = G.incoming > 0 || G.debris.some(d => d.kind === 'falling');
+  const dim = air ? 0.5 : 1;
   const banner = (b, y, size, loud) => {
     if (!b) return;
-    const a = clamp(b.t / 0.35, 0, 1) * (loud ? 1 : 0.88);
+    const a = clamp(b.t / 0.35, 0, 1) * (loud ? 1 : 0.88) * dim;
     const age = b.max - b.t;
     const sc = age < 0.15 ? 0.75 + (age / 0.15) * 0.25 : 1;
     cx2.globalAlpha = a;
     cx2.save();
     cx2.translate(VW / 2, y);
     cx2.scale(sc, sc);
-    cx2.font = '900 ' + size + 'px system-ui, sans-serif';
+    cx2.font = 'italic 900 ' + size + 'px system-ui, sans-serif';
     const w = Math.min(textW(b.txt), VW - SAFE_L - SAFE_R - 24);
     roundChip(-w / 2 - 11, -size * 0.85, w + 22, size * 1.65, 9, '#142742',
-      loud ? b.col : null, loud ? 2 : 0);
+      loud ? b.col : 'rgba(255,255,255,0.22)', loud ? 2.5 : 1.5);
     cx2.fillStyle = b.col;
     cx2.fillText(b.txt, 0, 1, w);
     cx2.restore();
     cx2.globalAlpha = 1;
   };
   const B = bannerYs(!!G.hint);
+  /* the choice buttons and the DELIVERED panel own their frames: the ARRIVING
+   * feed would land on the buttons, a stale feed on the results panel */
+  const ph = G.route && G.route.phase;
+  const feed = (ph === 'choose' || ph === 'done') ? null : G.feed;
   /* race / fail feeds stay a bit louder; teach hints quiet unless brand-new */
-  const feedLoud = !!(G.feed && /PASS|FAIL|ARRIV|CARRY|CHECKPOINT/.test(G.feed.txt));
+  const feedLoud = !!(feed && /PASS|FAIL|ARRIV|CARRY|CHECKPOINT/.test(feed.txt));
   const hintLoud = !!(G.hint && G.hint.t > (G.hint.max || 3) - 0.8);
-  banner(G.feed, B.feed, 16, feedLoud);
+  banner(feed, B.feed, 16, feedLoud);
   banner(G.hint, B.hint, 14, hintLoud);
 }
 
@@ -3172,6 +3344,25 @@ bindSetting('setMaster', 'input', v => AUDIO.setVolume('master', Number(v) / 100
 bindSetting('setMusic', 'input', v => AUDIO.setVolume('music', Number(v) / 100));
 bindSetting('setSfx', 'input', v => AUDIO.setVolume('sfx', Number(v) / 100));
 bindSetting('setMute', 'change', v => AUDIO.setMuted(!!v));
+/* RULES | SETTINGS tabs: one decision point per view instead of the old
+ * 9-control wall (8 settings + RESUME beside 7 rule paragraphs) */
+function menuTab(which) {
+  const rules = which === 'rules';
+  const set = (id, on) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.toggle('on', on);
+    el.setAttribute('aria-selected', on ? 'true' : 'false');
+  };
+  set('tabRules', rules); set('tabSettings', !rules);
+  const rs = document.getElementById('rulesSec'), ss = document.getElementById('settingsSec');
+  if (rs) rs.hidden = !rules;
+  if (ss) ss.hidden = rules;
+}
+for (const [id, which] of [['tabRules', 'rules'], ['tabSettings', 'settings']]) {
+  const el = document.getElementById(id);
+  if (el && el.addEventListener) el.addEventListener('click', e => { if (e && e.stopPropagation) e.stopPropagation(); menuTab(which); });
+}
 muteBtn.addEventListener('click', () => { firstGesture(); AUDIO.setMuted(!AUDIO.muted); });
 if (pauseBtn) pauseBtn.addEventListener('click', e => { if (e && e.stopPropagation) e.stopPropagation(); openMenu(); });
 if (resumeBtn) resumeBtn.addEventListener('click', e => { if (e && e.stopPropagation) e.stopPropagation(); closeMenu(); });
@@ -3296,6 +3487,7 @@ function frame(now) {
   }
   drawTints();
   if (G.running) { drawHUD(); drawBirdWarn(); drawSlopeWarn(); drawClosePanel(); }
+  else syncHudGlass(false);
 
   requestAnimationFrame(frame);
 }
