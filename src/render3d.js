@@ -995,6 +995,80 @@ window.R3D = (function () {
   const PED_S = 3.6, CAR_S = 2.95, TRUCK_S = 3.15;
   /* buildings: a storey is ~3 m; rows sit back so 2-4 floors leave sky above */
   const STOREY = 200, MID_Z = -1250, FAR_Z = -2100, FAR2_Z = -2800;
+
+  /* ---------------------------- pedestrians ----------------------------
+   * One GLB, packed by tools/build-pedestrians.mjs: a skinned, vertex-coloured
+   * mesh per character with a walk (or run) clip. Models face -z, in metres.
+   * The first 6 walk the front row, the rest the back row. The rival's crew
+   * comes from the same file. */
+  const PED_URL = 'assets/pedestrians.glb';
+  const PED_M = 97;            // world units per metre: the shortest adult still shows a face over the parked cars
+  const PED_CAST = [
+    { id: 'office-worker' }, { id: 'baker' }, { id: 'kid-balloon' }, { id: 'gardener' }, { id: 'hipster' }, { id: 'granny' },
+    { id: 'tourist' }, { id: 'student' }, { id: 'jogger', clip: 'Run', pace: 2.5 }, { id: 'postwoman' }, { id: 'cat-lady' }, { id: 'sundress-girl' },
+  ];
+  /* the rival's crew on its tower: x on the roof, turn towards the camera */
+  const CREW_CAST = [
+    { id: 'foreman', clip: 'Idle', x: -30, yaw: -2.05 }, { id: 'builder', clip: 'Cheer', x: 4, yaw: -1.85 }, { id: 'electrician', clip: 'Cheer', x: 30, yaw: -2.2 },
+  ];
+  const CREW_M = 23.5;         // tower units per metre, before RIV_TENANT_S
+  function makeCrew(gltf, def, material) {
+    const root = gltf.scene.getObjectByName(def.id), mixer = new THREE.AnimationMixer(root);
+    mixer.clipAction(gltf.animations.find(a => a.name === def.id + ':' + def.clip)).play();
+    root.traverse(o => { if (o.isMesh) { o.material = material; o.castShadow = true; o.receiveShadow = true; } });
+    root.rotation.y = def.yaw - Math.PI / 2;
+    return { root, mixer, x: def.x };
+  }
+  /* ground covered by one clip cycle, in metres: twice the reach of a foot */
+  function pedStride(root, mixer, clip) {
+    let foot = null, lo = Infinity, hi = -Infinity;
+    root.traverse(o => { if (!foot && o.isBone && /LeftFoot/.test(o.name)) foot = o; });
+    const v = new THREE.Vector3();
+    for (let i = 0; i < 16; i++) {
+      mixer.setTime(i / 16 * clip.duration);
+      root.updateMatrixWorld(true);
+      foot.getWorldPosition(v);
+      lo = Math.min(lo, v.z); hi = Math.max(hi, v.z);
+    }
+    return 2 * (hi - lo);
+  }
+  function makePed(gltf, def, i, material) {
+    const g = gltf.scene.getObjectByName(def.id);
+    const clip = gltf.animations.find(a => a.name === def.id + ':' + (def.clip || 'Walk'));
+    /* the head looks at the player: turned inside the clip, as the mixer owns the bone */
+    const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -0.42), q = new THREE.Quaternion();
+    for (const t of clip.tracks) {
+      if (!/Head(_\d+)?\.quaternion$/.test(t.name)) continue;
+      for (let k = 0; k < t.values.length; k += 4) q.fromArray(t.values, k).multiply(turn).toArray(t.values, k);
+    }
+    const mixer = new THREE.AnimationMixer(g);
+    const act = mixer.clipAction(clip); act.play();
+    const p = SIM.world.PEDS[i % SIM.world.PEDS.length];
+    const speed = p.sp * (PED_S / 1.12) * (def.pace || 1);
+    /* cadence matches the ground covered, with a floor: true to scale, the slowest
+     * strolls look like slow motion, and faster walkers would outrun the bike */
+    act.timeScale = Math.max(0.7, speed * clip.duration / (pedStride(g, mixer, clip) * PED_M));
+    g.traverse(o => { if (o.isMesh) { o.material = material; o.castShadow = true; o.receiveShadow = true; } });
+    g.scale.setScalar(PED_M);
+    g.rotation.y = -Math.PI / 2 - 0.38 - (i % 3) * 0.09;   // walking +x, turned slightly to camera
+    g.position.z = i < 6 ? -650 : -700;
+    Object.assign(g.userData, { mixer, speed, x0: p.x + i * 97, ph: p.ph });
+    return g;
+  }
+  function loadPedestrians() {
+    if (typeof THREE.GLTFLoader !== 'function') { console.warn('R3D: GLTFLoader missing — no pedestrians'); return; }
+    new THREE.GLTFLoader().load(PED_URL, (gltf) => {
+      const material = new THREE.MeshLambertMaterial({ vertexColors: true });
+      const peds = PED_CAST.map((def, i) => makePed(gltf, def, i, material));
+      for (const g of peds) { cityG.add(g); worldG.userData.peds.push(g); }
+      for (const def of CREW_CAST) {
+        const tn = makeCrew(gltf, def, material);
+        rivalG.add(tn.root); rivalTenants.push(tn);
+      }
+      ppScan();   // they arrive after init: bend them with the road too
+    }, undefined, (err) => console.warn('R3D: pedestrians failed to load', err));
+  }
+
   function buildWorld() {
     worldG = new THREE.Group(); scene.add(worldG);
     cityG = new THREE.Group(); worldG.add(cityG);
@@ -1207,45 +1281,9 @@ window.R3D = (function () {
       cityG.add(g);
       worldG.userData.nearStrip.push(g);
     }
-    /* pedestrians: rounded toy figures matching the rider (sphere head, hair
-     * dome, capsule torso); limbs pivot at hip/shoulder for the walk + wave */
+    /* pedestrians: walkers from pedestrians.glb, added when it loads */
     worldG.userData.peds = [];
-    const pedCols = ['#e05548', '#4a6fd0', '#f0a63c', '#54b86a', '#c9a0f5', '#e05548', '#7fc4ff', '#f0b23e', '#8fd07c', '#e05548', '#4a6fd0', '#c9a0f5'];
-    const hairCols = ['#3a2414', '#e8c26a', '#26201a', '#8a4a22', '#3a2414', '#f2f2f2'];
-    const limb = (geoM, sx, sy, len, x, y) => {
-      const pivot = new THREE.Group(); pivot.position.set(x, y, 0);
-      pivot.add(piece(cylGeo, geoM, sx, len, sy, 0, -len / 2, 0));
-      return pivot;
-    };
-    for (let i = 0; i < 12; i++) {
-      const g = new THREE.Group();
-      const col = mat(pedCols[i]), skin = mat('#f2b98c'), pants = mat('#3a4356');
-      const legL = limb(pants, 1.9, 2.1, 10, -2.6, 10); g.add(legL);
-      legL.add(piece(sphGeo, mat('#26201a'), 2.2, 1.4, 3, 0, -10, 0.8));
-      const legR = limb(pants, 1.9, 2.1, 10, 2.6, 10); g.add(legR);
-      legR.add(piece(sphGeo, mat('#26201a'), 2.2, 1.4, 3, 0, -10, 0.8));
-      const body = piece(cylGeo, col, 5, 11, 3.8, 0, 16, 0); body.castShadow = true; g.add(body);
-      g.add(piece(sphGeo, col, 5, 2.2, 3.8, 0, 21.5, 0));
-      g.add(piece(sphGeo, pants, 5, 2, 3.8, 0, 10.6, 0));
-      g.add(piece(sphGeo, skin, 4.4, 4.4, 4.4, 0, 27, 0));
-      g.add(piece(sphGeo, mat(hairCols[i % hairCols.length]), 4.7, 2.8, 4.7, 0, 29, -0.4));
-      const armL = limb(col, 1.5, 1.5, 9.5, -6.4, 21); g.add(armL);
-      armL.add(piece(sphGeo, skin, 1.7, 1.7, 1.7, 0, -9.8, 0));
-      let armR = limb(col, 1.5, 1.5, 9.5, 6.4, 21);
-      armR.add(piece(sphGeo, skin, 1.7, 1.7, 1.7, 0, -9.8, 0));
-      if (i === 2) {
-        /* the wave drives rotation.z around -2.1 rad; pre-turn the arm so that lands up-and-out */
-        const wave = new THREE.Group(); wave.position.copy(armR.position);
-        armR.position.set(0, 0, 0); armR.rotation.z = 4.2; wave.add(armR); armR = wave;
-      }
-      g.add(armR);
-      g.userData.waveArm = i === 2 ? armR : null;
-      g.userData.legs = [legL, legR];
-      g.scale.setScalar(PED_S);
-      g.position.z = i < 6 ? -650 : -700;
-      cityG.add(g);
-      worldG.userData.peds.push(g);
-    }
+    loadPedestrians();
 
     /* mid skyline: punchy face vs side + 3D facade relief + toy roof details */
     worldG.userData.mids = [];
@@ -1464,29 +1502,82 @@ window.R3D = (function () {
     worldG.userData.birds = [];
     for (let i = 0; i < 3; i++) {
       const g = new THREE.Group();
-      const wl = new THREE.Mesh(boxGeo, mat('#33465e')); wl.scale.set(9, 1.4, 1.4); wl.position.x = -4; g.add(wl);
-      const wr = wl.clone(); wr.position.x = 4; g.add(wr);
+      const dark = mat('#33465e'), dark2 = mat('#27384e');
+      g.add(piece(sphGeo, dark, 4.4, 1.7, 1.9, 0, 0, 0));                 // body
+      g.add(piece(sphGeo, dark2, 1.75, 1.7, 1.7, 3.9, 0.45, 0));         // head
+      const beak = piece(coneGeo, mat('#5f7694'), 0.55, 1.9, 0.55, 5.9, 0.3, 0);
+      beak.rotation.z = -Math.PI / 2; g.add(beak);                       // beak (+x = flight)
+      const wl = new THREE.Group(); wl.position.set(0.2, 0.6, 0.8); g.add(wl);
+      wl.add(piece(sphGeo, dark, 2.4, 0.55, 4.0, -0.4, 0, -1.7));
+      const wr = new THREE.Group(); wr.position.set(0.2, 0.6, -0.8); g.add(wr);
+      wr.add(piece(sphGeo, dark, 2.4, 0.55, 4.0, -0.4, 0, 1.7));
+      g.add(piece(sphGeo, dark2, 2.4, 0.9, 1.7, -4.0, 0.2, 0));          // tail
       g.userData.wl = wl; g.userData.wr = wr;
       g.position.z = -330; scene.add(g);
       worldG.userData.birds.push(g);
     }
-    /* the hazard bird (loop P4): much bigger than the sky birds, grey with an
-     * orange beak, flying in the tower's plane (z 0) at the top crate's height */
+    /* the hazard bird (loop P4): much bigger than the sky birds, a chunky grey
+     * cartoon gull with an orange beak, flying in the tower's plane (z 0) at
+     * the top crate's height. Faces -x (comes from the right, flies left). */
     {
       const g = new THREE.Group();
-      const grey = mat('#8f99a6'), light = mat('#c9d2dc'), beakM = mat('#ff9a2a'), eyeM = mat('#1b1f26');
-      const body = new THREE.Mesh(sphGeo, grey); body.scale.set(17, 9.5, 9.5); g.add(body);
-      const belly = new THREE.Mesh(sphGeo, light); belly.scale.set(12, 6, 8); belly.position.set(1, -3.5, 0); g.add(belly);
-      const head = new THREE.Mesh(sphGeo, grey); head.scale.set(7.5, 7.5, 7.5); head.position.set(-17, 4.5, 0); g.add(head);
-      const beak = new THREE.Mesh(boxGeo, beakM); beak.scale.set(8, 2.6, 3.6); beak.position.set(-27, 3.5, 0); beak.rotation.z = 0.12; g.add(beak);
-      for (const ez of [-4.2, 4.2]) { const e = new THREE.Mesh(sphGeo, eyeM); e.scale.setScalar(1.5); e.position.set(-21, 6.5, ez); g.add(e); }
-      const tail = new THREE.Mesh(boxGeo, grey); tail.scale.set(9, 2, 9); tail.position.set(17, 1.5, 0); tail.rotation.z = 0.3; g.add(tail);
+      const grey = mat('#8f99a6'), greyD = mat('#6b7582'), light = mat('#cdd5de'),
+        pale = mat('#eef2f7'), beakM = mat('#ff9a2a'), beakD = mat('#e07a12'),
+        eyeM = mat('#1b1f26'), white = mat('#fbfbf6');
+      /* chunky body with layered pale belly */
+      g.add(piece(sphGeo, grey, 17.2, 10.2, 10.2, 0, 0, 0));
+      g.add(piece(sphGeo, light, 12.4, 6.2, 8.4, -1.4, -3.5, 0));
+      g.add(piece(sphGeo, pale, 8.2, 4.2, 6.2, -3.2, -4.4, 0));
+      /* neck + round head + swept crest tuft */
+      g.add(piece(sphGeo, grey, 7.6, 7.3, 7.2, -14.6, 6.4, 0));
+      g.add(piece(sphGeo, grey, 5.2, 4.4, 5.4, -13.4, 3.8, 0));
+      g.add(piece(sphGeo, greyD, 2.2, 3.2, 1.6, -10.0, 12.2, 0));
+      g.add(piece(sphGeo, grey, 1.8, 2.6, 1.3, -8.2, 11.4, 0));
+      /* big cartoon eyes + angry brows on both sides */
+      for (const ez of [-3.4, 3.4]) {
+        g.add(piece(sphGeo, white, 2.5, 2.9, 1.5, -17.1, 8.1, ez));
+        g.add(piece(sphGeo, eyeM, 1.25, 1.45, 1.1, -18.2, 7.95, ez));
+        g.add(piece(sphGeo, white, 0.5, 0.55, 0.45, -18.85, 8.5, ez));
+        const brow = piece(boxGeo, greyD, 1.6, 1.15, 4.4, -17.5, 10.15, ez);
+        brow.rotation.x = -ez * 0.1; brow.rotation.z = -0.25; g.add(brow);
+      }
+      /* two-part open beak (tip reaches x ≈ -31, matching BIRD_REACH) */
+      const beakU = piece(coneGeo, beakM, 3.3, 14.0, 3.5, -24.0, 5.7, 0);
+      beakU.rotation.z = Math.PI / 2 + 0.06; g.add(beakU);
+      const beakL = piece(coneGeo, beakD, 2.3, 10.0, 2.6, -22.0, 2.1, 0);
+      beakL.rotation.z = Math.PI / 2 - 0.14; g.add(beakL);
+      /* tucked orange feet (perched birds stand on them) */
+      for (const fz of [-2.6, 2.6]) {
+        g.add(piece(cylGeo, beakD, 0.85, 3.2, 0.85, -0.5, -7.0, fz));
+        g.add(piece(sphGeo, beakM, 1.7, 0.65, 1.5, -1.4, -8.6, fz));
+      }
+      /* swept, feathered wings — each pivots at the shoulder, folds when perched */
       const wings = [];
       for (const sz of [-1, 1]) {
-        const piv = new THREE.Group(); piv.position.set(0, 4, sz * 6);
-        const w = new THREE.Mesh(boxGeo, light); w.scale.set(16, 1.8, 26); w.position.set(1, 0, sz * 13);
-        piv.add(w); g.add(piv); wings.push(piv);
+        const piv = new THREE.Group(); piv.position.set(0.5, 4.0, sz * 3.6);
+        piv.add(piece(sphGeo, light, 3.4, 2.6, 3.2, 0.2, 0, sz * 1.6));
+        piv.add(piece(sphGeo, light, 9.6, 2.1, 11.8, 1.0, 0, sz * 7.2));
+        const feats = [
+          [1.8, 0.0, 9.6, 5.2, 1.8, 8.6, grey, 0.10],
+          [4.2, -0.4, 12.8, 4.6, 1.5, 8.2, grey, 0.22],
+          [6.8, -0.8, 15.4, 3.8, 1.2, 6.8, greyD, 0.34],
+          [9.2, -1.1, 17.0, 2.8, 1.0, 4.6, greyD, 0.46],
+        ];
+        for (const [cx, cy, cz, sx, sy, sz2, fm, yaw] of feats) {
+          const f = piece(sphGeo, fm, sx, sy, sz2, cx, cy, sz * cz);
+          f.rotation.y = sz * yaw;
+          piv.add(f);
+        }
+        g.add(piv); wings.push(piv);
       }
+      /* fanned tail feathers */
+      const tail = new THREE.Group(); tail.position.set(14.5, 1.2, 0); g.add(tail);
+      tail.add(piece(sphGeo, greyD, 8.5, 1.9, 3.4, 3.5, 0, 0));
+      for (const sz of [-1, 1]) {
+        const tf = piece(sphGeo, grey, 7.4, 1.7, 3.0, 3.0, 0.3, sz * 3.4);
+        tf.rotation.y = sz * 0.42; tail.add(tf);
+      }
+      tail.add(piece(sphGeo, light, 4.8, 1.4, 2.6, 5.2, 0.6, 0));
       g.userData.wings = wings;
       const ice = iceBlock(0.5);
       ice.scale.set(62, 32, 66);
@@ -1583,9 +1674,22 @@ window.R3D = (function () {
     const canopy = new THREE.Mesh(new THREE.ConeGeometry(30, 20, 4), mat('#e8544a')); canopy.position.y = 16; canopy.rotation.y = Math.PI / 4; stationG.add(canopy);
     const pole = tube(22, 4, 0, 22, 22, 0, 1.6, mat('#54371b')); stationG.add(pole);
     stationG.add(at(ball(3, mat('#ff5a68', 'e')), 22, 24, 0));
-    const tp = new THREE.Group(); // tiny person at the station
-    const tb = new THREE.Mesh(boxGeo, mat('#f2b98c')); tb.scale.set(6, 9, 5); tb.position.y = 10; tp.add(tb);
-    tp.add(at(ball(3, mat('#f2b98c')), 0, 17, 0));
+    const tp = new THREE.Group(); // tiny astronaut waving from the station
+    const suitM = mat('#f4f6fa'), suitD = mat('#c7d2e4'), visorM = mat('#2b4a6e');
+    tp.add(piece(sphGeo, suitM, 4.2, 5.2, 3.8, 0, 9.4, 0));
+    tp.add(piece(boxGeo, suitM, 5.2, 6.2, 3.0, 0, 10.0, -3.2));
+    tp.add(piece(boxGeo, mat('#ff8a2a'), 3.2, 1.4, 2.4, 0, 10.6, -4.9));
+    tp.add(piece(sphGeo, suitM, 4.2, 4.2, 4.0, 0, 17.4, 0));
+    tp.add(piece(sphGeo, visorM, 3.1, 2.7, 1.8, 0, 17.6, 2.6));
+    tp.add(piece(sphGeo, mat('#8fd8ff'), 0.9, 0.7, 0.6, -1.2, 18.5, 4.0));
+    for (const lx of [-2.0, 2.0]) {
+      tp.add(piece(cylGeo, suitM, 1.35, 4.4, 1.35, lx, 3.0, 0));
+      tp.add(piece(sphGeo, suitD, 1.7, 1.2, 2.0, lx, 0.8, 0.4));
+    }
+    tp.add(tube(-3.8, 12.6, 0, -7.2, 16.2, 0, 1.15, suitM));
+    tp.add(piece(sphGeo, suitD, 1.5, 1.5, 1.5, -7.5, 16.8, 0));
+    tp.add(tube(3.8, 12.4, 0, 6.2, 9.6, 0.4, 1.15, suitM));
+    tp.add(piece(sphGeo, suitD, 1.5, 1.5, 1.5, 6.6, 9.0, 0.5));
     at(tp, 12, 5, 0); stationG.add(tp);
     stationG.visible = false; skyG.add(stationG);
   }
@@ -2256,6 +2360,7 @@ window.R3D = (function () {
   /* ------------------------------ rival ------------------------------- */
   const RIV_WX = 228;   // rival sits right of the rig, in a separate midground plane
   const RIV_Z = -560;
+  const RIV_TENANT_S = 1.85; // toy crew size on the roof (shrinks with compressed floors)
   function buildRival() {
     rivalG = new THREE.Group(); scene.add(rivalG);
     rivalShadow = new THREE.Mesh(new THREE.CircleGeometry(1, 20), new THREE.MeshBasicMaterial({ color: 0x0c121a, transparent: true, opacity: 0.62, depthWrite: false }));
@@ -2289,14 +2394,7 @@ window.R3D = (function () {
     }
     /* roof: closed crate lid + antenna flag */
     const par = new THREE.Mesh(boxGeo, mat('#c9801f')); par.scale.set(106, 8, 46); rivalG.add(par); rivalG.userData.par = par;
-    /* tenants */
-    const tcols = ['#f2b98c', '#8fd07c', '#7fc4ff'];
-    for (let i = 0; i < 3; i++) {
-      const g = new THREE.Group();
-      const b = new THREE.Mesh(boxGeo, mat(tcols[i])); b.scale.set(7, 10, 6); b.position.y = 9; g.add(b);
-      g.add(at(ball(3.4, mat('#f2c89c')), 0, 17, 0));
-      rivalG.add(g); rivalTenants.push(g);
-    }
+    /* the construction crew on the roof arrives with pedestrians.glb (CREW_CAST) */
     /* crane */
     const mast = tube(40, 0, 0, 40, 62, 0, 2.6, mat('#c9880f')); rivalG.add(mast); rivalCrane.mast = mast;
     const jib = new THREE.Mesh(boxGeo, mat('#c9880f')); jib.scale.set(78, 5, 5); jib.position.set(2, 62, 0); rivalG.add(jib); rivalCrane.jib = jib;
@@ -2773,13 +2871,15 @@ window.R3D = (function () {
     const topY = eff * fh;
     rivalG.userData.par.position.set(0, topY + 3, 0);
     rivalG.userData.par.scale.set(106, 8, 46);
+    const tS = RIV_TENANT_S * clamp(fh / RIV_FH, 0.32, 1);
     for (let i = 0; i < rivalTenants.length; i++) {
       const tn = rivalTenants[i];
       const on = i < 2 || r.count >= 6;
-      tn.visible = on && eff > 0;
-      if (tn.visible) {
-        tn.position.set([-30, 4, 30][i], topY + 7, 0);
-        tn.position.y += Math.sin(SIM.t * 3 + i * 2) * 1.2;
+      tn.root.visible = on && eff > 0;
+      if (tn.root.visible) {
+        tn.root.position.set(tn.x, topY + 7, 0);
+        tn.root.scale.setScalar(tS * CREW_M);
+        tn.mixer.setTime(SIM.t + i * 0.37);
       }
     }
     /* crane */
@@ -2984,7 +3084,7 @@ window.R3D = (function () {
       if (g.visible) {
         g.position.set(WX(b.x) + 20, 769 - b.y, -330);
         const fl2 = Math.sin(b.t * 12) * 0.5;
-        g.userData.wl.rotation.z = fl2; g.userData.wr.rotation.z = -fl2;
+        g.userData.wl.rotation.x = fl2; g.userData.wr.rotation.x = -fl2;
       }
     }
 
@@ -3030,17 +3130,11 @@ window.R3D = (function () {
       g.position.x = wrap(i * 62 + 12 - d, 1240) - 400;
       putBlob(g.position.x, g.position.z, 34, 24);
     }
-    /* stride grows with the figure, so walk speed scales too (no foot slide) */
-    const pedK = PED_S / 1.12;
-    for (let i = 0; i < worldG.userData.peds.length; i++) {
-      const p = SIM.world.PEDS[i % SIM.world.PEDS.length], g = worldG.userData.peds[i];
-      g.position.x = wrap(p.x + i * 97 + SIM.t * p.sp * pedK - d, 1980) - 780;
-      const step = SIM.t * 7 + p.ph;
-      g.userData.legs[0].rotation.z = Math.sin(step) * 0.45;
-      g.userData.legs[1].rotation.z = -Math.sin(step) * 0.45;
-      g.position.y = Math.abs(Math.sin(step)) * 1.2 * pedK;
-      if (g.userData.waveArm) g.userData.waveArm.rotation.z = -2.1 + Math.sin(SIM.t * 4) * 0.35;
-      putBlob(g.position.x, g.position.z, 9 * pedK, 6 * pedK);
+    for (const g of worldG.userData.peds) {
+      const u = g.userData;
+      g.position.x = wrap(u.x0 + SIM.t * u.speed - d, 1980) - 780;
+      u.mixer.setTime(SIM.t + u.ph);
+      putBlob(g.position.x, g.position.z, 32, 21);
     }
     for (const it of worldG.userData.mids) {
       it.g.position.x = wrap(it.x - d, 6970) - 2600;
@@ -3205,7 +3299,7 @@ window.R3D = (function () {
     hazBird.position.set(x, y, z);   // world = stackRoot space shifted by STACK_BASE
     hazBird.rotation.set(0, rotY, roll);
     const sitting = b.perched;                     // wings folded, a flap now and then
-    const fl = icy ? 0.2 : sitting ? (Math.sin(SIM.t * 3) > 0.92 ? Math.sin(SIM.t * 40) * 0.5 : -0.9)
+    const fl = icy ? 0.2 : sitting ? (Math.sin(SIM.t * 3) > 0.92 ? Math.sin(SIM.t * 40) * 0.5 : -0.72)
       : Math.sin(SIM.t * (b.hit && t >= 0 ? 30 : 16)) * 0.7;
     hazBird.userData.wings[0].rotation.x = fl; hazBird.userData.wings[1].rotation.x = -fl;
   }
