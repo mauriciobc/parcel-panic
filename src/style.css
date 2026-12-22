@@ -166,7 +166,7 @@ body.motion-off .panel, body.motion-off .cta { animation: none !important; }
 .rule span b { color: #ffd447; font-weight: 900; }
 .settings { display: grid; gap: 5px; margin-bottom: 14px; }
 .setrow { display: flex; align-items: center; gap: 10px; margin: 0; padding: 3px 4px; font: 900 12px system-ui, sans-serif; color: #cfe6ff; letter-spacing: 0.7px; }
-.setrow label { flex: 0 0 84px; }
+.setrow label { flex: 0 1 auto; min-width: 5.6em; max-width: 46%; line-height: 1.25; }
 /* game sliders: notched level track + chunky gold knob */
 .setrow input[type="range"] {
   -webkit-appearance: none; appearance: none;
@@ -229,6 +229,21 @@ body.motion-off .panel, body.motion-off .cta { animation: none !important; }
   box-shadow: inset 0 1px #fff4bb;
 }
 body.motion-off .sw input[type="checkbox"]::after { transition: none; }
+.langrow { margin-top: 4px; }
+.langpick { display: flex; gap: 8px; flex: 1 1 auto; }
+.langbtn {
+  flex: 1 1 auto; min-height: 36px; padding: 7px 10px 6px;
+  border-radius: 12px; border: 3px solid #18213a;
+  background: linear-gradient(#2a4a76, #172b49); color: #9fd4ff;
+  font: italic 900 12px system-ui, sans-serif; letter-spacing: 0.8px; cursor: pointer;
+  box-shadow: inset 0 2px rgba(255,255,255,0.16), 0 3px #0a1425;
+  touch-action: manipulation;
+}
+.langbtn[aria-pressed="true"] {
+  background: linear-gradient(#ffe776, #ffb221); color: #19233b;
+  box-shadow: inset 0 2px #fff4bb, 0 3px #dc5519;
+}
+.langbtn:active { transform: translateY(2px); }
 .menuPanel .cta { position: sticky; bottom: 0; }
 .menuPanel .cta, #retryCta { display: block; width: 100%; }
 @keyframes popin {
@@ -265,7 +280,11 @@ body.motion-off .sw input[type="checkbox"]::after { transition: none; }
   box-shadow: 0 2px 0 #050d1a;
 }
 .startControls { display: grid; justify-items: center; gap: 14px; margin-bottom: 1.5dvh; }
-.howto { font-size: clamp(12px, 3.5vw, 15px); white-space: nowrap; }
+.howto {
+  font-size: clamp(11px, 3.4vw, 15px); white-space: normal;
+  max-width: min(96vw, 360px); line-height: 1.35; text-align: center;
+}
+.howto b, .howto span { white-space: nowrap; }
 .howto i { display: inline-block; margin: 0 7px; height: 1em; vertical-align: middle; border-left: 1px solid #ffffff5c; }
 .howto .touch { display: none; }
 @media (pointer: coarse) {
@@ -291,10 +310,11 @@ body.motion-off .sw input[type="checkbox"]::after { transition: none; }
 }
 
 .overhead {
-  font: italic 900 42px system-ui, sans-serif; letter-spacing: 1.5px;
+  font: italic 900 clamp(28px, 8vw, 42px) system-ui, sans-serif; letter-spacing: 1.5px;
   color: #ff6a5e;
   text-shadow: 0 3px 0 #7e1d16, 0 6px 0 #081326, 0 9px 0 rgba(0,0,0,0.35);
   margin-bottom: 6px;
+  line-height: 1.15;
 }
 .reason { font-size: 14px; font-weight: 800; color: #ffb3ac; margin-bottom: 2px; letter-spacing: 0.3px; }
 .reasonmeta { font-size: 12px; font-weight: 800; letter-spacing: 0.5px; color: #9fd4ff; margin-bottom: 10px; }

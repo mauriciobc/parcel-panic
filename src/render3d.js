@@ -1603,11 +1603,13 @@ window.R3D = (function () {
     return piece(geo, mat(hex), w, h, d, x, y, z);
   }
   function maxSignTexture() {
-    return cachedTex('max12', 216, 88, g => {
-      g.fillStyle = '#ffd447'; g.font = '900 46px system-ui, sans-serif';
-      g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.fillText('\u25bc MAX 12', 108, 46, 204);
-    });
+    return cachedTex('max12', 216, 88, drawMaxSign);
+  }
+  function drawMaxSign(g) {
+    g.clearRect(0, 0, 216, 88);
+    g.fillStyle = '#ffd447'; g.font = '900 46px system-ui, sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText('\u25bc ' + ((window.I18N && I18N.t) ? I18N.t('sign.max', { n: 12 }) : 'MAX 12'), 108, 46, 204);
   }
   const LANDMARKS = {
     bridge(g) {            // height-limit sign
@@ -3047,6 +3049,27 @@ window.R3D = (function () {
     rivalBlock.scale.set(32, 24, 26); rivalBlock.visible = false; rivalG.add(rivalBlock);
     rivalG.userData.topPlateY = 0;
   }
+  let checkpointCanvas = null, checkpointTex = null;
+  function paintCheckpointSign(cv) {
+    const g = cv.getContext('2d');
+    g.fillStyle = '#ffd447'; g.fillRect(0, 0, 256, 128);
+    g.fillStyle = '#192538'; g.fillRect(9, 9, 238, 110);
+    g.strokeStyle = '#fff3d6'; g.lineWidth = 7; g.strokeRect(14, 14, 228, 100);
+    g.fillStyle = '#ffd447'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const top = (window.I18N && I18N.t) ? I18N.t('sign.delivery') : 'DELIVERY';
+    const bot = (window.I18N && I18N.t) ? I18N.t('sign.stop') : 'STOP';
+    g.font = '900 35px system-ui, sans-serif';
+    g.fillText(top, 128, 48, 220);
+    g.font = '900 42px system-ui, sans-serif';
+    g.fillText(bot, 128, 88, 220);
+  }
+  function refreshCheckpointSign() {
+    if (!checkpointCanvas) return;
+    paintCheckpointSign(checkpointCanvas);
+    if (checkpointTex) checkpointTex.needsUpdate = true;
+    const max = crateTexCache.get('max12');
+    if (max) { drawMaxSign(max.image.getContext('2d')); max.needsUpdate = true; }
+  }
   function buildCheckpoint() {
     checkpointG = new THREE.Group(); scene.add(checkpointG);
     checkpointG.scale.setScalar(0.82);
@@ -3059,14 +3082,10 @@ window.R3D = (function () {
     board.scale.set(104, 54, 10); board.position.set(0, 132, 0); board.castShadow = true;
     checkpointG.add(board);
     const cv = document.createElement('canvas'); cv.width = 256; cv.height = 128;
-    const g = cv.getContext('2d');
-    g.fillStyle = '#ffd447'; g.fillRect(0, 0, 256, 128);
-    g.fillStyle = '#192538'; g.fillRect(9, 9, 238, 110);
-    g.strokeStyle = '#fff3d6'; g.lineWidth = 7; g.strokeRect(14, 14, 228, 100);
-    g.fillStyle = '#ffd447'; g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.font = '900 35px system-ui, sans-serif'; g.fillText('DELIVERY', 128, 48);
-    g.font = '900 42px system-ui, sans-serif'; g.fillText('STOP', 128, 88);
+    checkpointCanvas = cv;
+    paintCheckpointSign(cv);
     const tex = texSRGB(new THREE.CanvasTexture(cv)); tex.anisotropy = 2;
+    checkpointTex = tex;
     const face = new THREE.Mesh(new THREE.PlaneGeometry(96, 48),
       new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
     face.position.set(0, 132, 5.2); checkpointG.add(face);
@@ -4373,7 +4392,7 @@ window.R3D = (function () {
   return {
     init, resize, frame, project, stackTopScreen, rivalTopScreen, carryScreen, crateScreen, info,
     rivalZ: RIV_Z, stackBase: STACK_BASE, ground: GROUND,
-    forceQuality, streetReady, portrait,
+    forceQuality, streetReady, portrait, refreshCheckpointSign,
     disp: DISP, dispW, mapY: stackMapY,
     get ok() { return ok; },
   };

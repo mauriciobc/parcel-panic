@@ -12,77 +12,84 @@
 <canvas id="gl"></canvas>
 <div id="hudGlass" aria-hidden="true"></div>
 <canvas id="game"></canvas>
-<button id="pauseBtn" class="hudbtn" type="button" aria-label="Pause, help and settings">❚❚</button>
-<button id="muteBtn" class="hudbtn" type="button" aria-label="Mute sound" aria-pressed="false">
+<button id="pauseBtn" class="hudbtn" type="button" data-i18n-aria="aria.pause" aria-label="Pause, help and settings">❚❚</button>
+<button id="muteBtn" class="hudbtn" type="button" data-i18n-aria="aria.mute" aria-label="Mute sound" aria-pressed="false">
   <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     <path d="M3 9h4l5-4v14l-5-4H3z" fill="currentColor"/>
     <path class="waves" d="M16 9q3 3 0 6m3-9q6 6 0 12"/>
     <path class="silent" d="m16 10 5 5m0-5-5 5"/>
   </svg>
 </button>
-<button id="fullBtn" class="hudbtn" type="button" aria-label="Enter fullscreen" aria-pressed="false">
+<button id="fullBtn" class="hudbtn" type="button" data-i18n-aria="aria.fullEnter" aria-label="Enter fullscreen" aria-pressed="false">
   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     <path class="fs-enter" d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
     <path class="fs-exit" d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/>
   </svg>
 </button>
 <div id="srStatus" class="sr-only" role="status" aria-live="polite"></div>
-<div id="rotate">ROTATE TO PORTRAIT</div>
+<div id="rotate" data-i18n="rotate">ROTATE TO PORTRAIT</div>
 
 <div id="titleOverlay" class="overlay">
-  <button class="linkbtn" id="titleMenuBtn" type="button">HELP &amp; SETTINGS</button>
+  <button class="linkbtn" id="titleMenuBtn" type="button" data-i18n="title.help">HELP &amp; SETTINGS</button>
   <div class="titleArt">
-    <img class="logo" src="assets/parcel-panic.webp" alt="Parcel Panic" width="1200" height="675" fetchpriority="high">
-    <div class="tag">Deliver <b>3+ crates</b> at each stop!</div>
+    <img class="logo" src="assets/parcel-panic.webp" alt="Parcel Panic" data-i18n-alt="logo.alt" width="1200" height="675" fetchpriority="high">
+    <div class="tag" data-i18n-html="title.tag">Deliver <b>3+ crates</b> at each stop!</div>
   </div>
   <div class="startControls">
-    <button class="cta" id="startCta" type="button"><span aria-hidden="true">▶</span> START RIDE</button>
-    <div class="howto"><b class="touch">Tap</b><b class="keys">Space</b> drop <i></i> <b class="touch">Drag</b><b class="keys">← →</b> lean <i></i> <b class="touch">Swipe ↓</b><b class="keys">↓</b> toss</div>
+    <button class="cta" id="startCta" type="button"><span aria-hidden="true">▶</span> <span data-i18n="title.start">START RIDE</span></button>
+    <div class="howto"><b class="touch" data-i18n="howto.tap">Tap</b><b class="keys" data-i18n="howto.space">Space</b> <span data-i18n="howto.drop">drop</span> <i></i> <b class="touch" data-i18n="howto.drag">Drag</b><b class="keys" data-i18n="howto.arrows">← →</b> <span data-i18n="howto.lean">lean</span> <i></i> <b class="touch" data-i18n="howto.swipe">Swipe ↓</b><b class="keys" data-i18n="howto.down">↓</b> <span data-i18n="howto.toss">toss</span></div>
   </div>
 </div>
 
 <div id="overOverlay" class="overlay hidden">
   <div class="panel">
-    <div class="overhead">RUN OVER</div>
-    <div class="newbest" id="overNewBest" hidden>NEW BEST!</div>
-    <div class="reason" id="overReason">stack wiped</div>
+    <div class="overhead" data-i18n="over.title">RUN OVER</div>
+    <div class="newbest" id="overNewBest" hidden data-i18n="over.newBest">NEW BEST!</div>
+    <div class="reason" id="overReason" data-i18n="over.reason">stack wiped</div>
     <div class="reasonmeta" id="overReasonMeta"></div>
     <div class="bigscore" id="overScore">0</div>
     <div class="best" id="overBest">BEST 0</div>
     <div class="badges" id="overBadges"></div>
-    <button class="linkbtn" id="overMenuBtn" type="button">HELP &amp; SETTINGS</button>
-    <button class="cta" id="retryCta" type="button">RIDE AGAIN</button>
+    <button class="linkbtn" id="overMenuBtn" type="button" data-i18n="title.help">HELP &amp; SETTINGS</button>
+    <button class="cta" id="retryCta" type="button" data-i18n="over.retry">RIDE AGAIN</button>
   </div>
 </div>
 
 <div id="menuOverlay" class="overlay modal hidden" role="dialog" aria-modal="true" aria-labelledby="menuTitle">
   <div class="panel menuPanel">
-    <div class="overhead" id="menuTitle">PAUSED</div>
-    <div class="tabs" role="tablist" aria-label="Pause menu sections">
-      <button class="tab on" id="tabRules" type="button" role="tab" aria-selected="true" aria-controls="rulesSec">RULES</button>
-      <button class="tab" id="tabSettings" type="button" role="tab" aria-selected="false" aria-controls="settingsSec">SETTINGS</button>
+    <div class="overhead" id="menuTitle" data-i18n="menu.paused">PAUSED</div>
+    <div class="tabs" role="tablist" data-i18n-aria="aria.tabs" aria-label="Pause menu sections">
+      <button class="tab on" id="tabRules" type="button" role="tab" aria-selected="true" aria-controls="rulesSec" data-i18n="menu.tabRules">RULES</button>
+      <button class="tab" id="tabSettings" type="button" role="tab" aria-selected="false" aria-controls="settingsSec" data-i18n="menu.tabSettings">SETTINGS</button>
     </div>
     <div class="rules msec" id="rulesSec" role="tabpanel">
-      <div class="rule"><b>DELIVER</b><span>3+ crates per stop · 3 failed deliveries end the run. Meet the request for ×1.5 (bans ×2) or carry on for ×1.5 per extra stop, max twice. No tap in 3 s = auto-deliver. New crate types join as you deliver or carry.</span></div>
-      <div class="rule"><b>CONTROLS</b><span><b>TAP</b> drops a crate — green scores now. <b>DRAG</b> toward the tilt to steady the load. <b>SWIPE ↓</b> tosses, 3 per stop (free for banned types).</span></div>
-      <div class="rule"><b>CARGO</b><span><b>STANDARD 10</b> · <b>FRAGILE 20</b> cracks past half or on a lean. <b>ICE CREAM 15</b> fuses a run (+30), freezes TNT. <b>BALLOON 30</b> lightens. <b>TNT 50</b> lights a 4 s fuse when it tips — drop a crate on it (ice cream makes it a dud). <b>SAFE 25</b> steadies low, drags above 8 crates.</span></div>
-      <div class="rule"><b>HAZARDS</b><span>Ramps pull the tower — lean with the arrow. Birds hit the top and light TNT — cover it, ice freezes them. A blast takes 2 crates at first, more later, all from stop 11.</span></div>
-      <div class="rule keys"><b>KEYS</b><span>SPACE drop / deliver · ↑ carry · ← → lean · ↓ toss · M mute · P pause</span></div>
+      <div class="rule"><b data-i18n="rules.deliverKey">DELIVER</b><span data-i18n-html="rules.deliver">3+ crates per stop · 3 failed deliveries end the run. Meet the request for ×1.5 (bans ×2) or carry on for ×1.5 per extra stop, max twice. No tap in 3 s = auto-deliver. New crate types join as you deliver or carry.</span></div>
+      <div class="rule"><b data-i18n="rules.controlsKey">CONTROLS</b><span data-i18n-html="rules.controls"><b>TAP</b> drops a crate — green scores now. <b>DRAG</b> toward the tilt to steady the load. <b>SWIPE ↓</b> tosses, 3 per stop (free for banned types).</span></div>
+      <div class="rule"><b data-i18n="rules.cargoKey">CARGO</b><span data-i18n-html="rules.cargo"><b>STANDARD 10</b> · <b>FRAGILE 20</b> cracks past half or on a lean. <b>ICE CREAM 15</b> fuses a run (+30), freezes TNT. <b>BALLOON 30</b> lightens. <b>TNT 50</b> lights a 4 s fuse when it tips — drop a crate on it (ice cream makes it a dud). <b>SAFE 25</b> steadies low, drags above 8 crates.</span></div>
+      <div class="rule"><b data-i18n="rules.hazardsKey">HAZARDS</b><span data-i18n-html="rules.hazards">Ramps pull the tower — lean with the arrow. Birds hit the top and light TNT — cover it, ice freezes them. A blast takes 2 crates at first, more later, all from stop 11.</span></div>
+      <div class="rule keys"><b data-i18n="rules.keysKey">KEYS</b><span data-i18n-html="rules.keys"><b>SPACE</b> drop / deliver · <b>↑</b> carry · <b>← →</b> lean · <b>↓</b> toss · <b>M</b> mute · <b>P</b> pause</span></div>
     </div>
     <div class="settings msec" id="settingsSec" role="tabpanel" hidden>
-      <div class="setgroup">FEEL</div>
-      <div class="setrow"><label for="setShake">SHAKE</label><input id="setShake" type="range" min="0" max="100" step="10" value="100" aria-label="Screen shake percent"></div>
-      <label class="sw"><span>FLASHES</span><input id="setFlash" type="checkbox" checked aria-label="Flashes"></label>
-      <label class="sw"><span>CAMERA MOTION</span><input id="setMotion" type="checkbox" checked aria-label="Camera motion"></label>
-      <label class="sw"><span>HAPTICS</span><input id="setHaptics" type="checkbox" checked aria-label="Haptics"></label>
-      <div class="setgroup">AUDIO</div>
-      <div class="setrow"><label for="setMaster">VOLUME</label><input id="setMaster" type="range" min="0" max="100" step="5" value="85" aria-label="Master volume"></div>
-      <div class="setrow"><label for="setMusic">MUSIC</label><input id="setMusic" type="range" min="0" max="100" step="5" value="75" aria-label="Music volume"></div>
-      <div class="setrow"><label for="setSfx">SFX</label><input id="setSfx" type="range" min="0" max="100" step="5" value="90" aria-label="Effects volume"></div>
-      <label class="sw"><span>MUTE ALL</span><input id="setMute" type="checkbox" aria-label="Mute all"></label>
-      <div class="setrow fs-row"><button id="fullMenuBtn" class="linkbtn" type="button" aria-pressed="false">FULLSCREEN</button></div>
+      <div class="setgroup" data-i18n="set.feel">FEEL</div>
+      <div class="setrow"><label for="setShake" data-i18n="set.shake">SHAKE</label><input id="setShake" type="range" min="0" max="100" step="10" value="100" data-i18n-aria="aria.shake" aria-label="Screen shake percent"></div>
+      <label class="sw"><span data-i18n="set.flashes">FLASHES</span><input id="setFlash" type="checkbox" checked data-i18n-aria="aria.flashes" aria-label="Flashes"></label>
+      <label class="sw"><span data-i18n="set.motion">CAMERA MOTION</span><input id="setMotion" type="checkbox" checked data-i18n-aria="aria.motion" aria-label="Camera motion"></label>
+      <label class="sw"><span data-i18n="set.haptics">HAPTICS</span><input id="setHaptics" type="checkbox" checked data-i18n-aria="aria.haptics" aria-label="Haptics"></label>
+      <div class="setrow langrow">
+        <label id="setLangLabel" data-i18n="set.lang">LANGUAGE</label>
+        <div class="langpick" role="group" aria-labelledby="setLangLabel">
+          <button type="button" class="langbtn" id="setLangEn" data-lang="en" data-i18n="set.langEn" aria-pressed="true">EN</button>
+          <button type="button" class="langbtn" id="setLangPt" data-lang="pt-BR" data-i18n="set.langPt" aria-pressed="false">PT-BR</button>
+        </div>
+      </div>
+      <div class="setgroup" data-i18n="set.audio">AUDIO</div>
+      <div class="setrow"><label for="setMaster" data-i18n="set.volume">VOLUME</label><input id="setMaster" type="range" min="0" max="100" step="5" value="85" data-i18n-aria="aria.master" aria-label="Master volume"></div>
+      <div class="setrow"><label for="setMusic" data-i18n="set.music">MUSIC</label><input id="setMusic" type="range" min="0" max="100" step="5" value="75" data-i18n-aria="aria.music" aria-label="Music volume"></div>
+      <div class="setrow"><label for="setSfx" data-i18n="set.sfx">SFX</label><input id="setSfx" type="range" min="0" max="100" step="5" value="90" data-i18n-aria="aria.sfx" aria-label="Effects volume"></div>
+      <label class="sw"><span data-i18n="set.mute">MUTE ALL</span><input id="setMute" type="checkbox" data-i18n-aria="aria.muteAll" aria-label="Mute all"></label>
+      <div class="setrow fs-row"><button id="fullMenuBtn" class="linkbtn" type="button" aria-pressed="false" data-i18n="menu.fullscreen">FULLSCREEN</button></div>
     </div>
-    <button class="cta" id="resumeBtn" type="button">RESUME</button>
+    <button class="cta" id="resumeBtn" type="button" data-i18n="menu.resume">RESUME</button>
   </div>
 </div>
 
@@ -91,6 +98,9 @@
 <script src="vendor/GLTFLoader.js"></script>
 <script src="vendor/web-haptics.js"></script>
 <script src="haptics.js"></script>
+<script src="i18n.js"></script>
+<script src="locales/en.js"></script>
+<script src="locales/pt-BR.js"></script>
 <script src="render3d.js"></script>
 <script src="game.js"></script>
 </body>
