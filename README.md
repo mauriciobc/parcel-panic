@@ -17,11 +17,14 @@ An endless delivery run with a tower to balance. Ride, drop parcels onto the tra
 ## Tech
 
 - Canvas HUD + WebGL 3D scene (Three.js r152, vendored locally); no network calls
+- Mobile haptics via vendored `web-haptics` 0.0.6 (MIT): Vibration API on Android, `<input type="checkbox" switch>` fallback on iOS Safari, silent no-op on desktop
 - Procedural art/audio plus the custom GLB rider and motorcycle in `src/assets/`
 - The 12 pedestrians and the rival's 3-person crew are characters from the [Box Folks Pack](https://3d-asset.com/packs/box-folks/), licensed for use in this game and not for redistribution. To change the cast, unzip the pack into `assets/pack/` (git-ignored), then edit and run `node tools/build-pedestrians.mjs`
 - Fixed 120 Hz balance simulation; shared terrain mapping in `src/terrain.js`
 - Safe-area-aware HUD, landscape rotate prompt, pause/help overlay, ARIA live status
 - Responsive scaling keeps the full 844-unit design floor visible on short and landscape viewports
+- Canvas fills the dynamic viewport (`dvw`/`dvh`) so mobile browser chrome never crops the HUD
+- Fullscreen toggle when the Fullscreen API is available; hidden on browsers that cannot fullscreen a page
 
 ## Development
 
