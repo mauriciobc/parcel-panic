@@ -1,6 +1,6 @@
 # Parcel Panic
 
-An endless delivery run with a tower to balance. Ride, drop parcels onto the trailer stack, and counter-lean before the top parcel tips off. Every parcel type changes the decision: fragile cracks, ice cream freezes same-type runs, balloons lift, explosives pay big until one falls. Potholes stay on the road as scenery (suspension bob only); hazard birds, perching birds and road ramps arrive from stop 3 onward and need your lean.
+An endless delivery run with a tower to balance. Ride, drop parcels onto the trailer stack, and counter-lean before the top parcel tips off. A new player gets a short one-time lean lesson at stop 1. Parcel types unlock as you deliver or carry: standard and balloon first, then fragile and ice cream, then explosives. Every parcel type changes the decision: fragile cracks, ice cream freezes same-type runs, balloons lift, explosives pay big but light a fuse when they tip or a bird hits them (drop a crate on it to put it out). Potholes stay on the road as scenery (suspension bob only); hazard birds, perching birds and road ramps arrive from stop 3 onward and need your lean.
 
 **Play:** https://mauriciobc.github.io/parcel-panic/
 

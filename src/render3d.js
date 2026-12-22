@@ -541,6 +541,16 @@ window.R3D = (function () {
     const k = TNT_BLINK.k * Math.pow(0.5 + 0.5 * Math.sin(t * TAU * TNT_BLINK.hz), TNT_BLINK.sharp);
     tntLiveMat.color.set('#140c0a').lerp(COL2.set(TNT_BLINK.glow), k);
   }
+  /* a lit TNT blinks faster (2 Hz at most); without flash it stays lit */
+  let tntLitMat = null;
+  function litMat() {
+    if (!tntLitMat) tntLitMat = new THREE.MeshBasicMaterial({ map: tntTexture(), transparent: true, alphaTest: 0.08, color: '#ffb02e' });
+    return tntLitMat;
+  }
+  function blinkLit(t, flash) {
+    if (!tntLitMat) return;
+    tntLitMat.color.set(!flash || Math.sin(t * TAU * 2) > 0 ? TNT_BLINK.glow : '#140c0a');
+  }
   const crateMats = new Map();
   function crateMat(hex) {
     let m = crateMats.get(hex);
@@ -863,16 +873,16 @@ window.R3D = (function () {
   }
   /* state key + dressing shared by stack slots and falling debris */
   function stateKey(it) {
-    return it.type + '|' + (it.frozen ? 1 : 0) + '|' + (it.defused ? 'd' : '') + (it.insulated ? 'i' : '') + (it.cracked ? 'c' : '');
+    return it.type + '|' + (it.frozen ? 1 : 0) + '|' + (it.defused ? 'd' : '') + (it.insulated ? 'i' : '') + (it.cracked ? 'c' : '') + (it.soaked ? 's' : '') + (it.fuse > 0 ? 'f' : '');
   }
   function dress(g, it) {
     const u = g.userData;
     if (u.frost) u.frost.visible = !!it.frozen;
     if (u.band) u.band.visible = !!it.insulated && !it.defused;
-    if (u.defuse) u.defuse.visible = !!it.defused;
+    if (u.defuse) u.defuse.visible = !!(it.defused || it.soaked);
     if (u.crack) u.crack.visible = !!it.cracked;
     /* TNT blinks only while live (not defused, not a cracked dud) */
-    if (u.tnt) { tntMats(); u.tnt.material = (it.defused || it.cracked) ? tntDeadMat : tntLiveMat; }
+    if (u.tnt) { tntMats(); u.tnt.material = (it.defused || it.cracked || it.soaked) ? tntDeadMat : it.fuse > 0 ? litMat() : tntLiveMat; }
   }
   function setSlot(slot, item) {
     /* state changes (frozen/cracked/defused/insulated) are visibility toggles
@@ -2569,6 +2579,7 @@ window.R3D = (function () {
     syncRig(dt);
     syncStack(dt);
     blinkTNT(SIM.t);
+    blinkLit(SIM.t, SIM.settings.flash);
     syncDrone();
     syncRival();
     syncCheckpoint();
@@ -3563,6 +3574,19 @@ window.R3D = (function () {
     if (!SIM.parcel || SIM.incoming > 0) return { vis: false };
     return project(WX(DISP.carryX), STACK_BASE + DISP.S + DISP.gap + 58, 24);
   }
+  /* front face of stack crate i on screen: centre and half size (the fuse cue sits on it) */
+  function crateScreen(i) {
+    const slot = stackSlots[i], it = SIM.stack[i];
+    if (!ok || !slot || !slot.g || !it) return { vis: false };
+    const k = crateGeom(it.type);
+    const at = (lx, ly) => {
+      slot.g.localToWorld(V3.set(lx, ly, k.front)).project(camera);
+      return { x: ((V3.x + 1) / 2) * W / DS, y: ((1 - V3.y) / 2) * H / DS, z: V3.z };
+    };
+    slot.g.updateWorldMatrix(true, false);
+    const c = at(0, 0), hw = Math.abs(at(k.w / 2, 0).x - c.x), hh = Math.abs(at(0, BOX_H / 2).y - c.y);
+    return { x: c.x, y: c.y, hw, hh, vis: c.z < 1 && c.z > -1 };
+  }
   function rivalTopScreen() {
     const r = SIM.rival;
     if (!r) return { vis: false };
@@ -3619,7 +3643,7 @@ window.R3D = (function () {
   }
 
   return {
-    init, resize, frame, project, stackTopScreen, rivalTopScreen, carryScreen, info,
+    init, resize, frame, project, stackTopScreen, rivalTopScreen, carryScreen, crateScreen, info,
     rivalZ: RIV_Z, stackBase: STACK_BASE, ground: GROUND,
     forceQuality, streetReady,
     disp: DISP, dispW, mapY: stackMapY,

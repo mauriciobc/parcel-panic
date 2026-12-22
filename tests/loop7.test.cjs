@@ -270,9 +270,13 @@ test('a new run drops a seal still showing or waiting', () => {
 test('the seal sits bottom right on the road, clear of the STACK chip, and waits during the choice', () => {
   for (const vw of [320, 360, 390]) {
     const g = setup({ width: vw });
-    const L = g.T.badgeToastRect(vw, 1e4);
+    const L = g.T.badgeToastRect(vw, 1e4), toss = g.T.tossRect();
+    assert.ok(L.y + L.h <= toss.y, 'on the ride it sits above the TOSS button');
+    g.G.route.phase = 'count';
+    const road = g.T.badgeToastRect(vw, 1e4);
+    assert.ok(road.y >= 769 + 10, 'off the ride: on the road under the bike');
     assert.ok(L.x >= 12 + 114 + 10 && L.x + L.w <= vw - 12, 'between the STACK chip and the edge at ' + vw);
-    assert.ok(L.y >= 769 + 10 && L.y + L.h <= g.T.VH - 12, 'on the road under the bike');
+    assert.ok(road.y + road.h <= g.T.VH - 12);
     assert.ok(L.textMax >= 120, 'room for a name at ' + vw);
   }
   const g = setup();

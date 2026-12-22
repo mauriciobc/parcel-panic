@@ -42,17 +42,18 @@ const FIVE = ['standard', 'standard', 'fragile', 'standard', 'standard']; // sum
 
 test('kinds unlock with the stops; the same kind never comes twice in a row', () => {
   const g = setup();
+  g.G.route.delivered = 10; // tier follows the stop
   const seen = {};
   for (let stop = 1; stop <= 6; stop++) {
     seen[stop] = new Set();
     let last = null;
     for (let i = 0; i < 300; i++) {
       const r = g.T.makeRequest(stop, last);
-      assert.notStrictEqual(r.kind, last, 'no repeat at stop ' + stop);
+      if (stop > 1) assert.notStrictEqual(r.kind, last, 'no repeat at stop ' + stop);
       seen[stop].add(r.kind); last = r.kind;
     }
   }
-  assert.deepStrictEqual([...seen[1]].sort(), ['crates', 'fragile']);
+  assert.deepStrictEqual([...seen[1]], ['crates']);
   assert.deepStrictEqual([...seen[2]].sort(), ['crates', 'fragile', 'icecream', 'noBalloon']);
   assert.ok(seen[3].has('noTNT') && !seen[3].has('fewCracks'));
   assert.strictEqual(seen[4].size, 6, 'all six kinds from stop 4');
@@ -68,11 +69,12 @@ test('kinds unlock with the stops; the same kind never comes twice in a row', ()
 
 test('numbers follow your last tower: crates +15% +2 (10 to 40), fragile 13% (2 to 6), ice cream 20% (3 to 8); MAX 2 CRACKED', () => {
   const g = setup();
+  g.G.route.delivered = 10; // tier follows the stop
   const n = (kind, stop) => {
     for (let i = 0; i < 400; i++) { const r = g.T.makeRequest(stop, null); if (r.kind === kind) return r.n; }
     throw new Error(kind + ' never picked at stop ' + stop);
   };
-  assert.strictEqual(n('crates', 1), 17, 'no tower delivered yet: 13 × 1.15 + 2');
+  assert.strictEqual(n('crates', 1), 10, 'no tower delivered yet: 7 × 1.15 + 2');
   g.G.route.lastTower = 23; assert.strictEqual(n('crates', 3), 28, 'last tower 23 → 26 + 2');
   g.G.route.lastTower = 4; assert.strictEqual(n('crates', 3), 10, 'never under 10');
   g.G.route.lastTower = 60; assert.strictEqual(n('crates', 3), 40, 'never over 40');
@@ -260,6 +262,7 @@ test('a new request pops the chip, at every new leg, and the pop fades', () => {
 test('a carried tower never gets a "no X" ask it already breaks', () => {
   const cr = () => crate('standard', { cracked: true });
   const g = setup([cr(), cr(), cr(), 'balloon', 'explosive', 'standard']); // 3 cracks: past MAX 2
+  g.G.route.delivered = 10; // tier follows the stop
   for (let i = 0; i < 300; i++) {
     const k = g.T.makeRequest(6, null).kind;
     assert.ok(!['noBalloon', 'noTNT', 'fewCracks'].includes(k), k);

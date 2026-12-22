@@ -69,14 +69,15 @@ test('explosive that misses: no instant loss, blast on the street knocks 2 off',
   assert.strictEqual(g.G.stack.length, 4, 'top 2 knocked off');
 });
 
-test('explosive falling from the tower still wipes the stack (a failed delivery since loop 4)', () => {
+test('explosive falling from the tower goes off on the street: no wipe (TNT fuse)', () => {
   const g = setup(4, 0);
   g.G.stack.push(crate('explosive'));
   const rep = g.G.route.rep;
   g.T.detachTop('test');
+  g.step(2);
   assert.strictEqual(g.G.over, false);
-  assert.strictEqual(g.G.route.rep, rep - 1);
-  assert.strictEqual(g.G.stack.length, 1, 'a fresh tower');
+  assert.strictEqual(g.G.route.rep, rep, 'no delivery lost');
+  assert.strictEqual(g.G.stack.length, 2, 'the street blast takes 2');
 });
 
 test('defused explosive that misses does not blast', () => {
@@ -230,15 +231,16 @@ test('no blast effects after the run has ended', () => {
   assert.ok(!g.popups().some(p => p.startsWith('BOOM!')), 'no late boom popup');
 });
 
-test('blast popup shows the real count; a live explosive knocked off wipes the tower', () => {
+test('a live explosive knocked off by a blast does not go off a second time', () => {
   const g = setup(4, 0);
   g.G.stack.push(crate('explosive'));
   dropAt(g, g.T.aimX() + g.T.PARCEL_W, 'explosive');
   const rep = g.G.route.rep;
-  g.step(2);
-  assert.strictEqual(g.G.route.rep, rep - 1);
-  assert.strictEqual(g.G.stack.length, 1);
-  assert.ok(!g.popups().some(p => p.startsWith('BOOM! -')));
+  let booms = 0, last = '';
+  g.step(2, () => { const p = g.popups().find(t => t.startsWith('BOOM!')) || ''; if (p && !last) booms++; last = p; });
+  assert.strictEqual(g.G.route.rep, rep);
+  assert.strictEqual(g.G.stack.length, 3, '5 crates, the blast takes 2');
+  assert.strictEqual(booms, 1);
 });
 
 test('a lost top crate starts falling where it was drawn (its own offset)', () => {

@@ -12,6 +12,7 @@ function ride() {
 
 test('NEXT is the next handout after either a toss or a drop', () => {
   const g = ride();
+  g.G.route.stop = 3; g.G.route.delivered = 2; // every type unlocked (tier 3)
   const seen = new Set();
   for (const action of ['refuse', 'drop', 'refuse', 'drop', 'refuse']) {
     const next = g.api.state().next;

@@ -223,7 +223,7 @@ test('a "no X" customer pays ×2, every other request ×1.5', () => {
 
 test('a carried tower with 1 or 2 cracks can still draw MAX 2 CRACKED; 3 cracks cannot', () => {
   const draws = cracks => {
-    const g = setup(12); g.G.route.lastTower = 0;
+    const g = setup(12); g.G.route.lastTower = 0; g.G.route.delivered = 10; // tier 4+
     for (let i = 0; i < cracks; i++) g.G.stack[i].cracked = true;
     for (let i = 0; i < 300; i++) if (g.T.makeRequest(6, null).kind === 'fewCracks') return true;
     return false;
@@ -241,7 +241,7 @@ test('delivering a carried tower does not raise the next crate ask', () => {
 
 test('the tall-tower lesson shows once, the first time the tower reaches 12 crates', () => {
   const g = setup(11);
-  g.T.SEEN.clear(); for (const t of ['standard', 'fragile', 'icecream', 'balloon', 'explosive']) g.T.SEEN.add(t);
+  g.T.SEEN.clear(); for (const t of ['lean', 'standard', 'fragile', 'icecream', 'balloon', 'explosive']) g.T.SEEN.add(t);
   const show = () => { g.G.hint = null; g.G.incoming = 0; g.G.parcel = { type: 'standard', value: 10 }; g.T.teachTypes(); return g.G.hint && g.G.hint.txt; };
   assert.ok(!show(), 'not at 11 crates');
   g.G.stack.push(crate('standard'));
