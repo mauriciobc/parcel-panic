@@ -17,10 +17,10 @@ const TERRAIN_SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'terrain.j
 const HAPTICS_LIB_SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'vendor', 'web-haptics.js'), 'utf8');
 const HAPTICS_SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'haptics.js'), 'utf8');
 const EXPORTS = [
-  'G', 'TYPES', 'update', 'drop', 'attach', 'detachTop', 'clawX', 'stackTopX', 'aimX', 'levelX', 'crateX', 'refuse', 'groundBlast', 'SEEN', 'STORE', 'crateWorth', 'CRACK', 'fallAngle', 'syncSynergy', 'ROUTE', 'newLeg', 'newTower', 'failDelivery', 'heightMult', 'legSpeed', 'legSpeedAt', 'legBudget', 'legRideTime', 'rampFrac', 'planHoles', 'hitHole', 'planBirds', 'birdsFor', 'slopeAt', 'slopeSpeed', 'roadH', 'makeProfile', 'slopeMaxDeg', 'nextRamp', 'timeRamps', 'drawSlopeWarn', 'kickCap', 'birdWarnY', 'liveTNT', 'birdTarget', 'holeRate', 'bigHoleP', 'roadWarnY', 'typeWeight', 'explode', 'hudLayout', 'countStep', 'resetRival', 'SIGN_Y', 'REQ_Y', 'drawHUD', 'makeRequest', 'requestStatus', 'requestLabel', 'requestText', 'reqMult', 'REQUEST', 'carryLabel', 'chooseDelivery', 'carryMult', 'chooseLayout', 'hud', 'canCarry', 'deliverPreview', 'continuePreview', 'showStackChip', 'deliveryWorth', 'VW', 'VH', 'S', 'GAUGE', 'bannerYs', 'deliverSub', 'continueSub', 'INSTAB', 'instability', 'freeToss', 'drawBanners', 'showFeed', 'showHint', 'drawRoute', 'teachTypes', 'reqBonus', 'TEACH', 'TALL_HINT_U', 'springK', 'placementTilt', 'COMBO', 'comboMult', 'comboProg', 'BADGES', 'BADGE', 'award', 'badgesOnDelivery', 'badgeListHTML', 'tierFor', 'gameOver', 'crackCrate', 'drawBadgeToast', 'badgeToastRect', 'badgeToastHidden', 'inBadgeList', 'resetRun', 'RACK_Y', 'PARCEL_H', 'PARCEL_W', 'aimX', 'drawParcelBody', 'CRATE2D', 'NEXT_PV', 'cx2',
+  'TNT_FUSE', 'blastCount', 'litTNT', 'arrive', 'hitBird', 'G', 'TYPES', 'update', 'drop', 'attach', 'detachTop', 'clawX', 'stackTopX', 'aimX', 'levelX', 'crateX', 'refuse', 'groundBlast', 'SEEN', 'STORE', 'crateWorth', 'CRACK', 'fallAngle', 'syncSynergy', 'ROUTE', 'newLeg', 'newTower', 'failDelivery', 'heightMult', 'legSpeed', 'legSpeedAt', 'legBudget', 'legRideTime', 'rampFrac', 'planHoles', 'hitHole', 'planBirds', 'birdsFor', 'slopeAt', 'slopeSpeed', 'roadH', 'makeProfile', 'slopeMaxDeg', 'nextRamp', 'timeRamps', 'drawSlopeWarn', 'kickCap', 'birdWarnY', 'liveTNT', 'birdTarget', 'holeRate', 'bigHoleP', 'roadWarnY', 'typeWeight', 'hudLayout', 'countStep', 'resetRival', 'SIGN_Y', 'REQ_Y', 'drawHUD', 'makeRequest', 'requestStatus', 'requestLabel', 'requestText', 'reqMult', 'REQUEST', 'carryLabel', 'chooseDelivery', 'carryMult', 'chooseLayout', 'hud', 'canCarry', 'deliverPreview', 'continuePreview', 'showStackChip', 'deliveryWorth', 'VW', 'VH', 'S', 'GAUGE', 'bannerYs', 'deliverSub', 'continueSub', 'INSTAB', 'instability', 'freeToss', 'drawBanners', 'showFeed', 'showHint', 'drawRoute', 'teachTypes', 'reqBonus', 'TEACH', 'TALL_HINT_U', 'springK', 'placementTilt', 'COMBO', 'comboMult', 'comboProg', 'BADGES', 'BADGE', 'award', 'badgesOnDelivery', 'badgeListHTML', 'tierFor', 'gameOver', 'crackCrate', 'drawBadgeToast', 'badgeToastRect', 'badgeToastHidden', 'inBadgeList', 'resetRun', 'RACK_Y', 'PARCEL_H', 'PARCEL_W', 'aimX', 'drawParcelBody', 'CRATE2D', 'NEXT_PV', 'cx2',
   'resetRun', 'startRun', 'gameOver', 'api', 'THFALL', 'THHARD', 'PARCEL_W',
   'PARCEL_H', 'RACK_Y', 'POPS', 'POOL', 'spawnP', 'pointer', 'nextParcel', 'RIDER_MOOD', 'countStepAt', 'skipStop', 'AUDIO',
-  'SETTINGS', 'popup', 'drawPopups', 'prepHazards', 'stepBalance', 'PHYS_DT', 'openMenu', 'closeMenu', 'syncSR', 'readSafeInsets',
+  'LESSON', 'tierAt', 'tossRect', 'arrive', 'REQUEST_KINDS', 'SETTINGS', 'popup', 'drawPopups', 'prepHazards', 'stepBalance', 'PHYS_DT', 'openMenu', 'closeMenu', 'syncSR', 'readSafeInsets',
 ];
 
 function mulberry32(a) {
@@ -81,6 +81,11 @@ function makeGame(opts) {
   const winListeners = {}, docListeners = {};
   let clock = 0;
   const store = new Map(Object.entries(o.storage || {}));
+  /* the lean lesson counts as seen, so it stays out of other tests (opts.lesson: fresh player) */
+  if (!o.lesson) {
+    const seen = JSON.parse(store.get('parcelpanic.seen') || '[]');
+    store.set('parcelpanic.seen', JSON.stringify(seen.includes('lean') ? seen : seen.concat('lean')));
+  }
   const R3D = {
     ok: false, disp: null, init() {}, frame() {}, resize() {}, rivalZ: -560,
     dispW: h => h, project: () => ({ x: 0, y: 0, s: 1 }),
@@ -141,6 +146,7 @@ function makeGame(opts) {
     navigator: o.noVibrate ? {} : { vibrate: p => { vibes.push(p); return true; } },
     setTimeout: () => 0, clearTimeout: () => {},
   };
+  if (o.coarse) sandbox.matchMedia = q => ({ matches: q === '(pointer: coarse)' });
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
   /* the page reads its overlay elements through the implicit id globals */
@@ -170,9 +176,9 @@ function makeGame(opts) {
       }
     },
     key(type, code) { (winListeners[type] || []).forEach(f => f({ code, repeat: false, preventDefault() {} })); },
-    pointer(type, x, y) {
+    pointer(type, x, y, props) {
       const cv = els.game;
-      cv.dispatch(type, { clientX: x, clientY: y, preventDefault() {} });
+      cv.dispatch(type, Object.assign({ clientX: x, clientY: y, preventDefault() {} }, props));
     },
     advanceClock(ms) { clock += ms; },
     resize(w, h) { VIEW.w = w; VIEW.h = h; sandbox.innerWidth = w; sandbox.innerHeight = h; (winListeners.resize || []).forEach(f => f({})); },

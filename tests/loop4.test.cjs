@@ -165,6 +165,7 @@ test('the tower settles and nothing falls while the crates are counted', () => {
 
 test('difficulty rises per stop, not with distance: speed and explosive chance', () => {
   const g = setup();
+  g.G.route.delivered = 10; g.T.newLeg(); g.T.newLeg(); // stop 3, tier 3: TNT unlocked
   const s1 = g.T.legSpeed(), w1 = g.T.typeWeight('explosive');
   g.G.dist = 5000;
   assert.strictEqual(g.T.legSpeed(), s1, 'distance alone changes nothing');

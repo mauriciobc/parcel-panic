@@ -2,6 +2,7 @@
  * Over 30 seeds x 300 s per skill (0.4 / 0.7 / 0.95):
  *  1. a request-blind human bot, pooled over the three skills, meets no
  *     single request kind more than 70% of the time (asks are not free);
+ *     The first ask of a run is an easy win on purpose: shown, not judged;
  *  2. a request-aware bot (tosses what a customer forbids) scores at least
  *     98% of the blind bot at every skill (honouring a "no X" ask is not a trap).
  * Usage: node tests/balance-gate.cjs [seeds] [firstSeed] */
@@ -14,7 +15,7 @@ const run = (skill, opts) => {
     const b = bot(g, skill, Object.assign({ seed }, opts)); let prev = '';
     g.step(300, () => {
       b(); const ph = g.G.route.phase;
-      if (ph === 'done' && prev !== 'done') { const k = kinds[g.G.route.request.kind] || (kinds[g.G.route.request.kind] = [0, 0]); k[1]++; if (g.G.route.lastMet) k[0]++; }
+      if (ph === 'done' && prev !== 'done') { const id = g.G.route.stop === 1 ? 'first ask' : g.G.route.request.kind, k = kinds[id] || (kinds[id] = [0, 0]); k[1]++; if (g.G.route.lastMet) k[0]++; }
       prev = ph; if (g.G.over) return false;
     });
     score += g.api.state().score;
@@ -29,6 +30,7 @@ for (const skill of [0.4, 0.7, 0.95]) {
   console.log((pass ? 'PASS' : 'FAIL') + ' skill ' + skill + ' aware/blind score ' + Math.round(aware.score) + '/' + Math.round(blind.score) + ' = ' + ratio.toFixed(3));
 }
 for (const [k, [m, a]] of Object.entries(pooled)) {
+  if (k === 'first ask') { console.log('INFO blind met ' + k + ' ' + m + '/' + a + ' (easy on purpose, not judged)'); continue; }
   const rate = m / a, pass = rate <= 0.70; ok = ok && pass;
   console.log((pass ? 'PASS' : 'FAIL') + ' blind met ' + k + ' ' + m + '/' + a + ' = ' + Math.round(rate * 100) + '%');
 }

@@ -80,6 +80,7 @@ test('a "no X" customer pays ×2 now, others still ×1.5', () => {
 
 test('on a carried leg every ask grows on top of the carried tower', () => {
   const g = setup(1);
+  g.G.route.delivered = 10; // tier follows the stop
   const n = (kind, stop) => {
     for (let i = 0; i < 400; i++) { const r = g.T.makeRequest(stop, null); if (r.kind === kind) return r.n; }
     throw new Error(kind + ' never picked');

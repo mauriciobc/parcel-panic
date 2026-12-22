@@ -101,15 +101,18 @@ test('tilt with real motion: a standard top crate cracks on the way, then falls'
   assert.ok(crackedBefore, 'cracked before it fell');
 });
 
-test('an explosive that tips off with real motion still blows the tower (no tilt dud)', () => {
+test('an explosive that tips off with real motion still goes off on the street (no tilt dud)', () => {
   for (const w of [0.3, 1, 2]) {
     const g = setup(4);
     g.G.stack.push(crate('explosive'));
     g.G.angle = 0.2; g.G.omega = w;
-    let fell = false; const rep = g.G.route.rep;
-    g.step(3, () => { if (!fell && g.G.stack.length < 5) fell = true; });
+    let fell = false, boom = false;
+    g.step(3, () => {
+      if (!fell && g.G.stack.length < 5) fell = true;
+      if (g.popups().some(p => p.startsWith('BOOM! -'))) boom = true;
+    });
     assert.ok(fell, 'tipped off at omega ' + w);
-    assert.strictEqual(g.G.route.rep, rep - 1, 'tower wiped at omega ' + w);
+    assert.ok(boom, 'street blast at omega ' + w);
     assert.ok(!g.popups().includes('DUD!'));
   }
 });
@@ -167,7 +170,7 @@ test('crateWorth: a cracked crate is worth half on delivery', () => {
 test('the 3D view shows the crack and stops the TNT blink of a cracked explosive', () => {
   const r3 = fs.readFileSync(path.join(__dirname, '..', 'src', 'render3d.js'), 'utf8');
   assert.ok(/u\.crack\.visible = !!it\.cracked/.test(r3));
-  assert.ok(/\(it\.defused \|\| it\.cracked\) \? tntDeadMat : tntLiveMat/.test(r3));
+  assert.ok(/\(it\.defused \|\| it\.cracked \|\| it\.soaked\) \? tntDeadMat : it\.fuse > 0 \? litMat\(\) : tntLiveMat/.test(r3));
   assert.ok(/\(it\.cracked \? 'c' : ''\)/.test(r3), 'state key rebuilds on crack');
 });
 

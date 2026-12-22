@@ -115,11 +115,11 @@ function invalidateGrads() { GRADS = {}; }
 /* ============================ parcel types ========================= */
 /* look = draw(ctx, s) at local origin, parcel centered, s=scale */
 const TYPES = {
-  standard: { value: 10, w: 0.39, name: 'STANDARD' },
-  fragile:  { value: 20, w: 0.16, name: 'FRAGILE' },
-  icecream: { value: 15, w: 0.17, name: 'ICE CREAM' },
-  balloon:  { value: 30, w: 0.14, name: 'BALLOON' },
-  explosive:{ value: 50, w: 0.14, name: 'EXPLOSIVE' },
+  standard: { value: 10, w: 0.39, from: 1, name: 'STANDARD' },
+  fragile:  { value: 20, w: 0.16, from: 2, name: 'FRAGILE' },
+  icecream: { value: 15, w: 0.17, from: 2, name: 'ICE CREAM' },
+  balloon:  { value: 30, w: 0.14, from: 1, name: 'BALLOON' },
+  explosive:{ value: 50, w: 0.14, from: 3, name: 'EXPLOSIVE' },
 };
 const TYPE_KEYS = Object.keys(TYPES);
 /* localStorage keys (the game was called Tower Run before) */
@@ -148,7 +148,7 @@ const TEACH = {
   fragile:   { txt: 'FRAGILE: CRACKS EASILY', col: '#e3b7ff' },
   icecream:  { txt: 'ICE CREAM: DROP ON A PAIR', col: '#b5f2ff' },
   balloon:   { txt: 'BALLOON: LIGHTENS TOWER', col: '#a8f0a0' },
-  explosive: { txt: 'TNT: TIPS OFF = ALL GO', col: '#ff9a7a' },
+  explosive: { txt: 'TNT: COVER THE LIT FUSE', col: '#ff9a7a' },
   tall:      { txt: 'TALLER = WOBBLIER: WAIT', col: '#ffd447' }, // loop 6b: shown once, near 12 crates
 };
 const TALL_HINT_U = 0.3;  // instability at which the tall-tower lesson shows (12 crates)
@@ -167,7 +167,7 @@ function markSeen(t) {
  * another hint comes back the next time that type is on the claw) */
 function teachTypes() {
   const p = G.parcel;
-  if (!p || G.incoming > 0 || G.hint) return;
+  if (!p || G.incoming > 0 || G.hint || G.lesson.on) return;
   // only an impact in the next instant blocks a fresh lesson (it would be cut before it could be read)
   if (G.bird && !G.bird.crossed && G.route && G.bird.tc - G.route.t <= 0.3) return;
   // the tower gets wobblier as it grows (loop 6b): teach waiting for it to settle, once
@@ -183,15 +183,106 @@ function teachTypes() {
 /* other hints wait while a fresh lesson is on screen */
 function hintFree() {
   const h = G.hint;
-  return !h || !h.teach || h.max - h.t >= HINT_GUARD;
+  if (h && h.fuse) return false; // the lit fuse keeps the slot
+  return !G.lesson.on && (!h || !h.teach || h.max - h.t >= HINT_GUARD);
 }
 
+/* one-time lean lesson (stop 1): the tower is pinned to one side, then the
+ * other, and only leaning toward the tilt brings it back. fixMax caps how much
+ * of the lean counts, so a full-strength arrow key is not over in a flash */
+const LESSON = { tilt: 0.18, cap: 0.21, input: 0.25, fix: 0.35, fixMax: 0.5, worsen: 0.10, solved: 0.04, timeout: 6, minStack: 3, latest: 8, ease: 0.5, out: 0.6 };
+/* the words follow the last input used (G.input) */
+function lessonText() {
+  const right = G.lesson.state === 'right';
+  if (G.input === 'keys') return right ? 'HOLD → TO LEAN' : 'NOW HOLD ←';
+  return right ? 'DRAG RIGHT TO LEAN' : 'NOW DRAG LEFT';
+}
+function lessonSay() {
+  const side = G.lesson.state === 'right' ? 'right' : 'left';
+  const act = G.input === 'keys' ? 'Hold the ' + (side === 'right' ? 'Right' : 'Left') + ' Arrow' : 'Drag ' + side;
+  return 'Tipping ' + side + '. ' + act + ' to steady the tower.';
+}
+function startHalf(state) {
+  const L = G.lesson;
+  L.state = state; L.on = true; L.t = 0; L.from = L.angle = G.angle;
+  if (state === 'left') {
+    // a finger still holding the right lean starts over from where it is, so
+    // reversing is a short move (kept off the screen edge)
+    if (pointer.down && pointer.dragged) {
+      pointer.x0 = Math.min(Math.max(pointer.x, 40), pointer.x + GESTURE.dragX);
+      dragLean = 0;
+    }
+    if (keyLean === 0 && G.leanHold === null) { G.leanIn = 0; G.leanKeep = 0; }
+  }
+  showHint(lessonText(), '#ffd447', LESSON.timeout + 1);
+  G.hint.lesson = true;
+  AUDIO.pop(); buzz('wobble');
+  syncSR(true);
+}
+function endLesson() {
+  G.lesson.on = false;
+  G.angle = 0; G.omega = 0;
+  // a lean still held when the pendulum comes back would tip the straight tower:
+  // the key must be pressed again, and a drag starts over from where it is
+  keyLean = 0; dragLean = 0; G.leanIn = 0; G.leanKeep = 0; pointer.x0 = pointer.x;
+  G.legLeaned = false; // the lesson's leans do not spoil NO HANDS
+  if (G.hint && G.hint.lesson) G.hint = null;
+  syncSR(true);
+}
+/* replaces the pendulum while the tower is pinned (no detach, no tilt crack) */
+function stepLesson(h) {
+  const L = G.lesson;
+  L.t += h; G.omega = 0;
+  if (G.detachCd > 0) G.detachCd -= h;
+  G.bumpKick = Math.max(0, G.bumpKick - h * 4);
+  if (L.state === 'timeout') {
+    G.angle = lerp(L.from, 0, Math.min(1, L.t / LESSON.out));
+    if (L.t >= LESSON.out) endLesson();
+    return;
+  }
+  const side = L.state === 'right' ? 1 : -1;
+  if (L.t < LESSON.ease + h) { G.angle = L.angle = lerp(L.from, side * LESSON.tilt, Math.min(1, L.t / LESSON.ease)); return; }
+  const s = G.leanIn * side; // positive = toward the tilt
+  let mag = L.angle * side;
+  if (s > LESSON.input) mag = Math.max(0, mag - LESSON.fix * Math.min(s, LESSON.fixMax) * h);
+  else if (s < -LESSON.input) mag = Math.min(LESSON.cap, mag - LESSON.worsen * s * h);
+  G.angle = L.angle = mag * side;
+  if (mag <= LESSON.solved) {
+    if (L.state === 'right') { startHalf('left'); return; }
+    L.state = 'done';
+    markSeen('lean');
+    endLesson();
+    popup(VW / 2, RACK_Y + G.camOff + 24, 'YOU GOT IT!', '#55edb0', 22); // under the stack, clear of the drop
+    AUDIO.land(0.7); buzz('success');
+  } else if (L.t >= LESSON.timeout) { // not marked: it comes back next run
+    L.state = 'timeout'; L.t = 0; L.from = L.angle;
+    if (G.hint && G.hint.lesson) G.hint = null;
+    syncSR(true);
+  }
+}
+/* once per run: at stop 1, for a player who has not leaned it or built tall
+ * before; then keeps the pill's words in step with the input in use */
+function updateLesson() {
+  const L = G.lesson, r = G.route;
+  if (L.state === 'off' && r.stop === 1 && r.phase === 'ride' && !SEEN.has('lean') && !SEEN.has('tall') &&
+      (G.stack.length >= LESSON.minStack || r.t >= LESSON.latest)) startHalf('right');
+  if (L.on && G.hint && G.hint.lesson && G.hint.txt !== lessonText()) { G.hint.txt = lessonText(); syncSR(true); }
+}
+
+/* crates and requests unlock by tier: one step per tower delivered or carried,
+ * never past the stop (a failed delivery does not advance it) */
+function tierAt(stop) {
+  const r = G.route;
+  return r ? Math.min(stop, r.delivered + r.carried + 1) : 1;
+}
 function typeWeight(k) {
   // difficulty per stop: each stop moves a little weight from standard to explosive
-  const stop = G.route ? G.route.stop : 1;
-  const extra = Math.min(ROUTE.bombMax, (stop - 1) * ROUTE.bombPerStop);
+  const stop = G.route ? G.route.stop : 1, tier = tierAt(stop);
+  if (TYPES[k].from > tier) return 0;
+  const extra = TYPES.explosive.from > tier ? 0 : Math.min(ROUTE.bombMax, (stop - 1) * ROUTE.bombPerStop);
   if (k === 'explosive') return TYPES[k].w + extra;
-  if (k === 'standard') return TYPES[k].w - extra;
+  if (k === 'standard') // takes the locked types' share
+    return TYPE_KEYS.reduce((w, t) => w + (TYPES[t].from > tier ? TYPES[t].w : 0), TYPES[k].w - extra);
   return TYPES[k].w;
 }
 function pickType() {
@@ -639,7 +730,7 @@ function hitHole(h) {
  * covers a TNT), while a tower that shrank below it is missed. The push goes
  * the way it flies (backward, dir -1). A tower under ROUTE.birdMinCrates
  * crates when it is called gets no bird. It is gone 1.2 s after the crossing.
- * A live TNT hit explodes at the end of update(), never inside the pendulum. */
+ * A live TNT hit only lights its fuse (see hitBird). */
 function updateBird(rr, n, u) {
   if (G.noHoles) { rr.birds.length = 0; G.bird = null; }
   const b = G.bird;
@@ -691,19 +782,75 @@ function birdTarget(b) {
   if (!b || !n || b.perch) return null; // a percher lands softly: no TNT warning needed
   return G.stack[Math.min(n - 1, Math.floor(b.level))];
 }
-function liveTNT(it) { return !!(it && it.type === 'explosive' && !it.defused && !it.cracked); }
-/* what the bird hits decides what happens (owner, Dec 19): a live TNT
- * explodes and wipes the tower (as when it falls; a defused or cracked one is
- * a dud); ice cream or a frozen clump freezes the bird, which drops off with
- * no push; a fragile crate cracks and the tower rocks; any other crate only
- * rocks the tower. */
+function liveTNT(it) { return !!(it && it.type === 'explosive' && !it.defused && !it.cracked && !it.soaked); }
+/* TNT fuse (prototypes/tnt-fuse/BRIEF.md): a live TNT on top that tips past
+ * `lightAt` of its fall angle for `dwell` s, or is hit by a bird, burns for
+ * `t` s. A crate dropped on it puts it out (ice cream: a dud for good);
+ * steadying does not. `blast` is [from stop, crates taken besides the TNT].
+ * A lit TNT is always the top crate. */
+const TNT_FUSE = { t: 4.0, lightAt: 0.72, dwell: 0.2, blast: [[1, 2], [5, 6], [8, 12], [11, Infinity]] };
+function blastCount(stop) {
+  let n = TNT_FUSE.blast[0][1];
+  for (const [from, k] of TNT_FUSE.blast) if (stop >= from) n = k;
+  return n;
+}
+function litTNT() { const it = G.stack.at(-1); return it && it.fuse > 0 ? it : null; }
+function say(txt) { G.srNote = { txt, t: G.t }; syncSR(true); } // held 3 s, so a status update cannot cut it
+/* popups sit under the TNT: the space above the top crate is the drop line */
+function fusePopup(txt, col, size) {
+  const n = G.stack.length;
+  popup(crateX(Math.max(0, n - 1)), RACK_Y + G.camOff - n * PARCEL_H + 92, txt, col, size);
+}
+function lightFuse(it) {
+  it.fuse = TNT_FUSE.t; it.tip = 0;
+  showHint('FUSE LIT! COVER IT!', '#ff9a7a', TNT_FUSE.t);
+  G.hint.fuse = true;
+  fusePopup('FUSE LIT! COVER IT!', '#ff9a7a', 19);
+  AUDIO.whoosh(); buzz('fuse');
+  say('TNT fuse lit. Cover it with a crate or ice cream. Four seconds.');
+}
+/* a crate landed on a lit TNT */
+function coverFuse(it, by) {
+  it.fuse = 0;
+  if (by.type === 'icecream') {
+    it.soaked = true;
+    fusePopup('SOAKED! TNT IS A DUD', '#9fe8ff', 19);
+    AUDIO.defuse();
+    award('fuse');
+  } else {
+    fusePopup('FUSE OUT', '#55edb0', 20);
+    AUDIO.insulate();
+  }
+  buzz('land');
+  say('Fuse out.');
+}
+/* after the pendulum and the falling crates: light, burn, burn out */
+function updateFuse(dt) {
+  const n = G.stack.length, it = G.stack[n - 1];
+  const riding = G.running && !G.over && G.route && G.route.phase === 'ride';
+  if (riding && it && it.fuse > 0) {
+    const sec = Math.ceil(it.fuse);
+    it.fuse -= dt;
+    if (it.fuse <= 1e-6) burnout();
+    else if (Math.ceil(it.fuse) < sec) AUDIO.click();
+  } else if (riding && liveTNT(it) && G.detachCd <= 0 && Math.abs(tiltRatio()) > TNT_FUSE.lightAt) {
+    it.tip = (it.tip || 0) + dt;
+    if (it.tip >= TNT_FUSE.dwell - 1e-6) lightFuse(it);
+  } else if (it) it.tip = 0;
+  if (G.hint && G.hint.fuse && !litTNT()) G.hint = null;
+}
+/* what the bird hits decides what happens (owner, Dec 19): a live TNT on top
+ * lights its fuse, with no push, so it can still be covered (a lit one: nothing
+ * more; a defused, soaked or cracked one is a dud); ice cream or a frozen
+ * clump freezes the bird, which drops off with no push; a fragile crate cracks
+ * and the tower rocks; any other crate only rocks the tower. */
 function hitBird(b, n, u) {
   b.hit = true;
   const i = Math.min(n - 1, Math.floor(b.level)), it = G.stack[i];
   const x = crateX(i) + 20, y = RACK_Y + G.camOff - (i + 0.5) * PARCEL_H;
-  if (liveTNT(it)) {
-    b.boom = { x: crateX(i), y }; // goes off at the end of update(), with the stack still whole here
+  if (liveTNT(it) && i === n - 1) { // one covered just in time only rocks
     AUDIO.squawk();
+    if (!(it.fuse > 0)) lightFuse(it);
     return;
   }
   if (it.type === 'icecream' || it.frozen) {
@@ -777,12 +924,14 @@ const G = {
   failReason: '',          // last delivery failure cause, shown on game over
   hintDefuse: false, hintFreeze: false, lastPop: '',
   feed: null, hint: null,  // HUD banner slots (race feed / teach hints)
+  lesson: { state: 'off', on: false, t: 0, from: 0, angle: 0 }, // lean lesson: off -> right -> left -> done | timeout
+  input: window.matchMedia?.('(pointer: coarse)').matches ? 'touch' : 'keys', // last real input: 'touch' | 'mouse' | 'keys'
   stack: [],             // {type,value,offset,frozen,squash,bob}
   debris: [],            // falling parcels
   camOff: 0, shakeT: 0, shakeMag: 0,
   freezeClumps: 0, detachCd: 0,
   bumpKick: 0,
-  bird: null,              // the bird crossing now (loop P4): { tc, level, dir, hit, crossed, frozen, boom, perch, perched }
+  bird: null,              // the bird crossing now (loop P4): { tc, level, dir, hit, crossed, frozen, perch, perched }
   noHoles: false,          // automation hook: a calm road, no potholes and no birds (tests)
   noSlopes: false,         // automation hook: a flat road (tests)
   slope: 0,                // rad, smoothed slope under the trailer (loop P5): > 0 climbing
@@ -1014,6 +1163,7 @@ function resetRun() {
   newLeg();
   G.leanHold = null; G.hintDefuse = false; G.hintFreeze = false; G.lastPop = '';
   G.feed = null; G.hint = null; G.mood = null;
+  G.lesson = { state: 'off', on: false, t: 0, from: 0, angle: 0 }; G.srNote = null;
   G.depth = 0; G.intensity = 0.35; G.zoomPunch = 0; G.drift = 0;
   G.flashT = 0; G.passFlash = 0; G.ringPulse = 0; G.scorePulse = 0;
   resetRival();
@@ -1196,7 +1346,7 @@ const ROUTE = {
 };
 /* customer requests (spec): each stop asks one simple thing; meeting it is
  * ×1.5 on that delivery. Kinds unlock and numbers grow with the stop. */
-const REQUEST = { bonus: 1.5, bonusNo: 2, carryGrow: 0.6, carryMin: 10, iceShare: 0.2, fragileShare: 0.13, iceMin: 3, firstTower: 13, beatBy: 2, cratesGrow: 0.15, cratesMin: 10, cratesMax: 40, intactFirst: 2, intactMax: 6, iceMax: 8, maxCracked: 2 };
+const REQUEST = { bonus: 1.5, bonusNo: 2, carryGrow: 0.6, carryMin: 10, iceShare: 0.2, fragileShare: 0.13, iceMin: 3, firstTower: 7, beatBy: 2, cratesGrow: 0.15, cratesMin: 10, cratesMax: 40, intactFirst: 2, intactMax: 6, iceMax: 8, maxCracked: 2 };
 /* a "no X" customer pays ×2 (giving up balloons or TNT costs points and
  * balance, so ×1.5 did not pay; ×2.5 until loop 7a shrank the landing combo)
  * and lets you toss every X for free */
@@ -1206,13 +1356,15 @@ function freeToss(type) {
   return !!q && ((q.kind === 'noBalloon' && type === 'balloon') || (q.kind === 'noTNT' && type === 'explosive'));
 }
 const REQUEST_KINDS = [
-  { kind: 'crates', from: 1 }, { kind: 'fragile', from: 1 }, { kind: 'noBalloon', from: 2 },
+  { kind: 'crates', from: 1 }, { kind: 'fragile', from: 2 }, { kind: 'noBalloon', from: 2 },
   { kind: 'icecream', from: 2 }, { kind: 'noTNT', from: 3 }, { kind: 'fewCracks', from: 4 },
 ];
 function makeRequest(stop, last) {
   // a carried tower may already break a "no X" ask: never draw one that is lost before it starts
   const broken = k => (k === 'noBalloon' || k === 'noTNT' || k === 'fewCracks') && !requestStatus({ kind: k, n: k === 'fewCracks' ? REQUEST.maxCracked : 0 }).met;
-  const pool = REQUEST_KINDS.filter(k => k.from <= stop && k.kind !== last && !broken(k.kind));
+  const tier = tierAt(stop);
+  let pool = REQUEST_KINDS.filter(k => k.from <= tier && !broken(k.kind));
+  if (pool.some(k => k.kind !== last)) pool = pool.filter(k => k.kind !== last); // no repeat, if there is a choice
   const kind = pool[(Math.random() * pool.length) | 0].kind;
   // the asks follow the player (towers depend on skill): base = your last delivered
   // uncarried tower, or the tower you are carrying now if that is taller
@@ -1512,7 +1664,14 @@ function newTower() {
 function arrive() {
   const r = G.route;
   r.phase = 'brake'; r.t = 0;
+  if (G.lesson.on) { G.lesson.state = 'timeout'; endLesson(); } // the stop cuts the lesson short: not marked
   showFeed('ARRIVING: ' + r.customer, '#ffd447', 1.6);
+  const lit = litTNT();
+  if (lit) { // the bike stops: the fuse goes out, unused
+    lit.fuse = 0;
+    fusePopup('SAFE AT THE DOOR', '#55edb0', 20);
+    say('Fuse out.');
+  }
 }
 /* how long the rider's reaction lasts (s): thumbs up on a delivery, dejected on a failure */
 const RIDER_MOOD = { happy: ROUTE.closeT, sad: 2.2 };   // the reaction holds through the whole close-up, then clears as the leg starts
@@ -1583,7 +1742,7 @@ function carryLabel() {
 }
 function showStackChip() { return !(G.route && G.route.phase === 'choose' && !G.over); }
 function tossRect() {
-  if (G.badgeToast || G.route.phase !== 'ride') return null;
+  if (G.route.phase !== 'ride') return null;
   return { x: VW - SAFE_R - 108, y: VH - SAFE_B - 58, w: 108, h: 44 };
 }
 const inRect = (q, x, y) => x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h;
@@ -1695,6 +1854,7 @@ function attach(d) {
   G.stack.push(item);
   const below = G.stack[n - 1];
   if (below) below.squash = Math.max(below.squash, 0.7); // impact travels down the stack
+  if (below && below.fuse > 0) coverFuse(below, item);
   const di = G.debris.indexOf(d);
   if (di >= 0) G.debris.splice(di, 1);
 
@@ -1815,7 +1975,7 @@ function syncSynergy() {
     const near = (i > 0 && s[i - 1].frozen) || (i < s.length - 1 && s[i + 1].frozen);
     const px = crateX(i), py = RACK_Y + G.camOff - (i + 0.5) * PARCEL_H;
     if (it.type === 'explosive') {
-      if (it.cracked) continue; // a dud: nothing to defuse or re-arm
+      if (it.cracked || it.soaked) continue; // a dud: nothing to defuse or re-arm
       if (near && !it.defused) {
         it.defused = true;
         if (!defused) {
@@ -1859,7 +2019,7 @@ function detachTop(reason) {
   const d = {
     x, y, vx: sway * (60 + Math.abs(G.omega) * 90), vy: -120, rot: G.angle, vr: sway * rnd(2, 4),
     type: top.type, value: top.value, kind: 'lost', frozen: top.frozen,
-    defused: top.defused, insulated: top.insulated, cracked: top.cracked,
+    defused: top.defused, insulated: top.insulated, cracked: top.cracked, soaked: top.soaked,
   };
   G.debris.push(d);
   G.combo = 0;
@@ -1867,13 +2027,18 @@ function detachTop(reason) {
   G.shakeT = 0.3; G.shakeMag = 6;
   AUDIO.fall(); buzz('collapse');
 
-  if (top.type === 'explosive' && !top.defused && !top.cracked) { explode(x, y); return; }
-  if (top.type === 'balloon') {
+  if (liveTNT(top)) {
+    // tipped off (lit or not): it goes off on the street; one thrown by a blast does not
+    if (reason !== 'blast') {
+      d.bomb = true;
+      popup(x, y - 26, 'LOOK OUT!', '#ff8a6a', 18);
+    }
+  } else if (top.type === 'balloon') {
     d.kind = 'float'; d.vy = -170; d.vx = sway * 30;
     popup(x, y - 26, 'FLOATED!', '#7fe3ff', 18);
     AUDIO.pop();
   } else if (top.type === 'explosive') {
-    // defused or cracked: tumbles down inert — no detonation, no stack wipe
+    // defused, soaked or cracked: tumbles down inert, no detonation
     popup(x, y - 26, top.cracked && !top.defused ? 'DUD!' : 'INERT!', '#9fe8ff', 20);
     d.vr *= 0.35; // slow icy tumble
     AUDIO.inertFall();
@@ -1886,40 +2051,47 @@ function detachTop(reason) {
   if (G.stack.length === 0) failDelivery('STACK COLLAPSED!');
 }
 
-/* an explosive that missed the stack goes off on the street: big shake,
- * the top 2 crates fly off, the run continues (spec: base fix 2) */
-function groundBlast(x, y) {
-  if (!G.running || G.over) return; // the run already ended: no late blast
+/* an explosive that missed or tipped off goes off on the street: big shake,
+ * the top N crates fly off, the run continues (spec: base fix 2) */
+function blastFx(x, y) {
   AUDIO.boom(); buzz('blast');
   G.shakeT = 0.5; G.shakeMag = 13;
   burst(0, 0, 34, () => spawnP(x + rnd(-24, 24), y + rnd(-18, 6), rnd(-240, 240), rnd(-300, -20), rnd(0.5, 1.0), rnd(3, 6), ['#ff6a3e', '#ffd447', '#7a7a85', '#f04a3e'][(Math.random() * 4) | 0], 240, rnd(0, 1) | 0, rnd(-10, 10)));
   burst(0, 0, 10, () => spawnP(x, y, rnd(-70, 70), rnd(-50, 10), 1.1, rnd(8, 13), '#5a5a64', -40, 2, rnd(-3, 3)));
+}
+/* takes the top N crates of the current stop; a TNT among them does not go off again */
+function blastTop() {
   let lost = 0;
-  const stop0 = G.route.stop;
-  for (let k = 0; k < 2 && G.running && !G.over && G.stack.length > 0; k++) {
+  const stop0 = G.route.stop, n = blastCount(stop0);
+  for (let k = 0; k < n && G.running && !G.over && G.stack.length > 0; k++) {
     detachTop('blast'); lost++;
     if (G.route.stop !== stop0) break; // the tower is gone: a new one is not blasted
   }
-  if (G.over || G.route.stop !== stop0) return; // a knocked-off live explosive wiped the tower, or nothing is left
-  popup(x, y - 60, 'BOOM! -' + lost + (lost === 1 ? ' CRATE' : ' CRATES'), '#ff8a6a', 22);
+  return lost;
+}
+function boomPopup(x, y, lost) {
+  popup(x, y, 'BOOM! -' + lost + (lost === 1 ? ' CRATE' : ' CRATES'), '#ff8a6a', 22);
+}
+function groundBlast(x, y) {
+  if (!G.running || G.over) return; // the run already ended: no late blast
+  blastFx(x, y);
+  const stop0 = G.route.stop, lost = blastTop();
+  if (G.over || G.route.stop !== stop0) return; // nothing is left
+  boomPopup(x, y - 60, lost);
   G.omega += (Math.sign(aimX() - x) || 1) * 0.12; // the shock rocks the tower away from the blast
 }
-
-function explode(x, y) {
-  AUDIO.boom(); buzz('error');
-  G.shakeT = 0.7; G.shakeMag = 18;
-  burst(0, 0, 46, () => spawnP(x + rnd(-30, 30), y + rnd(-30, 30), rnd(-260, 260), rnd(-320, 40), rnd(0.5, 1.1), rnd(3, 7), ['#ff6a3e', '#ffd447', '#7a7a85', '#f04a3e'][(Math.random() * 4) | 0], 240, rnd(0, 1) | 0, rnd(-10, 10)));
-  burst(0, 0, 14, () => spawnP(x, y, rnd(-80, 80), rnd(-60, 20), 1.2, rnd(8, 14), '#5a5a64', -40, 2, rnd(-3, 3)));
-  // wipe remaining stack
-  const n = G.stack.length;
-  for (let i = 0; i < n; i++) {
-    const sx = crateX(i), sy = RACK_Y + G.camOff - (i + 0.5) * PARCEL_H;
-    burst(sx, sy, 3, () => spawnP(sx + rnd(-16, 16), sy, rnd(-200, 200), rnd(-280, -60), 0.9, rnd(3, 5), '#c9a06a', 260, 0, rnd(-8, 8)));
-  }
-  G.stack.length = 0;
-  G.freezeClumps = 0;
-  popup(x, y - 40, 'BOOM!', '#ff6a3e', 30);
-  failDelivery('BOOM! STACK WIPED!');
+/* the fuse ran out: the TNT is destroyed, then the crates below it */
+function burnout() {
+  const n = G.stack.length, x = crateX(n - 1), y = RACK_Y + G.camOff - (n - 0.5) * PARCEL_H;
+  blastFx(x, y);
+  G.stack.pop();
+  if (G.towerBadge) G.towerBadge.lost++;
+  G.perfRun = 0; G.combo = 0;
+  if (!G.stack.length) { failDelivery('STACK COLLAPSED!'); return; }
+  const stop0 = G.route.stop, lost = blastTop() + 1;
+  if (G.over || G.route.stop !== stop0) return;
+  syncSynergy();
+  boomPopup(x, y + 60, lost);
 }
 
 /* ============================ rival tower =========================== */
@@ -2067,6 +2239,7 @@ function prepHazards() {
   updateBird(rr, n, u);
 }
 function stepBalance(h) {
+  if (G.lesson.on) { stepLesson(h); return; }
   const n = G.stack.length, u = instability(n);
   // gravity torque, shifted by placement imbalance (bias): sloppy stacking tips the equilibrium
   let gTorq = 1.5 + Math.min(n, 10) * 0.07 + INSTAB.torque * u;
@@ -2208,6 +2381,7 @@ function update(dt) {
       if (G.over || !G.running || G.route.stop !== stop0 || G.route.phase !== phase0) { physAcc = 0; break; }
     }
     if (steps >= 32) physAcc = 0;
+    updateLesson();
     teachTypes();
     birdHint();
     // synergy teach hints (once per run, in the player's terms)
@@ -2347,13 +2521,8 @@ function update(dt) {
     if (b.x > VW + 60) b.on = false;
   }
 
-  // a bird that hit a live TNT: the blast comes here, after the pendulum and
-  // the detach checks are done with this frame's stack
-  if (G.bird && G.bird.boom && !G.bird.boomed && G.running && !G.over) {
-    G.bird.boomed = true;
-    const at = G.bird.boom;
-    explode(at.x, at.y);
-  }
+  // after the falling crates, so one landing on the last frame still counts
+  updateFuse(dt);
   // engine sound
   AUDIO.engine(norm, G.running && !G.over);
 
@@ -2597,6 +2766,42 @@ function roundChip(x, y, w, h, r, fill, stroke, lw) {
   if (stroke) { cx2.strokeStyle = stroke; cx2.lineWidth = lw || 3; cx2.stroke(); }
 }
 
+/* the lit fuse on the TNT crate's own face (never above it: that is the drop
+ * line): spark, seconds left, and one ring arc per second */
+function drawFuse() {
+  const it = litTNT();
+  if (!it || !G.route || G.route.phase !== 'ride' || G.over) return;
+  const i = G.stack.length - 1;
+  let c = R3D.ok && R3D.crateScreen ? R3D.crateScreen(i) : null;
+  if (!c || !c.vis) c = { x: crateX(i), y: RACK_Y + G.camOff - (i + 0.5) * PARCEL_H, hw: 26, hh: PARCEL_H / 2 };
+  const r = clamp(c.hh - 7, 14, 18), x = c.x + c.hw - r - 1, y = c.y - c.hh + r + 1;
+  const sec = Math.ceil(it.fuse);
+  cx2.save();
+  cx2.textAlign = 'center'; cx2.textBaseline = 'middle';
+  cx2.fillStyle = '#142742';
+  cx2.beginPath(); cx2.arc(x, y, r, 0, TAU); cx2.fill();
+  cx2.strokeStyle = '#ffd447'; cx2.lineWidth = 3;
+  const seg = TAU / TNT_FUSE.t;
+  for (let k = 0; k < sec; k++) {
+    cx2.beginPath(); cx2.arc(x, y, r - 1.5, -TAU / 4 + k * seg + 0.1, -TAU / 4 + (k + 1) * seg - 0.1); cx2.stroke();
+  }
+  cx2.font = '900 ' + Math.round(r * 1.25) + 'px system-ui, sans-serif';
+  cx2.fillStyle = '#ffffff';
+  cx2.fillText(String(sec), x, y + 1);
+  // spark on a short stub, blinking at 2 Hz (solid without flash, still without motion)
+  const sx = x - r - 1, sy = y - r + 6;
+  cx2.strokeStyle = '#142742'; cx2.lineWidth = 3;
+  cx2.beginPath(); cx2.moveTo(x - r * 0.7, y - r * 0.7); cx2.lineTo(sx, sy); cx2.stroke();
+  const on = !SETTINGS.flash || !SETTINGS.motion || Math.sin(G.t * TAU * 2) > 0;
+  cx2.fillStyle = on ? '#fff1b0' : '#ff6a3e';
+  cx2.beginPath();
+  for (let k = 0; k < 8; k++) {
+    const a = k * TAU / 8, q = k % 2 ? 3 : 7;
+    cx2.lineTo(sx + Math.cos(a) * q, sy + Math.sin(a) * q);
+  }
+  cx2.fill();
+  cx2.restore();
+}
 function drawHUD() {
   /* beauty capture: skip secondary chrome so critic compares world vs world */
   const beauty = !!window.__beauty;
@@ -2694,7 +2899,15 @@ function drawHUD() {
   cx2.fillStyle = '#142742';
   cx2.fillRect(mx + half - 1, my - 3, 2, mh + 6);
   roundChip(nx - 4, my - 4, 8, mh + 8, 4, '#fff', '#142742', 2);
-  if (danger) {
+  if (G.lesson.on && G.lesson.state !== 'timeout') { // lesson: a big arrow on the side to lean to
+    const right = G.lesson.state === 'right', x = right ? mx + mw + 23 : mx - 23, y = my + 10; // narrow: clear of the NEXT tile on a phone
+    const k = SETTINGS.motion ? 1 + 0.1 * Math.sin(G.t * 4) : 1;
+    cx2.save(); cx2.translate(x, y); cx2.scale(k, k);
+    roundChip(-15, -20, 30, 40, 9, '#ffd447', '#142742', 3);
+    cx2.font = '900 22px system-ui, sans-serif'; cx2.fillStyle = '#142742';
+    cx2.fillText(right ? '▶' : '◀', 0, 1);
+    cx2.restore();
+  } else if (danger) {
     const x = tilt > 0 ? mx + mw + 23 : mx - 23;
     roundChip(x - 13, my - 5, 26, 26, 8, '#ac2b28', '#fff', 2);
     cx2.font = '900 18px system-ui, sans-serif'; cx2.fillStyle = '#fff';
@@ -2771,6 +2984,7 @@ function drawHUD() {
   drawChoice();
   drawBanners();
   drawBadgeToast();
+  drawFuse();
 }
 
 /* the buttons' second lines: what each number includes */
@@ -2886,7 +3100,8 @@ function drawRoute() {
 
 /* Reserve the road below the wheels for messages, away from the swing. */
 function bannerYs(hasHint) {
-  const hint = VH - SAFE_B - (showStackChip() ? 80 : 114);
+  const lift = G.badgeToast && G.route && G.route.phase === 'ride' ? 48 : 0; // clear of the toast above TOSS
+  const hint = VH - SAFE_B - (showStackChip() ? 80 : 114) - lift;
   return { feed: hint - (hasHint ? 34 : 0), hint };
 }
 /* a new badge: a small seal slides in at the bottom right, on the road under
@@ -2895,7 +3110,8 @@ function bannerYs(hasHint) {
 const SEAL_COL = ['#ffd447', '#d98a4a', '#cfd8e6', '#ffd447'];
 const BADGE_FONT = '900 12px system-ui, sans-serif';
 function badgeToastRect(vw, textW) {
-  const h = 40, y = VH - SAFE_B - 56, minX = SAFE_L + 114 + 10; // right of the STACK chip
+  // on the ride it sits above the TOSS button, never on it
+  const h = 40, y = VH - SAFE_B - (G.route && G.route.phase === 'ride' ? 58 + 8 + h : 56), minX = SAFE_L + 114 + 10; // right of the STACK chip
   const w = Math.min(textW + 46, vw - SAFE_R - minX);
   return { x: vw - SAFE_R - w, y, w, h, textMax: w - 46 };
 }
@@ -2989,6 +3205,9 @@ let pointer = { down: false, id: null, x0: 0, y0: 0, x: 0, y: 0, t0: 0, dragged:
  * and lose the drop). Lean grows from 0 once past dragX, with no jump. */
 const GESTURE = { tapMs: 600, tapSlop: 18, dragX: 16, tapJitterMs: 240, tapJitterX: 24, swipeDy: 60, swipeMs: 600, swipeRatio: 1.3 };
 let dragLean = 0, keyLean = 0;
+/* when the finger moved, not when a slow frame got round to it: a stutter must
+ * not turn a tap into a long press */
+const eventMs = e => e && e.timeStamp > 0 ? e.timeStamp : performance.now();
 function firstGesture() {
   AUDIO.init(); AUDIO.resume();
   try { if (window.HAPTICS) HAPTICS.unlock(); } catch (e) { /* ignore */ }
@@ -3007,13 +3226,16 @@ function cancelPointer() {
   dragLean = 0; G.leanKeep = 0;
   if (keyLean === 0 && G.leanHold === null) G.leanIn = 0;
 }
+function noteInput(e) { if (e.pointerType) G.input = e.pointerType === 'mouse' ? 'mouse' : 'touch'; }
+document.addEventListener('pointerdown', noteInput, true); // the overlay buttons count too
 cv.addEventListener('pointerdown', e => {
   e.preventDefault();
+  noteInput(e);
   if (pointer.down || menuOpen || G.paused) return; // only the primary finger drives the game
   firstGesture();
   const p = canvasPoint(e), x = p.x, y = p.y;
   pointer.down = true; pointer.id = e.pointerId === undefined ? 0 : e.pointerId;
-  pointer.x0 = pointer.x = x; pointer.y0 = pointer.y = y; pointer.t0 = performance.now(); pointer.dragged = false;
+  pointer.x0 = pointer.x = x; pointer.y0 = pointer.y = y; pointer.t0 = eventMs(e); pointer.dragged = false;
   if (e.pointerId !== undefined && cv.setPointerCapture) { try { cv.setPointerCapture(e.pointerId); } catch (err) { /* optional */ } }
   if (!G.running) { tryStartFromTap(); releasePointer(); return; }
   if (G.route && (G.route.phase === 'count' || G.route.phase === 'done')) {
@@ -3041,7 +3263,7 @@ cv.addEventListener('pointermove', e => {
 function pointerEnd(e) {
   if (!pointer.down) return;
   if (e && e.pointerId !== undefined && pointer.id !== null && e.pointerId !== pointer.id) return;
-  const dt = performance.now() - pointer.t0;
+  const dt = eventMs(e) - pointer.t0;
   if (e && e.clientY !== undefined) { const p = canvasPoint(e); pointer.x = p.x; pointer.y = p.y; }
   const dx = pointer.x - pointer.x0, dy = pointer.y - pointer.y0;
   const wasDragged = pointer.dragged;
@@ -3059,11 +3281,9 @@ function pointerEnd(e) {
   }
   if (dy > GESTURE.swipeDy && dy > Math.abs(dx) * GESTURE.swipeRatio && dt < GESTURE.swipeMs) { G.leanIn = 0; dragLean = 0; refuse(); return; }
   if (Math.abs(dy) > GESTURE.tapSlop) return; // a short flick is not a tap: never drop by accident
-  if (dt < GESTURE.tapMs) {
-    const toss = tossRect();
-    if (toss && inRect(toss, pointer.x0, pointer.y0)) refuse();
-    else drop();
-  }
+  const toss = tossRect();
+  if (toss && inRect(toss, pointer.x0, pointer.y0)) refuse(); // a button: a slow press counts too
+  else if (dt < GESTURE.tapMs) drop();
 }
 cv.addEventListener('pointerup', e => { e.preventDefault(); pointerEnd(e); }, { passive: false });
 cv.addEventListener('pointercancel', cancelPointer);
@@ -3082,6 +3302,7 @@ window.addEventListener('keydown', e => {
     return;
   }
   if (menuOpen || (e.target?.tagName === 'BUTTON' && (e.code === 'Space' || e.code === 'Enter'))) return;
+  if (/^(Space|Enter|Arrow(Left|Right|Up|Down))$/.test(e.code)) G.input = 'keys';
   if (G.running && G.route && G.route.phase === 'choose' && (e.code === 'Space' || e.code === 'Enter' || e.code === 'ArrowUp')) {
     e.preventDefault(); chooseDelivery(e.code === 'ArrowUp' ? 'continue' : 'deliver'); return;
   }
@@ -3183,7 +3404,10 @@ function syncSR(force) {
   if (!G.route) return;
   const danger = Math.abs(tiltRatio()) > 0.72;
   const phase = G.route.phase;
-  const txt = 'Score ' + Math.floor(G.scoreF + G.bonus) + '. ' + G.stack.length + ' crates. ' +
+  // the lesson and the fuse speak alone: with the score and metres in it, the
+  // same instruction would be read again at every change
+  const note = G.srNote && G.t - G.srNote.t < 3 ? G.srNote.txt : G.lesson.on && G.lesson.state !== 'timeout' ? lessonSay() : '';
+  const txt = note || 'Score ' + Math.floor(G.scoreF + G.bonus) + '. ' + G.stack.length + ' crates. ' +
     (phase === 'ride' ? Math.ceil(G.route.legLeft) + ' metres to stop ' + G.route.stop + '.' :
      phase === 'choose' ? 'At stop ' + G.route.stop + '. Space delivers, Arrow Up carries on.' :
      phase === 'count' || phase === 'done' ? 'Delivering at stop ' + G.route.stop + '.' : 'Arriving at stop ' + G.route.stop + '.') +
@@ -3322,7 +3546,9 @@ const api = {
       combo: G.combo,
       speed: +G.speed.toFixed(2),
       angle: +G.angle.toFixed(4),
-      stack: G.stack.map(s => ({ type: s.type, value: s.value, offset: +s.offset.toFixed(2), frozen: !!s.frozen, defused: !!s.defused, insulated: !!s.insulated, cracked: !!s.cracked })),
+      stack: G.stack.map(s => ({ type: s.type, value: s.value, offset: +s.offset.toFixed(2), frozen: !!s.frozen, defused: !!s.defused, insulated: !!s.insulated, cracked: !!s.cracked, soaked: !!s.soaked, fuse: s.fuse > 0 ? +s.fuse.toFixed(2) : 0 })),
+      fuse: litTNT() ? +litTNT().fuse.toFixed(2) : null,
+      soaked: G.stack.filter(s => s.soaked).length,
       parcel: G.parcel ? { type: G.parcel.type, value: G.parcel.value } : null,
       clawX: Math.round(clawX()),
       incoming: +G.incoming.toFixed(2),
@@ -3358,6 +3584,9 @@ const api = {
       holes: G.route ? G.route.holes.length : 0, slope: +G.slope.toFixed(3),
       bird: G.bird ? { in: +(G.bird.tc - G.route.t).toFixed(2), hit: G.bird.hit, tnt: liveTNT(birdTarget(G.bird)) } : null,
       clumps: G.freezeClumps,
+      lesson: G.lesson.state,
+      tier: tierAt(G.route ? G.route.stop : 1),
+      input: G.input,
       defuseReady: defuseReady(),
     };
   },

@@ -172,7 +172,7 @@ test('the bird icon (2D fallback) sits on screen, above the ramp warning', () =>
   }
 });
 
-test('what the bird hits decides the effect: TNT blows up, ice freezes it, fragile cracks, others rock', () => {
+test('what the bird hits decides the effect: TNT lights, ice freezes it, fragile cracks, others rock', () => {
   const hit = (top, extra) => {
     const g = sky(8, 13, [0.5], top);
     Object.assign(g.G.stack[7], extra || {});
@@ -181,10 +181,10 @@ test('what the bird hits decides the effect: TNT blows up, ice freezes it, fragi
     return { g, b: g.G.bird, n: g.G.stack.length, angle: g.G.angle, top: g.G.stack[7], rep: g.G.route.rep - rep0 };
   };
   const tnt = hit('explosive');
-  assert.strictEqual(tnt.n, 1, 'live TNT wipes the tower (a fresh base crate follows)');
-  assert.strictEqual(tnt.g.G.route.stop, 14, 'the delivery failed and a new leg started');
-  assert.strictEqual(tnt.rep, -1, 'one delivery lost');
-  assert.ok(tnt.b === null || tnt.b.boom, 'the bird went with it');
+  assert.strictEqual(tnt.n, 8, 'the tower stays whole');
+  assert.ok(tnt.top.fuse > 0, 'the fuse is lit');
+  assert.ok(Math.abs(tnt.angle) < 1e-6, 'no push');
+  assert.strictEqual(tnt.rep, 0);
   for (const dud of [{ defused: true }, { cracked: true }]) {
     const d = hit('explosive', dud);
     assert.strictEqual(d.n, 8, 'a dud does not blow: ' + JSON.stringify(dud));
@@ -202,10 +202,12 @@ test('what the bird hits decides the effect: TNT blows up, ice freezes it, fragi
   assert.ok(bal.angle < -0.01 && bal.n === 8, 'a balloon only rocks');
 });
 
-test('a bird on a live TNT on the last delivery ends the run without crashing', () => {
-  const g = sky(8, 13, [0.5], 'explosive');
+test('a fuse lit by a bird that burns out on the last delivery ends the run without crashing', () => {
+  const g = sky(3, 13, [], 'explosive');
   g.G.route.rep = 1;
-  g.step(0.8, quiet(g)); // detach checks left running: they must not read a wiped stack
+  g.G.stack = g.G.stack.slice(-1);
+  g.G.stack[0].fuse = 0.1;
+  g.step(0.3, quiet(g));
   assert.strictEqual(g.G.over, true);
 });
 
@@ -216,7 +218,8 @@ test('covering a TNT with a new crate in time saves it: the bird hits the cover'
   g.G.stack.push(crate('standard')); // a crate lands on the TNT before the bird holds its height
   g.step(1.5, () => { quiet(g)(); g.G.detachCd = 99; });
   assert.strictEqual(g.G.stack.length, 9, 'tower whole');
-  assert.ok(g.G.bird === null || (g.G.bird.hit && !g.G.bird.boom));
+  assert.ok(g.G.bird === null || g.G.bird.hit);
+  assert.ok(!g.G.stack.some(c => c.fuse > 0), 'the cover kept the fuse unlit');
   // covered with ice cream: the bird freezes (and the existing ice rule defuses the TNT)
   const h = sky(8, 13, [1.5], 'explosive');
   h.step(0.3, quiet(h));
@@ -225,12 +228,15 @@ test('covering a TNT with a new crate in time saves it: the bird hits the cover'
   assert.ok(h.G.bird && h.G.bird.frozen && h.G.stack.length === 9);
 });
 
-test('too late to cover: once the bird holds its height the TNT still goes off', () => {
+test('covered in the last moment: the bird hits the TNT but a lit one is only ever on top', () => {
   const g = sky(8, 13, [1.5], 'explosive');
   g.step(1.4, quiet(g)); // inside the last 0.12 s
   g.G.stack.push(crate('standard'));
   g.step(0.5, () => { quiet(g)(); g.G.detachCd = 99; });
-  assert.strictEqual(g.G.route.stop, 14, 'delivery failed');
+  assert.ok(g.G.bird && g.G.bird.hit);
+  assert.strictEqual(g.G.stack.length, 9);
+  assert.ok(!g.G.stack.some(c => c.fuse > 0));
+  assert.ok(g.G.angle < -0.01, 'it only rocks the tower');
 });
 
 test('a tower under 4 crates gets no bird', () => {
