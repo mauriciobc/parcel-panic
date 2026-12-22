@@ -1,0 +1,2 @@
+// Shares jobs between worker processes.
+const {fork}=require('child_process');module.exports=(file,jobs,W,fn,done)=>{if(process.argv[2]==='w'){process.on('message',j=>process.send([j,fn(j)]));process.send('hi');return;}const out=[];let live=W;for(let k=0;k<W;k++){const c=fork(file,['w']);c.on('message',r=>{if(r!=='hi')out.push(r);const j=jobs.shift();if(j)c.send(j);else{c.kill();if(!--live)done(out);}});}};

@@ -25,15 +25,15 @@ window.R3D = (function () {
   const PH = 50;               // PARCEL_H
   /* ------------- split-scale display mapping (R7) -------------
    * The camera follows the tower farther before locking, then compresses
-   * lower levels while keeping every parcel as a separate model. The top T4
+   * lower levels while keeping every parcel as a separate model. The top FULL_TOP
    * levels stay at full scale; the route gauge carries the absolute count. */
-  const T4 = 4;                // top levels kept at full parcel scale
+  const FULL_TOP = 2;          // top levels kept at full parcel scale; the rest share the height left, so each stays readable
   const DCAP = 930;            // farther pullback keeps more of the parcel tower in frame
   const TOP_TGT = 170;         // screen y the carried-cluster top must clear (below the HUD band)
   const BASE_TGT = 690;        // screen y anchor for the ground under the rig
   const RIV_FH = 42;           // rival floor height at full scale
   const DISP = { n: -1, F: 0, S: 0, STarget: null, K: 0, sTop: 1, sLow: 1, hCut: 0,
-    spine: false, locked: false, gap: 110, head: 165, fallK: 0.6, carryX: 195 };
+    spine: false, locked: false, gap: 110, head: 165, fallK: 0.6, carryX: 195, cap: null };
   let inited = false, ok = false, degraded = 0;
   function viewW() { return SIM && SIM.view && SIM.view.VW ? SIM.view.VW : 390; }
   function viewH() { return SIM && SIM.view && SIM.view.VH ? SIM.view.VH : 844; }
@@ -48,7 +48,7 @@ window.R3D = (function () {
   let lowMode = false;         // auto quality: shadows off when fps collapses
 
 
-  let V1, V2, V3, M4, Q4, COL, COL2;
+  let V1, V2, V3, M4, Q4, EUL, COL, COL2;
 
   /* ---------------- shared materials / geometry caches ---------------- */
   const MATS = new Map();
@@ -94,21 +94,27 @@ window.R3D = (function () {
     '  worldPosition.y += ppRoadH( worldPosition.x );',
     '#endif'].join('\n');
   const ppPatched = new Map();
-  function ppPatch(m) {
+  function ppPatch(m, role) {
     if (!m || m.userData.pp) return m;
-    let c = ppPatched.get(m);
+    if (m.fog === false) role = 'glow';
+    let byRole = ppPatched.get(m);
+    if (!byRole) ppPatched.set(m, byRole = {});
+    let c = byRole[role];
     if (!c) {
       c = m.clone();
       c.userData.pp = true;
       c.onBeforeCompile = (sh) => {
-        sh.uniforms.ppPts = PP.ppPts; sh.uniforms.ppN = PP.ppN;
+        Object.assign(sh.uniforms, PP, PPD, ppRole(role));
         sh.vertexShader = sh.vertexShader
-          .replace('#include <common>', '#include <common>\n' + PP_GLSL)
-          .replace('#include <project_vertex>', PP_PROJECT)
+          .replace('#include <common>', '#include <common>\n' + PP_GLSL + '\n' + PP_VERT)
+          .replace('#include <project_vertex>', PP_PROJECT + PP_TAG)
           .replace('#include <worldpos_vertex>', PP_WORLDPOS);
+        sh.fragmentShader = sh.fragmentShader
+          .replace('#include <common>', '#include <common>\n' + PP_FRAG)
+          .replace('#include <color_fragment>', PP_PAINT);
       };
       c.customProgramCacheKey = () => 'pp-relief';
-      ppPatched.set(m, c);
+      byRole[role] = c;
     }
     return c;
   }
@@ -121,7 +127,9 @@ window.R3D = (function () {
       root.traverse(o => {
         if (!(o.isMesh || o.isLine) || o.userData.ppDone) return;
         o.userData.ppDone = true;
-        o.material = Array.isArray(o.material) ? o.material.map(ppPatch) : ppPatch(o.material);
+        let role = 'none';
+        for (let q = o; q && q !== root; q = q.parent) if (q.userData.role) { role = q.userData.role; break; }
+        o.material = Array.isArray(o.material) ? o.material.map(m => ppPatch(m, role)) : ppPatch(o.material, role);
         if (o.castShadow && o.isMesh) {
           if (!ppDepth) {
             ppDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
@@ -332,11 +340,11 @@ window.R3D = (function () {
     }
     DISP.F = F;
     if (DISP.STarget === null || DISP.STarget > F) DISP.STarget = F;
-    const tgt = Math.min(DISP.STarget, F);
+    const tgt = Math.min(DISP.STarget, F, DISP.cap ?? F);   // cap: held under the stop bridge
     DISP.S += (tgt - DISP.S) * (1 - Math.exp(-dt * (tgt < DISP.S ? 7 : 3.2)));
     if (Math.abs(tgt - DISP.S) < 0.4) DISP.S = tgt;
     DISP.S = clamp(DISP.S, 0, Math.max(0, F));
-    const K = Math.min(n, T4) * PH;
+    const K = Math.min(n, FULL_TOP) * PH;
     DISP.K = K;
     if (F <= K + 0.5 || DISP.S >= F - 0.01) {
       DISP.sTop = 1; DISP.sLow = 1; DISP.hCut = F; DISP.spine = false;
@@ -423,6 +431,7 @@ window.R3D = (function () {
     icecream: { value: 15, w: 50, d: 32, front: '#8bd7f7', top: '#b9ecff', side: '#3486b8' },
     balloon:  { value: 30, w: 70, d: 38, front: '#84d650', top: '#b0ee78', side: '#4a9224' },
     explosive:{ value: 50, w: 52, d: 34, front: '#f04438', top: '#ff7868', side: '#a01e16' },
+    safe:     { value: 25, w: 60, d: 34, front: '#5d6b82', top: '#93a3bd', side: '#333e57' },
   };
   /* every boxed type is a flush-height crate (PH=50 level pitch, 0.2 working
    * seam) so a stacked tower reads as one bonded object from any angle */
@@ -691,6 +700,62 @@ window.R3D = (function () {
       }
     });
   }
+  /* many small coloured parts as ONE geometry (one draw, nothing per crate to
+   * dispose). part: [geo, hex, sx, sy, sz, x, y, z, rx, rz] */
+  function mergedGeo(parts) {
+    const pos = [], nor = [], col = [], c = new THREE.Color(), m = new THREE.Matrix4();
+    const q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3();
+    for (const [geo, hex, sx, sy, sz, x, y, z, rx, rz] of parts) {
+      const g = geo.index ? geo.toNonIndexed() : geo.clone();
+      g.applyMatrix4(m.compose(v.set(x, y, z), q.setFromEuler(e.set(rx || 0, 0, rz || 0)), sc.set(sx, sy, sz)));
+      c.set(hex);
+      for (let i = 0; i < g.attributes.position.count; i++) col.push(c.r, c.g, c.b);
+      pos.push(...g.attributes.position.array); nor.push(...g.attributes.normal.array);
+      g.dispose();
+    }
+    const out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    return out;
+  }
+  /* safe: brass plates, dial and hinges; the state band (stack only, see
+   * syncStack) says whether it steadies (low) or drags (high) */
+  let safeTrim = null, safeChev = null;
+  const SAFE_STATE = {};
+  function dressSafe(g, k) {
+    if (!safeTrim) {
+      const brass = '#ffc93c', cream = '#fff3d6', parts = [], flat = Math.PI / 2;
+      const bottom = k.bodyY - k.bodyH / 2, dx = k.w / 2 - 14;
+      for (const x of [-1, 1]) for (const y of [bottom + 3.5, bottom + k.bodyH - 3.5]) {
+        parts.push([boxGeo, brass, 7, 7, 0.3, x * (k.w / 2 - 3.5), y, k.front + 0.15]);   // flat: the label draws over one
+      }
+      const disc = (hex, r, depth) => parts.push([cylGeo, hex, r, depth, r, dx, k.bodyY, k.front + depth / 2, flat]);
+      disc(brass, 11, 1.8); disc('#333e57', 8, 2.6);
+      parts.push([boxGeo, cream, 18, 2.4, 1.2, dx, k.bodyY, k.front + 2.9, 0, Math.PI / 4]);
+      parts.push([boxGeo, cream, 18, 2.4, 1.2, dx, k.bodyY, k.front + 2.9, 0, -Math.PI / 4]);
+      disc(cream, 2.8, 3.8);
+      for (const y of [-8, 8]) parts.push([cylGeo, '#c9880f', 2.6, 7, 2.6, -(k.w / 2 + 1.5), k.bodyY + y, 0]);
+      safeTrim = { geo: mergedGeo(parts), mat: new THREE.MeshLambertMaterial({ vertexColors: true }) };
+      safeTrim.mat.emissive = new THREE.Color(0x2a200c);
+      const ch = [];
+      for (const x of [-17, 17]) for (const sx of [-1, 1]) {
+        ch.push([boxGeo, '#ffffff', 5, 1.6, 1, x + sx * 1.9, 0, k.lidFront + 1.6, 0, sx * 0.6]);
+      }
+      safeChev = { geo: mergedGeo(ch), mat: new THREE.MeshBasicMaterial({ vertexColors: true }) };
+      SAFE_STATE.low = new THREE.MeshBasicMaterial({ color: '#55edb0' });
+      SAFE_STATE.high = new THREE.MeshBasicMaterial({ color: '#ff6a5e', transparent: true });
+      SAFE_STATE.air = new THREE.MeshBasicMaterial({ color: '#7fe3ff' });
+    }
+    const trim = new THREE.Mesh(safeTrim.geo, safeTrim.mat);
+    trim.castShadow = true;
+    g.add(trim);
+    const state = new THREE.Group();
+    const band = at(box(k.lidW + 2, 5, k.lidD + 2, SAFE_STATE.low), 0, k.bandY, 0);
+    const chev = at(new THREE.Mesh(safeChev.geo, safeChev.mat), 0, k.bandY, 0);
+    state.add(band, chev); state.visible = false; g.add(state);
+    g.userData.state = { group: state, band, chev };
+  }
   const STORE_AWN = ['#ff3d3d', '#3a9ef0', '#ffc01e', '#3db83a', '#d080ff'];
   /* Build one parcel mesh group: the shared toy crate + type dress + state layers. */
   function buildParcel(type) {
@@ -715,9 +780,9 @@ window.R3D = (function () {
     g.add(at(box(C.tapeW, C.lidH + 0.6, 0.8, tapeM), 0, k.lidY, k.lidFront + 0.35));
     g.add(at(box(C.tapeW, C.tapeDown, 0.8, tapeM), 0, k.lidY - C.lidH / 2 - C.tapeDown / 2, k.front + 0.35));
     /* rounded bumper caps on the lid corners (kept inside the lid height so stacks stay flush) */
-    const bumpM = mat('#3a2a1c');
+    const bumpM = mat(type === 'safe' ? '#ffc93c' : '#3a2a1c'), bumpR = type === 'safe' ? 3.4 : 2.4;
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-      g.add(piece(sphGeo, bumpM, 2.4, C.lidH * 0.46, 2.4, sx * (k.lidW / 2 - 0.8), k.lidY, sz * (k.lidD / 2 - 0.8)));
+      g.add(piece(sphGeo, bumpM, bumpR, C.lidH * 0.46, bumpR, sx * (k.lidW / 2 - 0.8), k.lidY, sz * (k.lidD / 2 - 0.8)));
     }
     if (type === 'fragile') {
       const fragM = mat('#ff4d6d');
@@ -754,6 +819,7 @@ window.R3D = (function () {
       g.add(tnt); g.userData.tnt = tnt;
     }
     if (type === 'balloon') buildBunch(g, k);
+    if (type === 'safe') dressSafe(g, k);
     /* crack (cracked state): one continuous black zig-zag down the front,
      * through the lid front and across the lid top, over the decals */
     const crack = new THREE.Group();
@@ -959,7 +1025,7 @@ window.R3D = (function () {
 
     V1 = new THREE.Vector3(); V2 = new THREE.Vector3(); V3 = new THREE.Vector3();
     COL2 = new THREE.Color();
-    M4 = new THREE.Matrix4(); Q4 = new THREE.Quaternion(); COL = new THREE.Color();
+    M4 = new THREE.Matrix4(); Q4 = new THREE.Quaternion(); EUL = new THREE.Euler(); COL = new THREE.Color();
     sphGeo = new THREE.SphereGeometry(1, 10, 8);
     cylGeo = new THREE.CylinderGeometry(1, 1, 1, 9);
     boxGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -990,12 +1056,14 @@ window.R3D = (function () {
     buildDrone();
     buildRival();
     buildCheckpoint();
+    buildBridge();
     buildParticles();
     slopeG = new THREE.Group(); scene.add(slopeG);
     for (const o of [rigRoot, stackRoot, strapA, strapB, strapF, teleGood, telePerf, tickA, tickB, aimMarker, droneG, droneBeam, hazBird]) {
       if (o) { scene.remove(o); slopeG.add(o); }
     }
     ppScan();
+    for (const it of worldG.userData.mids) it.g.traverse(o => { if (Array.isArray(o.material)) for (const m of o.material) if (m.emissiveMap) glowFaces.push(m); });
     resize();
     return true;
   }
@@ -1065,10 +1133,79 @@ window.R3D = (function () {
     Object.assign(g.userData, { mixer, speed, x0: p.x + i * 97, ph: p.ph });
     return g;
   }
+  /* ------------------------- customer portraits ------------------------
+   * One 128×128 bust per street character, rendered once from the loaded GLB
+   * in a scene of its own (its own material: the shared ones are bent with the
+   * road). Must run before makePed, which turns the head tracks. */
+  const portraits = new Map();
+  const PORTRAIT_PX = 128;
+  function renderPortraits(gltf) {
+    if (!renderer) return;
+    const px = PORTRAIT_PX;
+    const stage = new THREE.Scene();
+    stage.add(new THREE.HemisphereLight(0xffffff, 0x9a8f9a, 0.95));
+    const sun = new THREE.DirectionalLight(0xfff4dc, 0.62); sun.position.set(-0.7, 1.4, 2); stage.add(sun);
+    const cam = new THREE.PerspectiveCamera(24, 1, 0.1, 20);
+    const material = new THREE.MeshLambertMaterial({ vertexColors: true });
+    const target = new THREE.WebGLRenderTarget(px, px, { samples: 4 });
+    const buf = new Uint8Array(px * px * 4), head = new THREE.Vector3();
+    const lin2srgb = v => v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055;
+    const oldTarget = renderer.getRenderTarget(), oldColor = renderer.getClearColor(new THREE.Color()), oldAlpha = renderer.getClearAlpha();
+    const sm = renderer.shadowMap, oldShadow = sm.enabled, oldNeeds = sm.needsUpdate;
+    try {
+      sm.enabled = false;
+      renderer.setClearColor(0x000000, 0);
+      for (const def of PED_CAST) {
+        const obj = gltf.scene.getObjectByName(def.id);
+        const clip = ['Idle', 'Walk', def.clip].map(c => gltf.animations.find(a => a.name === def.id + ':' + c)).find(Boolean);
+        if (!obj || !clip) continue;
+        const parent = obj.parent, yaw = obj.rotation.y, mixer = new THREE.AnimationMixer(obj), mats = [];
+        try {
+          mixer.clipAction(clip).play(); mixer.setTime(0);
+          obj.traverse(o => { if (o.isMesh) { mats.push([o, o.material, o.frustumCulled]); o.material = material; o.frustumCulled = false; } });
+          stage.add(obj);
+          obj.rotation.y = Math.PI - 0.38;          // the model faces -z: turn it to the camera
+          obj.updateMatrixWorld(true);
+          let bone = null;
+          obj.traverse(o => { if (!bone && o.isBone && /Head(_\d+)?$/.test(o.name)) bone = o; });
+          if (bone) {
+            bone.getWorldPosition(head);
+            cam.position.set(head.x, head.y + 0.18, head.z + 2); cam.lookAt(head.x, head.y + 0.13, head.z);
+            renderer.setRenderTarget(target); renderer.clear(); renderer.render(stage, cam);
+            renderer.readRenderTargetPixels(target, 0, 0, px, px, buf);
+            const cv = document.createElement('canvas'); cv.width = cv.height = px;
+            const ctx = cv.getContext('2d'), img = ctx.createImageData(px, px);
+            for (let y = 0; y < px; y++) for (let x = 0; x < px; x++) {
+              const i = ((px - 1 - y) * px + x) * 4, o = (y * px + x) * 4, a = buf[i + 3];
+              /* render targets are linear (r152) and edge pixels premultiplied */
+              for (let c = 0; c < 3; c++) img.data[o + c] = a ? Math.round(255 * lin2srgb(Math.min(1, buf[i + c] / a))) : 0;
+              img.data[o + 3] = a;
+            }
+            ctx.putImageData(img, 0, 0);
+            portraits.set(def.id, cv);
+          }
+        } finally {                               // the street needs this walker back, whatever happened
+          mixer.stopAllAction(); mixer.uncacheRoot(obj);
+          obj.rotation.y = yaw;
+          for (const [o, m, f] of mats) { o.material = m; o.frustumCulled = f; }
+          stage.remove(obj);
+          if (parent) parent.add(obj);
+        }
+      }
+    } finally {
+      renderer.setRenderTarget(oldTarget);
+      renderer.setClearColor(oldColor, oldAlpha);
+      sm.enabled = oldShadow; sm.needsUpdate = oldNeeds;
+      target.dispose(); material.dispose();
+    }
+  }
+  function portrait(id) { return portraits.get(id) || null; }
+
   function loadPedestrians() {
     if (typeof THREE.GLTFLoader !== 'function') { console.warn('R3D: GLTFLoader missing — no pedestrians'); return; }
     new THREE.GLTFLoader().load(PED_URL, (gltf) => {
       const material = new THREE.MeshLambertMaterial({ vertexColors: true });
+      try { renderPortraits(gltf); } catch (e) { console.warn('R3D: portraits failed', e); }
       const peds = PED_CAST.map((def, i) => makePed(gltf, def, i, material));
       for (const g of peds) { cityG.add(g); worldG.userData.peds.push(g); }
       for (const def of CREW_CAST) {
@@ -1077,6 +1214,461 @@ window.R3D = (function () {
       }
       ppScan();   // they arrive after init: bend them with the road too
     }, undefined, (err) => console.warn('R3D: pedestrians failed to load', err));
+  }
+
+  /* ----------------------------- districts -----------------------------
+   * Every signature level is a district with its own light, paint, scenery and
+   * weather. The border is a line across the road, just past the delivery stop:
+   * the next district is already in view on arrival and scrolls in with the
+   * street, while sky and light change as the rig rides over the line.
+   * tint: [colour at the role's usual brightness, strength]; mul dims the world
+   * (never the rig), so the tower stands out at night. */
+  const MOODS = {
+    day: {
+      sky: [[22, 126, 227], [91, 198, 250], [255, 235, 194]], cloud: '#ffffff', cloudA: 1,
+      hemi: '#dfedff', ground: '#6a9a4e', hemiK: 1, dir: '#fff2d8', dirK: 1, rim: '#88b4ff',
+      sun: '#ffed96', glowA: 0.8, sunY: 1436, sunS: 1, windows: 0, lamp: 0, stars: 0, fog: 1, mul: '#ffffff', tint: {},
+    },
+    bridge: {              // amber sunset over a brick town
+      sky: [[74, 84, 168], [226, 138, 140], [255, 220, 150]], cloud: '#ffd2b4', cloudA: 0.95,
+      hemi: '#f4e4ea', ground: '#a8805c', hemiK: 1, dir: '#ffe0b0', dirK: 1.08, rim: '#ff9a6a',
+      sun: '#ffd27a', glowA: 1, sunY: 830, sunS: 1.75, windows: 0.35, lamp: 0.35, stars: 0, fog: 0.95, mul: '#e8d8dc',
+      tint: { lane: ['#a9a052', 0.95], leaf: ['#d9702c', 0.95], water: ['#8c7460', 0.95], dirt: ['#94665a', 0.8],
+        road: ['#443c50', 0.8], walk: ['#d8b49a', 0.6], bld: ['#94607c', 0.72], far: ['#c08aa4', 0.85] },
+    },
+    fireworks: {           // night on the harbour
+      sky: [[10, 14, 52], [38, 40, 112], [150, 78, 150]], cloud: '#6a68b0', cloudA: 0.55,
+      hemi: '#ccd2ff', ground: '#5a68a6', hemiK: 1.12, dir: '#f2ecff', dirK: 0.92, rim: '#ff8ad0',
+      sun: '#fff6dc', glowA: 0.45, sunY: 1500, sunS: 0.62, windows: 1, lamp: 1, stars: 1, fog: 1, mul: '#969cd6',
+      tint: { lane: ['#2c6a72', 0.9], leaf: ['#2f8a7c', 0.8], water: ['#2f74d0', 1], dirt: ['#8a6a5a', 0.7],
+        road: ['#3a3f66', 0.8], walk: ['#a890b0', 0.6], bld: ['#6a64b4', 0.6], far: ['#4a50a4', 0.9] },
+    },
+    bank: {                // rain on pale marble
+      sky: [[62, 84, 104], [120, 148, 162], [196, 208, 204]], cloud: '#8fa2b0', cloudA: 1,
+      hemi: '#dbe8ee', ground: '#5c7672', hemiK: 1.08, dir: '#e6eef0', dirK: 0.72, rim: '#a8d8e0',
+      sun: '#eef4f0', glowA: 0.3, sunY: 1436, sunS: 0.7, windows: 0.75, lamp: 0.55, stars: 0, fog: 0.8, mul: '#c6d4da',
+      tint: { lane: ['#47756a', 0.9], leaf: ['#2f7060', 0.9], water: ['#5f8088', 0.95], dirt: ['#8f9a98', 0.9],
+        road: ['#2a3440', 0.9], walk: ['#aab8be', 0.85], bld: ['#dcdcd2', 0.85], far: ['#9ab2bc', 0.9] },
+    },
+    ice: {                 // pink dawn, everything iced
+      sky: [[126, 150, 240], [240, 170, 220], [255, 238, 214]], cloud: '#ffe2f2', cloudA: 1,
+      hemi: '#ffeaf6', ground: '#b8d8e8', hemiK: 1.05, dir: '#fff0e8', dirK: 1, rim: '#ffb0e0',
+      sun: '#fff0c8', glowA: 0.7, sunY: 1100, sunS: 1.15, windows: 0, lamp: 0, stars: 0, fog: 0.95, mul: '#ffffff',
+      tint: { lane: ['#dcf0f6', 0.95], leaf: ['#ff9cc8', 0.92], water: ['#96dcf0', 0.95], dirt: ['#f2c0d8', 0.9],
+        road: ['#6a6488', 0.75], walk: ['#fbe4ee', 0.85], bld: ['#ffc4dc', 0.42], far: ['#e8c4ee', 0.85] },
+    },
+  };
+  /* what a mesh is painted as: usual brightness, greens only, one colour per
+   * object (1) or per instance (2) instead of along the road (0) */
+  const ROLES = {
+    lane: [0.32, 1, 0], leaf: [0.3, 1, 1], water: [0.4, 0, 0], dirt: [0.4, 0, 0], road: [0.05, 0, 0],
+    walk: [0.6, 0, 0], bld: [0.42, 0, 1], far: [0.75, 0, 2], none: [1, 0, 0], set: [1, 0, 0], glow: [1, 0, 0],
+  };
+  const PPD = { ppEdge: { value: 1e6 }, ppMulA: { value: new THREE.Vector3() }, ppMulB: { value: new THREE.Vector3() } };
+  const ppRoles = {};
+  function ppRole(name) {
+    let u = ppRoles[name];
+    if (!u) {
+      const [ref, green, obj] = ROLES[name];
+      u = ppRoles[name] = { ppTintA: { value: new THREE.Vector4() }, ppTintB: { value: new THREE.Vector4() },
+        ppRef: { value: ref }, ppGreen: { value: green }, ppObj: { value: obj },
+        ppMulK: { value: name === 'glow' ? 0 : name === 'set' ? 0.45 : 1 } };
+    }
+    return u;
+  }
+  const PP_VERT = 'uniform float ppObj;\nvarying float ppVX;\n';
+  const PP_TAG = [
+    '',
+    'vec4 ppO = vec4( 0.0, 0.0, 0.0, 1.0 );',
+    '#ifdef USE_INSTANCING',
+    '  if ( ppObj > 1.5 ) ppO = instanceMatrix * ppO;',
+    '#endif',
+    'ppVX = ppObj > 0.5 ? ( modelMatrix * ppO ).x : ppW.x;'].join('\n');
+  const PP_FRAG = ['uniform float ppEdge, ppRef, ppGreen, ppMulK, ppObj;', 'uniform vec4 ppTintA, ppTintB;', 'uniform vec3 ppMulA, ppMulB;', 'varying float ppVX;', ''].join('\n');
+  const PP_PAINT = [
+    '#include <color_fragment>',
+    'float ppW2 = ppObj > 0.5 ? 40.0 : 200.0;',    // objects change whole, the ground fades
+    'float ppT = smoothstep( ppEdge - ppW2, ppEdge + ppW2, ppVX );',
+    'vec4 ppC = mix( ppTintA, ppTintB, ppT );',
+    'float ppL = dot( diffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ) / ppRef;',
+    'float ppM = ppGreen > 0.5 ? clamp( ( diffuseColor.g - max( diffuseColor.r, diffuseColor.b ) ) * 12.0, 0.0, 1.0 ) : 1.0;',
+    'diffuseColor.rgb = mix( diffuseColor.rgb, ppC.rgb * ppL, ppC.a * ppM );',
+    'diffuseColor.rgb *= mix( vec3( 1.0 ), mix( ppMulA, ppMulB, ppT ), ppMulK );'].join('\n');
+
+  const DIST = { route: null, stop: 0, d: 0, a: 'day', b: 'day', edge: null, k: 0, dirty: true };
+  const GATE = 270;                                // the border stands this far past the stop
+  function districtAt(x) { return DIST.edge === null || x < DIST.edge ? DIST.a : DIST.b; }
+  function syncDistrict() {
+    const r = SIM.route, d = SIM.dist * 14, D = DIST;
+    const here = r && r.level || 'day', next = r && r.nextLevel || 'day';
+    const right = 420 + 1800 * viewW() / viewH();  // out of view past this, even at the skyline
+    const set = (a, b, edge) => { D.a = a; D.b = b; D.edge = edge; D.dirty = true; };
+    if (r !== D.route) { D.route = r; D.stop = r ? r.stop : 0; set(here, here, null); }   // a new run is a cut
+    else if (D.edge !== null) D.edge -= d - D.d;
+    D.d = d;
+    if (r && r.stop !== D.stop) {
+      D.stop = r.stop;
+      if (D.edge !== null && D.b === here) D.edge = Math.min(D.edge, right);   // failed early: bring it closer
+      else if (D.a !== here) set(D.a, here, right);
+      else set(here, here, null);
+    }
+    if (D.edge !== null && D.edge < -right) set(D.b, D.b, null);
+    if (D.edge === null && r && r.phase === 'ride' && next !== D.a) {
+      const x = GATE + r.legLeft * TERRAIN.PPM;
+      if (x < right) set(D.a, next, x);
+    }
+    const t = D.edge === null ? 0 : clamp((340 - D.edge) / 860, 0, 1);
+    D.k = t * t * (3 - 2 * t);
+    PPD.ppEdge.value = D.edge === null ? 1e6 : D.edge;
+    if (!D.dirty) return;
+    D.dirty = false;
+    const A = MOODS[D.a], B = MOODS[D.b];
+    PPD.ppMulA.value.setFromColor(COL.set(A.mul)); PPD.ppMulB.value.setFromColor(COL.set(B.mul));
+    for (const name in ROLES) {
+      const u = ppRole(name), ta = A.tint[name], tb = B.tint[name];
+      const put = (v, own, other) => { COL.set((own || other || ['#ffffff'])[0]); v.set(COL.r, COL.g, COL.b, own ? own[1] : 0); };
+      put(u.ppTintA.value, ta, tb); put(u.ppTintB.value, tb, ta);
+    }
+  }
+  /* the blended light of this frame */
+  const MOOD = { sky: null };
+  const moodRamps = {};
+  function syncMood() {
+    const A = MOODS[DIST.a], B = MOODS[DIST.b], k = DIST.k;
+    if (!MOOD.sky) {
+      MOOD.sky = new Float32Array(daySky.length);
+      for (const c of ['cloud', 'hemi', 'ground', 'dir', 'rim', 'sun']) MOOD[c] = new THREE.Color();
+      for (const id in MOODS) moodRamps[id] = skyRamp(...MOODS[id].sky);
+    }
+    const sa = moodRamps[DIST.a], sb = moodRamps[DIST.b];
+    for (let i = 0; i < sa.length; i++) MOOD.sky[i] = lerp(sa[i], sb[i], k);
+    for (const c of ['cloud', 'hemi', 'ground', 'dir', 'rim', 'sun']) MOOD[c].set(A[c]).lerp(COL.set(B[c]), k);
+    for (const n of ['cloudA', 'hemiK', 'dirK', 'glowA', 'sunY', 'sunS', 'windows', 'lamp', 'stars', 'fog']) MOOD[n] = lerp(A[n], B[n], k);
+    MOOD.own = lerp(DIST.a === 'day' ? 0 : 1, DIST.b === 'day' ? 0 : 1, k);  // how far from the everyday look
+  }
+
+  /* ------------------------- district scenery --------------------------
+   * Four slots of 700 units behind the street, each merged to one or two
+   * draws. A slot shows the set of the district it stands in. */
+  let setMat = null, setGlow = null, train = null, trainX = null;
+  const wheelsF = [];
+  function setMesh(parts, glow) {
+    if (!setMat) {
+      setMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+      setGlow = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false });
+    }
+    const m = new THREE.Mesh(mergedGeo(parts), glow ? setGlow : setMat);
+    if (!glow) { m.castShadow = true; m.receiveShadow = true; }
+    m.userData.role = glow ? 'glow' : 'set';
+    return m;
+  }
+  function viaductGeo() {
+    const s = new THREE.Shape();
+    s.moveTo(-350, 0); s.lineTo(350, 0); s.lineTo(350, 330); s.lineTo(-350, 330); s.closePath();
+    for (const c of [-175, 175]) {
+      const h = new THREE.Path();
+      h.moveTo(c - 128, 0.1); h.lineTo(c - 128, 150); h.absarc(c, 150, 128, Math.PI, 0, true); h.lineTo(c + 128, 0.1); h.closePath();
+      s.holes.push(h);
+    }
+    return new THREE.ExtrudeGeometry(s, { depth: 80, bevelEnabled: false, curveSegments: 9 });
+  }
+  const BULBS = ['#ffd23a', '#ff6fae', '#5fd0ff', '#ffffff', '#ff8a2a'];
+  const SPARKS = ['#ffc21a', '#ff4f9a', '#3fc4ff', '#7dff6a', '#ff7a2a'];
+  const SETS = {
+    bridge(g) {            // brick railway viaduct, unbroken from slot to slot
+      const p = [[viaductGeo(), '#a8584e', 1, 1, 1, 0, 0, -1060]];
+      const cream = '#e3c49a', dark = '#7c4640';
+      p.push([boxGeo, cream, 700, 12, 96, 0, 318, -1020], [boxGeo, dark, 700, 30, 12, 0, 345, -978], [boxGeo, cream, 700, 8, 18, 0, 362, -978]);
+      for (const x of [-350, 0, 350]) p.push([boxGeo, dark, 50, 318, 16, x, 159, -976], [boxGeo, cream, 60, 14, 22, x, 150, -974], [boxGeo, cream, 60, 20, 24, x, 10, -974]);
+      for (const c of [-175, 175]) for (let i = 0; i <= 8; i++) {
+        const a = Math.PI * i / 8;
+        p.push([boxGeo, i % 2 ? cream : '#c98a6a', 28, 46, 10, c + Math.cos(a) * 146, 150 + Math.sin(a) * 146, -976, 0, a - Math.PI / 2]);
+      }
+      g.add(setMesh(p));
+    },
+    fireworks(g, i) {      // ferris wheel, or boats on the canal; bulbs strung along the quay
+      const p = [], l = [];
+      if (i % 2 === 0) {
+        const wheel = new THREE.Group(), R = 235, w = [], wl = [], cab = ['#ff5a68', '#ffd23a', '#45a8f0', '#a65ee8'];
+        for (let k = 0; k < 16; k++) {
+          const a = k * TAU / 16, x = Math.cos(a), y = Math.sin(a);
+          if (k < 8) w.push([boxGeo, '#c9c4ea', R * 2, 6, 6, 0, 0, 0, 0, a]);
+          w.push([boxGeo, '#f2eeff', R * 0.4, 9, 14, x * R * 0.98, y * R * 0.98, 0, 0, a + Math.PI / 2]);
+          if (k % 2) w.push([sphGeo, cab[(k >> 1) % 4], 24, 21, 20, x * R, y * R, 16]);
+          wl.push([sphGeo, BULBS[k % 5], 7, 7, 7, x * (R + 12), y * (R + 12), 12], [sphGeo, '#ffe9a3', 4.5, 4.5, 4.5, x * R * 0.55, y * R * 0.55, 8]);
+        }
+        w.push([cylGeo, '#ff5a68', 30, 26, 30, 0, 0, 0, Math.PI / 2]);
+        wheel.add(setMesh(w), setMesh(wl, true)); wheel.position.set(0, 300, -1090);
+        g.add(wheel); wheelsF.push(wheel);
+        for (const s of [-1, 1]) p.push([boxGeo, '#8f8ac8', 16, 325, 16, s * 78, 152, -1090, 0, s * 0.5]);
+        p.push([boxGeo, '#5c4a72', 330, 22, 90, 0, 11, -1080]);
+      } else {
+        for (const [x, hull, sail, s] of [[-190, '#ff6a5e', '#fff1dc', 1], [130, '#3a9ef0', '#ffd9a0', 1.25]]) {
+          p.push([boxGeo, hull, 120 * s, 26 * s, 44, x, 20 * s, -960], [boxGeo, '#fff6e4', 128 * s, 7, 50, x, 34 * s, -960]);
+          p.push([coneGeo, hull, 22, 46 * s, 22, x + 76 * s, 20 * s, -960, 0, -Math.PI / 2], [cylGeo, '#8a5a3a', 4, 230 * s, 4, x, 140 * s, -960]);
+          for (const q of [-1, 1]) p.push([cone4Geo(), sail, 92 * s, 170 * s, 5, x + q * 30 * s, 150 * s, -960]);
+          l.push([sphGeo, '#ffd23a', 7, 7, 7, x, 260 * s, -960]);
+        }
+      }
+      for (const x of [-350, 0]) p.push([cylGeo, '#4a4a72', 5, 300, 5, x, 150, -770]);
+      for (let k = 0; k < 20; k++) {
+        const u = (k % 10 + 0.5) / 10, x = -350 + (k / 10 | 0) * 350 + u * 350;
+        l.push([sphGeo, BULBS[k % 5], 8.5, 10, 8.5, x, 292 - 62 * 4 * u * (1 - u), -770]);
+      }
+      g.add(setMesh(p), setMesh(l, true));
+    },
+    bank(g, i) {           // marble colonnade, or a gold statue on stacked coins
+      const p = [], m = '#e6e2d4', m2 = '#c9c6ba', gold = '#ffc93c', goldD = '#c98f1c';
+      if (i % 2 === 0) {
+        p.push([boxGeo, m2, 640, 16, 120, 0, 8, -1010], [boxGeo, m, 610, 14, 100, 0, 23, -1010]);
+        for (let k = 0; k < 7; k++) {
+          const x = -270 + k * 90;
+          p.push([cylGeo, m, 19, 290, 19, x, 175, -1000], [boxGeo, m2, 52, 14, 52, x, 37, -1000], [boxGeo, gold, 50, 15, 50, x, 325, -1000]);
+        }
+        p.push([boxGeo, m, 640, 44, 96, 0, 354, -1005], [boxGeo, gold, 644, 7, 100, 0, 380, -1005], [boxGeo, m2, 664, 14, 112, 0, 391, -1005]);
+        for (const x of [-290, 0, 290]) p.push([sphGeo, gold, 25, 25, 25, x, 420, -1005]);
+      } else {
+        for (const [x, n, r] of [[-150, 5, 62], [150, 7, 56], [0, 10, 78]]) {
+          for (let k = 0; k < n; k++) p.push([cylGeo, k % 2 ? gold : goldD, r, 22, r, x + (k * 7) % 9 - 4, 11 + k * 22, -990 + (x ? 40 : 0)]);
+        }
+        p.push([cylGeo, gold, 74, 16, 74, 0, 300, -990, Math.PI / 2], [cylGeo, goldD, 54, 20, 54, 0, 300, -990, Math.PI / 2], [boxGeo, '#fff0b8', 15, 62, 24, 0, 300, -990]);
+      }
+      g.add(setMesh(p));
+    },
+    ice(g, i) {            // lollipops and candy canes, or cupcakes; snow banks all along
+      const p = [];
+      const lolly = (x, h, r, c1, c2, z) => {
+        p.push([cylGeo, '#ffffff', 7, h, 7, x, h / 2, z]);
+        [[r, c1], [r * 0.76, c2], [r * 0.52, c1], [r * 0.26, c2]].forEach(([q, c], k) => p.push([cylGeo, c, q, 16 + k * 5, q, x, h + r * 0.8, z, Math.PI / 2]));
+      };
+      if (i % 2 === 0) {
+        lolly(-210, 250, 84, '#ff6fae', '#fff6fa', -980); lolly(40, 330, 96, '#5fd0ff', '#ffffff', -1010); lolly(230, 210, 70, '#a65ee8', '#ffe2f2', -970);
+        for (const x of [-90, 140]) for (let k = 0; k < 13; k++) {
+          const c = k % 2 ? '#ffffff' : '#f0384a';
+          if (k < 8) p.push([cylGeo, c, 13, 27, 13, x, 13 + k * 26, -930]);
+          else { const a = Math.PI * (k - 8) / 4; p.push([sphGeo, c, 14, 14, 14, x + 38 - Math.cos(a) * 38, 216 + Math.sin(a) * 38, -930]); }
+        }
+      } else {
+        for (const [x, s, cup, top] of [[-180, 1, '#ff8a2a', '#fff6fa'], [130, 1.35, '#45a8f0', '#ffb3d6']]) {
+          p.push([cylGeo, cup, 88 * s, 120 * s, 88 * s, x, 60 * s, -990]);
+          for (let k = 0; k < 9; k++) { const a = Math.PI * k / 8; p.push([boxGeo, '#ffffff', 7, 118 * s, 7, x + Math.cos(a) * 87 * s, 60 * s, -990 + Math.sin(a) * 87 * s]); }
+          [[106, 142], [82, 196], [56, 244], [28, 284]].forEach(([r, y]) => p.push([sphGeo, top, r * s, 40 * s, r * s, x, y * s, -990]));
+          p.push([sphGeo, '#e0244a', 24 * s, 24 * s, 24 * s, x, 322 * s, -990]);
+        }
+      }
+      for (let k = 0; k < 7; k++) p.push([sphGeo, k % 2 ? '#ffffff' : '#e6f4fb', 74, 24 + (k * 13) % 17, 40, -300 + k * 100, 0, -868]);
+      g.add(setMesh(p));
+    },
+  };
+  function cone4Geo() { return cone4Geo.g || (cone4Geo.g = new THREE.CylinderGeometry(0.02, 0.5, 1, 4)); }
+  /* weather and sky life: a few pooled instanced meshes outside the bent world */
+  const WX_N = 150, FW_N = 4, FW_P = 40;
+  const WEATHER = {        // colours, size, fall speed, own drift, sway, share of the pool
+    bridge: { cols: ['#ff9a2e', '#e8622c', '#ffc93c', '#c94a2a'], s: [9, 2, 7], vy: 58, vx: 60, sway: 26, share: 0.36, spin: 1 },
+    bank: { cols: ['#d4e6f0', '#b9d2e2'], s: [2, 52, 2], vy: 980, vx: 170, sway: 0, share: 1, spin: 0 },
+    ice: { cols: ['#ffffff', '#ffffff', '#ff6fae', '#ffffff', '#5fd0ff', '#ffffff', '#ffd23a'], s: [6, 6, 6], vy: 66, vx: 24, sway: 20, share: 0.75, spin: 1 },
+  };
+  let wxInst = null, fwInst = null, lampPool = null, nightStars = null;
+  const lampGlows = [], glowFaces = [];
+  function buildDistricts() {
+    const sets = worldG.userData.sets = {};
+    for (const id in SETS) {
+      sets[id] = [];
+      for (let i = 0; i < MARK_N; i++) {
+        const g = new THREE.Group(); SETS[id](g, i); g.visible = false; cityG.add(g); sets[id].push(g);
+      }
+    }
+    /* the train: engine first, it runs to the left along the viaduct */
+    const p = [], win = [];
+    for (let c = 0; c < 4; c++) {
+      const x = c * 172, col = c ? ['#2f7f8c', '#d9a53c', '#2f7f8c'][c - 1] : '#c23b34';
+      p.push([boxGeo, col, 158, 62, 52, x, 51, 0], [boxGeo, '#f3e2c0', 160, 9, 54, x, 60, 0], [boxGeo, '#3a3440', 150, 14, 44, x, 13, 0], [boxGeo, '#4a4352', 162, 9, 58, x, 86, 0]);
+      for (const w of [-52, 0, 52]) { p.push([cylGeo, '#241f2a', 13, 54, 13, x + w, 12, 0, Math.PI / 2]); win.push([boxGeo, '#ffe2a0', 30, 22, 2, x + w, 62, 27.5]); }
+    }
+    p.push([cylGeo, '#3a3440', 13, 44, 13, -48, 108, 0], [coneGeo, '#ffd23a', 18, 30, 18, -92, 24, 0, 0, Math.PI / 2]);
+    train = new THREE.Group(); train.add(setMesh(p), setMesh(win, true));
+    train.position.set(0, 330, -1020); train.visible = false; cityG.add(train);
+
+    const loose = o => new THREE.MeshBasicMaterial(Object.assign({ color: '#ffffff', fog: false }, o));
+    wxInst = new THREE.InstancedMesh(boxGeo, loose({ transparent: true, opacity: 0.85, depthWrite: false }), WX_N);
+    fwInst = new THREE.InstancedMesh(sphGeo, loose({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }), FW_N * FW_P);
+    for (const m of [wxInst, fwInst]) {
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.frustumCulled = false; m.count = 0;
+      for (let i = 0; i < m.instanceMatrix.count; i++) m.setColorAt(i, COL.set('#ffffff'));
+      scene.add(m);
+    }
+    /* light pools on the pavement and a halo on every street lamp */
+    const pool = glowTexture('rgba(255,186,84,');
+    lampPool = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 20), new THREE.MeshBasicMaterial({ map: pool, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }), worldG.userData.lamps.length);
+    lampPool.frustumCulled = false; lampPool.renderOrder = 3; lampPool.userData.role = 'glow'; cityG.add(lampPool);
+    for (const lamp of worldG.userData.lamps) {
+      const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: pool, transparent: true, opacity: 0, depthWrite: false, fog: false, blending: THREE.AdditiveBlending }));
+      halo.scale.set(62, 62, 1); halo.position.set(-30, 88, 0); lamp.add(halo); lampGlows.push(halo);
+    }
+    const n = 150, pos = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { pos[i * 3] = hash(i, 1) * 6400 - 3200; pos[i * 3 + 1] = 500 + hash(i, 2) * 1900; pos[i * 3 + 2] = -3450; }
+    const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    nightStars = new THREE.Points(gg, new THREE.PointsMaterial({ color: 0xfff4dc, size: 1.8, sizeAttenuation: false, transparent: true, opacity: 0, depthWrite: false, fog: false }));
+    nightStars.frustumCulled = false; scene.add(nightStars);
+  }
+  function hash(i, k) { const s = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return s - Math.floor(s); }
+
+  function syncDistrictScenery(dt, d, cityA) {
+    const calm = !!(SIM.settings && SIM.settings.motion === false), t = SIM.t;
+    for (const id in worldG.userData.sets) {
+      const list = worldG.userData.sets[id];
+      for (let i = 0; i < list.length; i++) {
+        const g = list[i];
+        g.position.x = wrap(i * MARK_GAP - d, MARK_N * MARK_GAP) - 1100;
+        g.visible = districtAt(g.position.x) === id;
+      }
+    }
+    if (!calm) for (const w of wheelsF) w.rotation.z = t * 0.12;
+    /* the train needs track under all of it: it leaves once the viaduct fills the view */
+    const right = 420 + 1800 * viewW() / viewH(), allBridge = DIST.edge === null && DIST.a === 'bridge';
+    if (trainX === null && allBridge && !calm && cityA > 0.5) trainX = Math.min(right, 1500);
+    if (trainX !== null) {
+      trainX -= dt * 330;
+      if (trainX < -right - 700 || !(DIST.a === 'bridge' || DIST.b === 'bridge')) trainX = null;
+    }
+    train.visible = trainX !== null && districtAt(trainX) === 'bridge' && districtAt(trainX + 600) === 'bridge';
+    if (train.visible) train.position.x = trainX;
+
+    /* windows, lamps, stars */
+    for (const m of glowFaces) m.emissiveIntensity = MOOD.windows;
+    lampPool.visible = MOOD.lamp > 0.01;
+    lampPool.material.opacity = MOOD.lamp * 0.75;
+    for (let i = 0; i < lampGlows.length; i++) {
+      lampGlows[i].visible = lampPool.visible; lampGlows[i].material.opacity = MOOD.lamp * 0.8;
+      M4.compose(V1.set(worldG.userData.lamps[i].position.x, 2.4, -530), FLATQ, V2.set(150, 80, 1));
+      lampPool.setMatrixAt(i, M4);
+    }
+    lampPool.instanceMatrix.needsUpdate = true;
+    nightStars.material.opacity = MOOD.stars * cityA; nightStars.visible = nightStars.material.opacity > 0.01;
+
+    /* weather falls behind the tower only, and stays below the clouds */
+    let n = 0;
+    if (!calm && cityA > 0.05 && (WEATHER[DIST.a] || WEATHER[DIST.b])) {
+      const span = 900 + 900 * viewW() / viewH(), top = 1050, max = lowMode ? WX_N >> 1 : WX_N;
+      for (let i = 0; i < max; i++) {
+        const h1 = hash(i, 3), h2 = hash(i, 4), h3 = hash(i, 5);
+        const probe = wrap(h1 * span * 2 - d, span * 2) - span;      // moves with the street: a soft front of rain
+        const w = WEATHER[districtAt(probe + (h2 - 0.5) * 420)];
+        if (!w || h3 > w.share) continue;
+        const x = wrap(h1 * span * 2 - d - t * w.vx, span * 2) - span;
+        const y = wrap(h2 * top - t * w.vy * (0.8 + 0.4 * h3), top) - 40, z = -70 - h3 / w.share * 420;
+        if (w.spin) Q4.setFromEuler(EUL.set(t * (1 + h1 * 2) + i, i, t * (0.6 + h2))); else Q4.setFromEuler(EUL.set(0, 0, -0.17));
+        const s = cityA * (0.75 + 0.5 * h1);
+        M4.compose(V1.set(x + Math.sin(t * (0.8 + h2) + i) * w.sway, y, z), Q4, V2.set(w.s[0] * s, w.s[1] * s, w.s[2] * s));
+        wxInst.setMatrixAt(n, M4); wxInst.setColorAt(n, COL.set(w.cols[i % w.cols.length])); n++;
+      }
+      wxInst.instanceMatrix.needsUpdate = true; wxInst.instanceColor.needsUpdate = true;
+    }
+    wxInst.count = n; wxInst.visible = n > 0;
+
+    /* fireworks high over the harbour, to the sides of the tower */
+    n = 0;
+    const night = (DIST.a === 'fireworks' ? 1 - DIST.k : 0) + (DIST.b === 'fireworks' ? DIST.k : 0);
+    if (night > 0.35 && !calm && cityA > 0.4) {
+      const half = 1250 * viewW() / viewH();
+      for (let b = 0; b < FW_N; b++) {
+        const life = t / 2.9 + b / FW_N, round = Math.floor(life), u = life - round;
+        const seed = round * 7 + b * 31, side = (b + round) % 2 ? 1 : -1;
+        const cx = 40 + side * half * (0.4 + 0.5 * hash(seed, 6)), cy = 830 + hash(seed, 7) * 480, col = SPARKS[seed % 5];
+        for (let i = 0; i < FW_P; i++) {
+          const a = i * 2.39996, e = 1 - Math.pow(1 - u, 3), r = (150 + 150 * hash(seed, 8)) * e * (0.35 + 0.65 * hash(i, 9));
+          const s = (9 + 9 * hash(i, 10)) * (1 - u * u) * night;
+          M4.makeScale(s, s, s); M4.setPosition(cx + Math.cos(a) * r, cy + Math.sin(a) * r - 90 * u * u, -1900);
+          fwInst.setMatrixAt(n, M4); fwInst.setColorAt(n, COL.set(i % 5 ? col : '#ffffff')); n++;
+        }
+      }
+      fwInst.instanceMatrix.needsUpdate = true; fwInst.instanceColor.needsUpdate = true;
+    }
+    fwInst.count = n; fwInst.visible = n > 0;
+  }
+
+  /* ----------------------------- landmarks -----------------------------
+   * One per signature level, four copies behind the road so one is nearly
+   * always in view. */
+  const MARK_Z = -750, MARK_N = 4, MARK_GAP = 700, MARK_CLEAR = 90;
+  const markXs = [];             // visible landmarks this frame
+  function nearMark(g) {
+    if (g.position.z >= 0) return false;
+    for (let i = 0; i < markXs.length; i++) if (Math.abs(markXs[i] - g.position.x) < MARK_CLEAR * 1.5) return true;
+    return false;
+  }
+  const MARK_S = { bridge: 1.8, fireworks: 1.35, bank: 1.3, ice: 1.4 };
+  function cone4(hex, w, h, d, x, y, z) {           // square-based roof / pediment
+    const geo = cone4.geo || (cone4.geo = new THREE.ConeGeometry(Math.SQRT1_2, 1, 4).rotateY(Math.PI / 4));
+    return piece(geo, mat(hex), w, h, d, x, y, z);
+  }
+  function maxSignTexture() {
+    return cachedTex('max12', 216, 88, g => {
+      g.fillStyle = '#ffd447'; g.font = '900 46px system-ui, sans-serif';
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText('\u25bc MAX 12', 108, 46, 204);
+    });
+  }
+  const LANDMARKS = {
+    bridge(g) {            // height-limit sign
+      g.add(tube(0, 0, 0, 0, 138, 0, 5, mat('#516980')));
+      g.add(piece(boxGeo, mat('#ffd447'), 120, 56, 10, 0, 162, 0));
+      g.add(piece(boxGeo, mat('#142742'), 108, 44, 1, 0, 162, 5.5));
+      g.add(at(plane(108, 44, decalMat('max12', maxSignTexture())), 0, 162, 6.4));
+      for (let i = 0; i < 6; i++) g.add(piece(boxGeo, mat('#1d1a16'), 10, 7, 11, -50 + i * 20, 187, 0));
+    },
+    fireworks(g) {         // lighthouse, three giant rockets, water
+      [34, 31, 28, 25, 22].forEach((r, i) =>
+        g.add(piece(cylGeo, mat(i % 2 ? '#fff1bc' : '#e95443'), r, 46, r, 0, 23 + i * 46, 0)));
+      g.add(piece(sphGeo, mat('#ffe9a3', 'e'), 18, 18, 18, 0, 244, 0));
+      g.add(piece(coneGeo, mat('#a93736'), 26, 30, 26, 0, 273, 0));
+      [['#45a8f0', -104, 62], ['#a65ee8', -66, 100], ['#ff8a2a', 80, 80]].forEach(([hex, x, y]) => {
+        g.add(tube(x, 0, 10, x, y, 10, 1.6, mat('#54371b')));
+        g.add(piece(cylGeo, mat(hex), 10, 70, 10, x, y + 35, 10));
+        g.add(piece(coneGeo, mat('#ffd23a'), 14, 28, 14, x, y + 84, 10));
+      });
+      g.add(piece(boxGeo, mat('#3a9ec8'), 300, 3, 60, 0, 1.5, 24));
+    },
+    bank(g) {              // columned bank front
+      g.add(piece(boxGeo, mat('#c9bfa8'), 260, 10, 74, 0, 5, 0));
+      g.add(piece(boxGeo, mat('#c9bfa8'), 244, 10, 66, 0, 15, 0));
+      g.add(piece(boxGeo, mat('#516980'), 224, 130, 16, 0, 85, -20));   // shaded wall behind the columns
+      for (const x of [-100, -36, 36, 100]) {
+        g.add(piece(cylGeo, mat('#f4ead2'), 14, 130, 14, x, 85, 12));
+        g.add(piece(boxGeo, mat('#e8e0d0'), 36, 8, 36, x, 146, 12));
+      }
+      g.add(piece(boxGeo, mat('#e8e0d0'), 260, 26, 60, 0, 163, 0));
+      g.add(cone4('#346282', 276, 74, 50, 0, 213, 0));
+      for (const [hex, r, d] of [['#ffc93c', 30, 8], ['#c9880f', 21, 10]]) {
+        const coin = piece(cylGeo, mat(hex), r, d, r, 0, 205, 26);
+        coin.rotation.x = Math.PI / 2; g.add(coin);
+      }
+    },
+    ice(g) {               // giant soft-serve on a kiosk
+      g.add(piece(boxGeo, mat('#8bd7f7'), 130, 80, 70, 0, 40, 0));
+      g.add(piece(boxGeo, mat('#142742'), 70, 30, 2, 0, 44, 35.5));
+      for (let i = 0; i < 6; i++) g.add(piece(boxGeo, mat(i % 2 ? '#fbf7ee' : '#ff6fae'), 24, 14, 92, -60 + i * 24, 85, 2));
+      const cone = piece(coneGeo, mat('#e39a4c'), 42, 90, 42, 0, 137, 0);
+      cone.rotation.z = Math.PI; g.add(cone);
+      [['#fbf7ee', 44, 188], ['#ff8fc0', 34, 240], ['#b9ecff', 23, 280]].forEach(([hex, r, y]) =>
+        g.add(piece(sphGeo, mat(hex), r, r * 0.82, r, 0, y, 0)));
+      g.add(piece(sphGeo, mat('#e0244a'), 10, 10, 10, 0, 303, 0));
+    },
+  };
+  function buildLandmarks() {
+    const marks = worldG.userData.marks = {};
+    for (const id in LANDMARKS) {
+      marks[id] = [];
+      for (let i = 0; i < MARK_N; i++) {
+        const g = new THREE.Group();
+        LANDMARKS[id](g); g.userData.role = 'set';
+        g.traverse(o => { if (o.isMesh && !o.material.map) { o.castShadow = true; o.receiveShadow = true; } });
+        batchParts(g);
+        g.position.z = MARK_Z; g.visible = false;
+        g.scale.setScalar(MARK_S[id]);          // larger than drawn: at this depth the real sizes vanish behind cars and walkers
+        cityG.add(g); marks[id].push(g);
+      }
+    }
   }
 
   function buildWorld() {
@@ -1093,15 +1685,15 @@ window.R3D = (function () {
      * far grass | dirt strip | sidewalk | asphalt | sidewalk | grass | hedge bed */
     const carpet = new THREE.Mesh(new THREE.PlaneGeometry(14000, 11000, 350, 1), mat('#49a966')); // 40-unit grid like the road
     carpet.rotation.x = -Math.PI / 2; carpet.position.set(0, -1.5, 0);
-    carpet.receiveShadow = true; cityG.add(carpet);
-    const putLane = (w, d, hex, y, z) => {
+    carpet.receiveShadow = true; carpet.userData.role = 'lane'; cityG.add(carpet);
+    const putLane = (w, d, hex, y, z, role = 'lane') => {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d, Math.round(w / 40), 1), mat(hex)); // the road's 40-unit grid: layers bend together
       m.rotation.x = -Math.PI / 2; m.position.set(0, y, z);
-      m.receiveShadow = true; cityG.add(m); return m;
+      m.receiveShadow = true; m.userData.role = role; cityG.add(m); return m;
     };
     putLane(9040, 2400, '#429875', -0.5, -1100);   /* far deep grass */
-    putLane(9040, 260, '#70bc69', -0.25, -992);    /* far grass lane */
-    putLane(9040, 120, '#d4a05a', 0.0, -802);      /* dirt/sand strip (2nd content) */
+    putLane(9040, 260, '#70bc69', -0.25, -992, 'water');    /* far grass lane: a canal on the quay */
+    putLane(9040, 120, '#d4a05a', 0.0, -802, 'dirt');      /* dirt/sand strip (2nd content) */
     putLane(9040, 180, '#88bf54', -0.1, 235);
     putLane(9040, 130, '#439651', -0.05, 325);     /* hedge-bed strip */
     putLane(9040, 500, '#317960', -0.2, 620);
@@ -1111,7 +1703,7 @@ window.R3D = (function () {
      * Everything tall lives behind the rig so the stack always reads. */
     const road = new THREE.Mesh(new THREE.PlaneGeometry(5200, 723, 130, 1), roadMaterial());
     road.rotation.x = -Math.PI / 2; road.position.set(0, 0.1, -236.5);
-    road.receiveShadow = true; roadG.add(road);
+    road.receiveShadow = true; road.userData.role = 'road'; roadG.add(road);
     roadG.userData.road = road;
     /* curbs + paved sidewalks both sides — far walk wide enough for peds + lamps */
     for (const [cz, walkW] of [[-598, 140], [130, 96]]) {
@@ -1120,7 +1712,7 @@ window.R3D = (function () {
       roadG.add(curb);
       const walk = new THREE.Mesh(new THREE.PlaneGeometry(5200, walkW, 130, 1), walkMaterial());
       walk.rotation.x = -Math.PI / 2; walk.position.set(0, 0.2, cz + Math.sign(cz) * (walkW / 2 + 4));
-      walk.receiveShadow = true; roadG.add(walk);
+      walk.receiveShadow = true; walk.userData.role = 'walk'; roadG.add(walk);
     }
     /* continuous edge lines only — tyre-wear strips stripped (silhouette hierarchy) */
     for (const sz of [-582, 114]) {
@@ -1259,7 +1851,7 @@ window.R3D = (function () {
       const s = PROP_S[k];
       g.scale.set(k === 3 ? s * 1.42 : s, k === 2 ? s * (0.85 + 0.07 * (i % 5)) : s, s);
       g.position.z = propZs[i];
-      cityG.add(g);
+      g.userData.role = 'leaf'; cityG.add(g);
       worldG.userData.props.push(g);
     }
     /* Low streetside details stay below the sightline to the trailer. */
@@ -1288,9 +1880,11 @@ window.R3D = (function () {
       batchParts(g);
       g.scale.setScalar(i % 2 ? 2.4 : 1.65);
       g.position.z = (i % 2 === 0) ? 262 + (i % 4) * 10 : -780 - (i % 4) * 10;
-      cityG.add(g);
+      g.userData.role = 'leaf'; cityG.add(g);
       worldG.userData.nearStrip.push(g);
     }
+    buildLandmarks();
+    buildDistricts();
     /* pedestrians: walkers from pedestrians.glb, added when it loads */
     worldG.userData.peds = [];
     loadPedestrians();
@@ -1302,7 +1896,7 @@ window.R3D = (function () {
       const g = new THREE.Group();
       const n = 2 + Math.floor((b.h - 48) / 23), w = b.w * 5, h = n * STOREY, D = 200;
       const tex = buildingTexture(b, n, w);
-      const faceM = new THREE.MeshLambertMaterial({ map: tex });
+      const faceM = new THREE.MeshLambertMaterial({ map: tex, emissive: '#ffc268', emissiveMap: windowTexture(b, n, w), emissiveIntensity: 0 });
       const bodyMats = [mat(MID_SIDE[b.tone]), mat(MID_SIDE[b.tone]), mat(MID_FACE[b.tone]), mat(MID_SIDE[b.tone]),
         faceM, mat(MID_SIDE[b.tone])];
       const body = new THREE.Mesh(boxGeo, bodyMats);
@@ -1371,7 +1965,7 @@ window.R3D = (function () {
         g.add(at(sign, w / 2 + 46, y, fz + 17));
       }
       batchParts(g);
-      g.position.z = MID_Z;
+      g.position.z = MID_Z; g.userData.role = 'bld';
       bldG.add(g);
       worldG.userData.mids.push({ g, x: b.x * 3.4 + 245, w });
     }
@@ -1391,13 +1985,13 @@ window.R3D = (function () {
     const towerM = new THREE.MeshBasicMaterial({ map: glass });
     farInst = new THREE.InstancedMesh(boxGeo, towerM, SIM.world.FAR_B.length);
     farInst.frustumCulled = false;
-    farInst.position.z = FAR_Z;
+    farInst.position.z = FAR_Z; farInst.userData.role = 'far';
     for (let i = 0; i < SIM.world.FAR_B.length; i++) farInst.setColorAt(i, COL.set(['#d5eefb', '#eadcf6', '#d2f3ee'][i % 3]));
     farInst.instanceColor.needsUpdate = true;
     bldG.add(farInst);
     far2Inst = new THREE.InstancedMesh(boxGeo, new THREE.MeshBasicMaterial({ color: '#ffffff' }), 8);
     far2Inst.frustumCulled = false;
-    far2Inst.position.z = FAR2_Z;
+    far2Inst.position.z = FAR2_Z; far2Inst.userData.role = 'far';
     for (let i = 0; i < 8; i++) far2Inst.setColorAt(i, COL.set(['#b7d7ea', '#c9d4ee', '#b5e0dc', '#c5d8ea', '#b7d7ea', '#c0dce8', '#c9d4ee', '#c5d8ea'][i]));
     far2Inst.instanceColor.needsUpdate = true;
     bldG.add(far2Inst);
@@ -1800,6 +2394,23 @@ window.R3D = (function () {
     g.fillStyle = '#80c6d5'; g.fillRect(28, 70, w - 56, 94);
     g.fillStyle = '#24425d'; g.fillRect(w / 2 - 42, 56, 84, 144);
     g.fillStyle = '#ffd788'; g.fillRect(w / 2 - 31, 70, 62, 80);
+    return texSRGB(new THREE.CanvasTexture(cv));
+  }
+  /* the same windows, lit: glows at dusk and at night (a quarter of the facade's size) */
+  function windowTexture(b, n, w) {
+    const cv = document.createElement('canvas'); cv.width = w / 4; cv.height = STOREY * n / 4;
+    const g = cv.getContext('2d');
+    g.fillStyle = '#000'; g.fillRect(0, 0, cv.width, cv.height);
+    g.scale(0.25, 0.25);
+    const cols = Math.max(2, Math.round(w / 140));
+    for (let r = 0; r < n - 1; r++) for (let c = 0; c < cols; c++) {
+      const seed = r * 5 + c * 11 + Math.round(b.x);
+      if (seed % 5 === 0) continue;                // somebody is out
+      const x = (c + 0.5) * w / cols, y = r * STOREY + 40;
+      g.fillStyle = seed % 3 ? '#fff' : '#b8a090';
+      g.fillRect(x - 36, y + (b.tone % 2 === 0 && r === 0 ? 14 : 4), 33, 104); g.fillRect(x + 3, y + (b.tone % 2 === 0 && r === 0 ? 14 : 4), 33, 104);
+    }
+    g.fillStyle = '#fff'; g.fillRect(28, (n - 1) * STOREY + 70, w - 56, 94);
     return texSRGB(new THREE.CanvasTexture(cv));
   }
   function glowTexture(prefix) {
@@ -2478,6 +3089,85 @@ window.R3D = (function () {
     const pulse = 0.5 + 0.5 * Math.sin(SIM.t * 7);
     checkpointG.userData.beacon.scale.setScalar(left < 60 ? 0.9 + pulse * 0.45 : 0.8);
   }
+  /* ---------------------------- stop bridge ----------------------------
+   * Low Bridge level: a deck across the road at the stop. The tower stops
+   * growing on screen, so its height is set from the displayed top (the sign
+   * carries the "12"). The sim removes the crates; this only draws and holds
+   * the tower under the deck until it has scrolled past. */
+  const BR = { deck: 36, wide: 64, long: 640, minUnder: 160, max: 12, latchM: 25, hitT: 0.25 };
+  let bridgeG = null, br = null;
+  function buildBridge() {
+    bridgeG = new THREE.Group(); worldG.add(bridgeG);   // road-fixed: bends with it
+    const deck = new THREE.Group(), z = 24 - BR.long / 2;
+    deck.add(piece(boxGeo, mat('#b85c45'), BR.wide, BR.deck, BR.long, BR.wide / 2, BR.deck / 2, z));
+    deck.add(piece(boxGeo, mat('#d9c9a4'), BR.wide + 3, 6, BR.long + 3, BR.wide / 2, BR.deck - 3, z));
+    const stripes = (w, x, y, sz, ry) => {
+      const map = zebraTexture().clone(); map.needsUpdate = true;
+      map.repeat.set(Math.max(1, Math.round(w / 56)), 1);
+      const m = at(plane(w, 14, new THREE.MeshLambertMaterial({ map })), x, y, sz);
+      m.rotation.y = ry; deck.add(m);
+    };
+    stripes(BR.long, -0.4, 7, z, -Math.PI / 2);
+    stripes(BR.wide, BR.wide / 2, 7, 24.4, 0);
+    deck.traverse(o => { if (o.isMesh) o.castShadow = true; });
+    batchParts(deck);
+    /* pier on the far side only; its height follows the deck (unit tall) */
+    const pier = new THREE.Group();
+    pier.add(piece(boxGeo, mat('#9a4a3a'), 80, 1, 50, BR.wide / 2, 0.5, -615));
+    for (const f of [0.25, 0.5, 0.75]) pier.add(piece(boxGeo, mat('#d9c9a4'), 81, 0.012, 51, BR.wide / 2, f, -615));
+    pier.traverse(o => { if (o.isMesh) o.castShadow = true; });
+    batchParts(pier);
+    bridgeG.add(deck, pier);
+    bridgeG.userData = { deck, pier };
+    bridgeG.visible = false;
+  }
+  function syncBridge() {
+    const r = SIM.route, d = SIM.dist;
+    /* a new run or the title screen drops it */
+    if (br && (!r || r !== br.route || d < br.dist || (!SIM.running && !SIM.over))) br = null;
+    const here = !!(r && r.level === 'bridge' && (SIM.running || SIM.over));
+    if (br && br.dist0 === null && (!here || r.stop !== br.stop)) {
+      if (br.hit) br.dist0 = br.dist; else br = null;   // left after the stop, or failed on the way in
+    }
+    if (br && br.dist0 !== null && r.stop > br.stop + 1) br = null;
+    if (!br && here) br = { route: r, stop: r.stop, hit: false, latched: false, dist0: null, dist: d };
+    DISP.cap = null;
+    if (bridgeG) bridgeG.visible = false;
+    if (!br) return;
+    br.dist = d;
+    let x;
+    if (br.dist0 === null) {
+      const n = SIM.stack.length;
+      const contact = !!r.bridge || (r.phase === 'brake' ? r.t >= BR.hitT : r.phase !== 'ride');
+      /* never re-read at contact: the sim has already popped a crate this frame */
+      if (br.under === undefined || (!contact && (!br.latched || (n > BR.max) !== br.over))) {
+        br.over = n > BR.max;
+        br.under = Math.max(BR.minUnder, DISP.S + (br.over ? -25 : 14));   // stack space
+        let acc = 0;
+        for (const s of SIM.stack) acc += s.offset;
+        br.topX = acc * Math.cos(SIM.angle) + stackMapY((n - 0.5) * PH) * Math.sin(SIM.angle);
+        br.latched = r.legLeft <= BR.latchM;
+      }
+      if (contact) br.hit = true;
+      if (r.phase === 'ride') x = br.topX + 40 + Math.max(0, r.legLeft) * TERRAIN.PPM;
+      else x = br.topX + 40 - 70 * ease(r.phase === 'brake' ? clamp(r.t / BR.hitT, 0, 1) : 1);
+      if (br.hit) DISP.cap = br.under;
+    } else {
+      const gone = (d - br.dist0) * TERRAIN.PPM;
+      x = br.topX - 30 - gone;
+      if (gone < 170) DISP.cap = br.under;          // until the deck is past topX - 200
+      if (x < -900) { br = null; return; }
+    }
+    if (!bridgeG || x > 1500) return;
+    const y = STACK_BASE + br.under;
+    bridgeG.visible = true;
+    /* x and y are in the rig's frame: meet the tower where the slope tilts it
+     * to, less the height the shader adds to road-fixed things there */
+    const top = rotSlope(V1.set(x, y, 0)), deckY = top.y - hRel(top.x);
+    bridgeG.position.set(top.x, 0, 0);
+    bridgeG.userData.deck.position.y = deckY;
+    bridgeG.userData.pier.scale.y = deckY;
+  }
   const rivalTexCache = [];
   function rivalWinTex(i) {
     if (rivalTexCache[i]) return rivalTexCache[i];
@@ -2583,6 +3273,7 @@ window.R3D = (function () {
     syncDrone();
     syncRival();
     syncCheckpoint();
+    syncBridge();
     syncDebris();
     syncParticles();
     syncTelegraph();
@@ -2692,6 +3383,16 @@ window.R3D = (function () {
       }
       g.position.set(bx, by, 0);
       g.rotation.z = -SIM.angle;
+      const st = g.userData.state;
+      if (st) {
+        const high = i >= 8;
+        st.group.visible = true;
+        const bh = clamp(7 / slot.f, 5, 18);     // keeps a few pixels of colour on a squashed level
+        st.band.scale.y = bh; st.chev.scale.y = bh / 5;
+        st.band.material = item.airlift ? SAFE_STATE.air : high ? SAFE_STATE.high : SAFE_STATE.low;
+        st.chev.visible = high && !item.airlift;
+        SAFE_STATE.high.opacity = SIM.settings && SIM.settings.motion === false ? 1 : 0.72 + 0.28 * Math.sin(SIM.t * TAU);
+      }
       /* balloon bunch: on top it floats up; once a crate sits on it, it swings out beside the tower */
       if (g.userData.bunch) animBunch(g, i < n - 1, dt, item.bob || 0);
     }
@@ -3033,9 +3734,11 @@ window.R3D = (function () {
     const cityA = clamp(1 - (depth - 0.48) / 0.22, 0, 1);
     const f1 = clamp(depth / 0.3, 0, 1), f2 = clamp((depth - 0.3) / 0.7, 0, 1);
 
-    /* sky + fog + light */
+    /* sky + fog + light: the district's, giving way to the height's */
+    syncDistrict(); syncMood();
+    const own = MOOD.own * (1 - 0.85 * f2);
     const pixels = scene.background.image.data;
-    for (let i = 0; i < pixels.length; i++) pixels[i] = lerp(lerp(daySky[i], cloudSky[i], f1), nightSky[i], f2);
+    for (let i = 0; i < pixels.length; i++) pixels[i] = lerp(lerp(lerp(daySky[i], cloudSky[i], f1), nightSky[i], f2), MOOD.sky[i], own);
     scene.background.needsUpdate = true;
     /* Fog follows the sky: horizon pulled toward zenith blue, so distant
      * geometry dissolves into the sky instead of bleaching to flat white. */
@@ -3049,17 +3752,24 @@ window.R3D = (function () {
     /* city fog keeps three readable layers: mid still holds hue, far is hazy,
      * far2 is nearly sky — silhouettes hold instead of washing out */
     scene.fog.far = lerp(dist * 1.35 + 4200 + st * 700, dist + 3600, cityA);
+    scene.fog.far *= lerp(1, MOOD.fog, cityA);
     hemi.intensity = lerp(0.78, 0.64, st);
-    hemi.color.set('#dfedff').lerp(COL.set('#a3b5ff'), st);
+    hemi.intensity *= lerp(MOOD.hemiK, 1, st);
+    hemi.color.copy(MOOD.hemi).lerp(COL.set('#a3b5ff'), st);
+    hemi.groundColor.copy(MOOD.ground);
     dirLight.intensity = lerp(1.15, 0.95, st);
-    dirLight.color.set('#fff2d8').lerp(COL.set('#dcdfff'), st);
-    rim.intensity = 0.48;
+    dirLight.intensity *= lerp(MOOD.dirK, 1, st);
+    dirLight.color.copy(MOOD.dir).lerp(COL.set('#dcdfff'), st);
+    rim.intensity = 0.48; rim.color.copy(MOOD.rim);
 
     /* celestial: sun <-> moon */
     sunMesh.visible = st < 0.5;
-    sunMesh.scale.setScalar(Math.max(0, 1 - 2 * st));
-    sunMesh.userData.glow.material.opacity = (1 - st) * 0.8;
-    sunMesh.material.color.setRGB(1, lerp(0.93, 0.85, st), lerp(0.59, 0.7, st));
+    sunMesh.scale.setScalar(Math.max(0, 1 - 2 * st) * MOOD.sunS);
+    sunMesh.position.y = MOOD.sunY;
+    const sunGlow = sunMesh.userData.glow;
+    sunGlow.position.y = MOOD.sunY; sunGlow.scale.setScalar(1080 * (0.4 + 0.6 * MOOD.sunS));
+    sunGlow.material.opacity = (1 - st) * MOOD.glowA; sunGlow.material.color.copy(MOOD.sun);
+    sunMesh.material.color.copy(MOOD.sun);
     moonMesh.visible = st > 0.5;
     moonMesh.scale.setScalar(212 * Math.max(0, st * 2 - 1));
 
@@ -3158,15 +3868,33 @@ window.R3D = (function () {
       g.position.x = wrap(i * 385 - d, 2310) - 800;
       putBlob(g.position.x, g.position.z, 30, 36);
     }
+    /* the level's landmark, and far-side low props cleared from around it */
+    markXs.length = 0;
+    for (const id in worldG.userData.marks) {
+      const marks = worldG.userData.marks[id];
+      for (let i = 0; i < marks.length; i++) {
+        const g = marks[i];
+        g.position.x = wrap(i * MARK_GAP - d, MARK_N * MARK_GAP) - 800;
+        g.visible = districtAt(g.position.x) === id;
+        if (!g.visible) continue;
+        markXs.push(g.position.x);
+        putBlob(g.position.x, MARK_Z, id === 'bridge' ? 30 : 130, 40);
+      }
+    }
     for (let i = 0; i < worldG.userData.props.length; i++) {
       const g = worldG.userData.props[i];
       g.position.x = wrap(i * 46 + 18 - d, 2210) - 740;
+      g.visible = !nearMark(g);
+      if (!g.visible) continue;
       putBlob(g.position.x, g.position.z, 11 * g.scale.x, 8 * g.scale.z);
     }
+    syncDistrictScenery(dt, d, cityA);
     /* The hedge and mailboxes scroll with the street. */
     for (let i = 0; i < worldG.userData.nearStrip.length; i++) {
       const g = worldG.userData.nearStrip[i];
       g.position.x = wrap(i * 62 + 12 - d, 1240) - 400;
+      g.visible = !nearMark(g);
+      if (!g.visible) continue;
       putBlob(g.position.x, g.position.z, 34, 24);
     }
     for (const g of worldG.userData.peds) {
@@ -3250,7 +3978,7 @@ window.R3D = (function () {
         const c = SIM.world.clouds[i], puff = cloudG.children[i];
         c.x -= (c.sp + SIM.speed * 1.2) * 1.38 * dt;
         if (c.x < -140) { c.x = viewW() + 120; c.y = 60 + Math.random() * 280; }
-        puff.material.opacity = clA * 0.91;
+        puff.material.opacity = clA * 0.91 * MOOD.cloudA; puff.material.color.copy(MOOD.cloud);
         puff.position.set(530 + (c.x - viewW() / 2) * 4.5, 1990 - c.y * 3.2 - camUp() * 0.16, -3200);
       }
     }
@@ -3645,7 +4373,7 @@ window.R3D = (function () {
   return {
     init, resize, frame, project, stackTopScreen, rivalTopScreen, carryScreen, crateScreen, info,
     rivalZ: RIV_Z, stackBase: STACK_BASE, ground: GROUND,
-    forceQuality, streetReady,
+    forceQuality, streetReady, portrait,
     disp: DISP, dispW, mapY: stackMapY,
     get ok() { return ok; },
   };

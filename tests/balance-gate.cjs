@@ -15,7 +15,8 @@ const run = (skill, opts) => {
     const b = bot(g, skill, Object.assign({ seed }, opts)); let prev = '';
     g.step(300, () => {
       b(); const ph = g.G.route.phase;
-      if (ph === 'done' && prev !== 'done') { const id = g.G.route.stop === 1 ? 'first ask' : g.G.route.request.kind, k = kinds[id] || (kinds[id] = [0, 0]); k[1]++; if (g.G.route.lastMet) k[0]++; }
+      // level legs (the bridge is met by design) stay out of the blind rates
+      if (ph === 'done' && prev !== 'done' && !g.G.route.level) { const id = g.G.route.stop === 1 ? 'first ask' : g.G.route.request.kind, k = kinds[id] || (kinds[id] = [0, 0]); k[1]++; if (g.G.route.lastMet) k[0]++; }
       prev = ph; if (g.G.over) return false;
     });
     score += g.api.state().score;

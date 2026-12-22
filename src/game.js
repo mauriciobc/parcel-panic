@@ -135,8 +135,23 @@ const TYPES = {
   icecream: { value: 15, w: 0.17, from: 2, name: 'ICE CREAM' },
   balloon:  { value: 30, w: 0.14, from: 1, name: 'BALLOON' },
   explosive:{ value: 50, w: 0.14, from: 3, name: 'EXPLOSIVE' },
+  safe:     { value: 25, w: 0, from: 99, name: 'SAFE' },   // level crate only
 };
 const TYPE_KEYS = Object.keys(TYPES);
+/* signature levels: every third stop from 4; mix shares are cumulative in key order */
+const LEVELS = {
+  bridge:    { name: 'LOW BRIDGE', hint: '12 CRATES MAX · PAYS ×2', col: '#ffb03a', ask: { kind: 'maxCrates', n: 12 }, birds: [.6], ramps: [],
+    mix: { standard: .42, balloon: .16, icecream: .16, fragile: .14, explosive: .12 } },
+  fireworks: { name: 'FIREWORK QUAY', hint: '3 TNT INTACT · PAYS ×2', col: '#ff8fc0', ask: { kind: 'tnt', n: 3 }, birds: [.35, .7], ramps: [],
+    mix: { standard: .44, balloon: .08, icecream: .22, fragile: .06, explosive: .20 } },
+  bank:      { name: 'BANK RUN', hint: 'KEEP SAFES LOW', col: '#ffd447', ask: { kind: 'crates' }, birds: [],
+    ramps: [[70, 70, 4], [190, 70, -4]], // [start m, length m, degrees]
+    mix: { standard: .50, balloon: .10, icecream: .12, fragile: .10, safe: .18 } },
+  ice:       { name: 'ICE CREAM RUSH', hint: 'DELIVER 5 ICE CREAM', col: '#9fe8ff', ask: { kind: 'icecream', n: 5 }, birds: [.4, .6, .8], ramps: [],
+    mix: { standard: .50, balloon: .12, icecream: .38 } },
+};
+const LEVEL_ORDER = ['bridge', 'fireworks', 'bank', 'ice'];
+function levelAt(stop) { return stop >= 4 && (stop - 4) % 3 === 0 ? LEVEL_ORDER[((stop - 4) / 3) % 4] : null; }
 /* localStorage keys (the game was called Tower Run before) */
 const STORE = { best: 'parcelpanic.best', seen: 'parcelpanic.seen', badges: 'parcelpanic.badges', settings: 'parcelpanic.settings' };
 /* user-facing accessibility, audio and motion preferences (persisted) */
@@ -164,6 +179,7 @@ const TEACH = {
   icecream:  { txt: 'ICE CREAM: DROP ON A PAIR', col: '#b5f2ff' },
   balloon:   { txt: 'BALLOON: LIGHTENS TOWER', col: '#a8f0a0' },
   explosive: { txt: 'TNT: COVER THE LIT FUSE', col: '#ff9a7a' },
+  safe:      { txt: 'SAFES: KEEP THEM LOW!', col: '#ffd447' },
   tall:      { txt: 'TALLER = WOBBLIER: WAIT', col: '#ffd447' }, // loop 6b: shown once, near 12 crates
 };
 const TALL_HINT_U = 0.3;  // instability at which the tall-tower lesson shows (12 crates)
@@ -183,6 +199,7 @@ function markSeen(t) {
 function teachTypes() {
   const p = G.parcel;
   if (!p || G.incoming > 0 || G.hint || G.lesson.on) return;
+  if (G.route?.level && !G.route.card) return; // the level's name card goes first
   // only an impact in the next instant blocks a fresh lesson (it would be cut before it could be read)
   if (G.bird && !G.bird.crossed && G.route && G.bird.tc - G.route.t <= 0.3) return;
   // the tower gets wobblier as it grows (loop 6b): teach waiting for it to settle, once
@@ -198,7 +215,7 @@ function teachTypes() {
 /* other hints wait while a fresh lesson is on screen */
 function hintFree() {
   const h = G.hint;
-  if (h && h.fuse) return false; // the lit fuse keeps the slot
+  if (h && (h.fuse || h.card)) return false; // the lit fuse and the level card keep the slot
   return !G.lesson.on && (!h || !h.teach || h.max - h.t >= HINT_GUARD);
 }
 
@@ -301,8 +318,9 @@ function typeWeight(k) {
   return TYPES[k].w;
 }
 function pickType() {
+  const mix = LEVELS[G.route?.level]?.mix; // a level's own mix ignores the tier locks
   let r = Math.random(), acc = 0;
-  for (const k of TYPE_KEYS) { acc += typeWeight(k); if (r <= acc) return k; }
+  for (const k of mix ? Object.keys(mix) : TYPE_KEYS) { acc += mix ? mix[k] : typeWeight(k); if (r <= acc) return k; }
   return 'standard';
 }
 
@@ -325,6 +343,7 @@ const CRATE2D = {
   icecream: { w: 50, d: 32, front: '#8bd7f7', top: '#b9ecff', side: '#3486b8' },
   balloon:  { w: 70, d: 38, front: '#84d650', top: '#b0ee78', side: '#4a9224' },
   explosive:{ w: 52, d: 34, front: '#f04438', top: '#ff7868', side: '#a01e16' },
+  safe:     { w: 60, d: 34, front: '#5d6b82', top: '#93a3bd', side: '#333e57' },
   ink: '#24160c', tape: '#ecdcb8', lidH: 12, lidOver: 2.4, skew: 0.36,
   balloons: ['#45a8f0', '#a65ee8', '#ff8a2a', '#f0384a', '#ffd23a'],
 };
@@ -354,6 +373,12 @@ function drawParcelBody(c, type, frozen, flags) {
   quad(c, [tx, y, tx + dx, y + dy, tx + tw + dx, y + dy, tx + tw, y]); c.fill();
   c.fillRect(tx, y, tw, lh + 13);
   c.strokeStyle = 'rgba(36,22,12,0.35)'; c.lineWidth = 1.2; c.strokeRect(tx, y + 0.5, tw, lh + 12.5);
+  if (type === 'safe') { // brass corner plates (under the label) and hinges
+    c.fillStyle = '#ffc93c';
+    for (const px of [x, x + W - 7]) for (const py of [y + lh, y + H - 7]) c.fillRect(px, py, 7, 7);
+    c.fillStyle = '#c9880f';
+    for (const hy of [y + lh + 6, y + H - 13]) c.fillRect(x - 3, hy, 3, 7);
+  }
   // decals: label bottom-left, ice-cream sticker / TNT bottom-right
   label2D(c, x + 3.5, y + H - 16.5, 23, 13, '+' + TYPES[type].value);
   if (type === 'fragile' || type === 'standard') {
@@ -372,6 +397,7 @@ function drawParcelBody(c, type, frozen, flags) {
     }
   }
   if (type === 'icecream') sticker2D(c, x + W - 12, y + lh + (H - lh) / 2 + 1, 8.5);
+  if (type === 'safe') dial2D(c, x + W - 14, y + lh + (H - lh) / 2);
   if (type === 'explosive') {
     c.font = '900 10.5px system-ui, sans-serif'; c.fillStyle = '#140c0a';
     c.fillText('TNT', x + W - 12, y + H - 11);
@@ -402,6 +428,14 @@ function sticker2D(c, cx, cy, r) {
   c.strokeStyle = CRATE2D.ink; c.lineWidth = 1.6; c.stroke();
   c.fillStyle = '#e39a4c'; quad(c, [cx - 3.2, cy - 0.5, cx + 3.2, cy - 0.5, cx, cy + 6.5]); c.fill();
   c.fillStyle = '#ff8fc0'; c.beginPath(); c.arc(cx, cy - 2.5, 3.8, 0, TAU); c.fill();
+}
+function dial2D(c, cx, cy) {
+  const disc = (r, col) => { c.fillStyle = col; c.beginPath(); c.arc(cx, cy, r, 0, TAU); c.fill(); };
+  disc(10, '#ffc93c');
+  c.strokeStyle = CRATE2D.ink; c.lineWidth = 1.6; c.stroke();
+  disc(7, '#333e57');
+  c.fillStyle = '#fff3d6'; c.fillRect(cx - 7, cy - 1, 14, 2); c.fillRect(cx - 1, cy - 7, 2, 14);
+  disc(2.5, '#fff3d6');
 }
 function zebra2D(c, x, y, w, h) {
   c.save(); c.beginPath(); c.rect(x - 1, y, w + 2, h); c.clip();
@@ -583,7 +617,16 @@ const AUDIO = {
 };
 
 /* ---------- procedural layered music (lookahead scheduler) ---------- */
+/* each signature level plays the same groove in its own key and voice */
+const TUNES = {
+  day:       { roots: [65.41, 49.0, 55.0, 43.65], penta: [523.25, 587.33, 659.26, 783.99, 880, 1046.5], lead: 'square', from: 0.4, rain: 0 },
+  bridge:    { roots: [55.0, 43.65, 65.41, 49.0], penta: [440, 523.25, 587.33, 659.26, 783.99, 880], lead: 'triangle', from: 0.15, rain: 0 },
+  fireworks: { roots: [58.27, 51.91, 46.25, 69.3], penta: [466.16, 554.37, 622.25, 698.46, 830.61, 932.33], lead: 'sawtooth', from: 0.1, rain: 0 },
+  bank:      { roots: [49.0, 49.0, 38.89, 43.65], penta: [392, 466.16, 523.25, 587.33, 698.46, 783.99], lead: 'square', from: 0.3, rain: 0.05 },
+  ice:       { roots: [73.42, 55.0, 61.74, 49.0], penta: [1174.66, 1318.51, 1479.98, 1760, 1975.53, 2349.32], lead: 'sine', from: 0, rain: 0 },
+};
 const MUSIC = {
+  tune: TUNES.day, hiss: null,
   started: false, gain: null, nextT: 0, step: 0,
   start() {
     if (!AUDIO.ctx || this.started) return;
@@ -599,6 +642,15 @@ const MUSIC = {
     const target = running ? 0.3 + 0.12 * intensity : 0.08;
     this.gain.gain.setTargetAtTime(target, t, 0.5);
     if (AUDIO.ctx.state !== 'running') { this.nextT = t + 0.2; return; }
+    const want = TUNES[(G.running && G.route && G.route.level) || 'day'];
+    if (want.rain && !this.hiss) {                 // rain: a soft loop of filtered noise
+      const s = AUDIO.ctx.createBufferSource(), f = AUDIO.ctx.createBiquadFilter();
+      this.hiss = AUDIO.ctx.createGain(); this.hiss.gain.value = 0;
+      s.buffer = AUDIO.noiseBuf; s.loop = true; f.type = 'lowpass'; f.frequency.value = 2400;
+      s.connect(f); f.connect(this.hiss); this.hiss.connect(AUDIO.sfxBus || AUDIO.master); s.start();
+    }
+    if (this.hiss) this.hiss.gain.setTargetAtTime(want.rain, t, 1.5);
+    if (this.step % 8 === 0) this.tune = want;     // changes on the bar
     const bpm = 106 + intensity * 34;
     const spb = 30 / bpm; // one eighth note
     let guard = 8;
@@ -638,18 +690,17 @@ const MUSIC = {
       s.start(t0); s.stop(t0 + 0.16);
     }
     // bass: C-G-A-F feel
-    const roots = [65.41, 49.0, 55.0, 43.65];
+    const { roots, penta, lead, from } = this.tune;
     const root = roots[bar];
     if (s8 === 0) this.bass(t0, root, 0.26, 0.16 + inten * 0.07);
     if (s8 === 3) this.bass(t0, root, 0.15, 0.1 + inten * 0.05);
     if (s8 === 6) this.bass(t0, root * 1.5, 0.18, 0.09 + inten * 0.05);
     // lead arp joins as intensity rises (speed + combo)
-    if (inten > 0.4 && step % 2 === 0) {
-      const penta = [523.25, 587.33, 659.26, 783.99, 880, 1046.5];
+    if (inten > from && step % 2 === 0) {
       const pat = [0, 2, 4, 3, 5, 4, 2, 1];
       const note = penta[pat[(step >> 1) % 8]] * (inten > 0.75 && bar % 2 === 1 ? 2 : 1);
       const o = AUDIO.ctx.createOscillator(), g = AUDIO.ctx.createGain();
-      o.type = 'square'; o.frequency.value = note;
+      o.type = lead; o.frequency.value = note;
       AUDIO.env(g, t0, 0.006, 0.035 + inten * 0.045, 0.11);
       o.connect(g); g.connect(this.gain);
       if (AUDIO.echoIn) g.connect(AUDIO.echoIn);
@@ -713,6 +764,13 @@ function crateWorth(it) { return it.cracked ? it.value / 2 : it.value; }
 function deliveryWorth(it) { return crateWorth(it) * carryMult(it.carry || 0); }
 function crackCrate(it, x, y) {
   if (!it || it.cracked || it.insulated) return false;
+  if (it.type === 'fragile') { // padded: a balloon right above or below takes the knock
+    const i = G.stack.indexOf(it);
+    if (i >= 0 && (G.stack[i - 1]?.type === 'balloon' || G.stack[i + 1]?.type === 'balloon')) {
+      if (!it.padded) { it.padded = true; popup(x, y + 4, 'PADDED!', '#e3b7ff', 19); }
+      return false;
+    }
+  }
   it.cracked = true;
   if (G.towerBadge && G.stack.includes(it)) { G.towerBadge.cracked++; if (it.type === 'fragile') G.towerBadge.fragCracked++; }
   if (it.type === 'explosive') it.defused = false; // a dud, not a defused charge
@@ -1179,8 +1237,9 @@ function resetRun() {
   G.milestone = 500; G.refuseLeft = REFUSE_MAX; physAcc = 0;
   G.route = { stop: 0, rep: ROUTE.rep, legLen: 0, legLeft: 0, customer: '', phase: 'ride', t: 0,
     countI: 0, sum: 0, total: 0, failed: false, delivered: 0, carry: 0, carried: 0,
-    request: null, requestsMet: 0, metStreak: 0, lastMet: false, reqPulse: 0, lastTower: 0, holes: [], passed: [], birds: [], prof: [] };
-  G.badgeRun = { got: {}, toasts: [] }; G.badgeToast = null; G.perfRun = 0;
+    request: null, requestsMet: 0, metStreak: 0, lastMet: false, reqPulse: 0, lastTower: 0, holes: [], passed: [], birds: [], prof: [],
+    level: null, nextLevel: null, bridge: null, card: false };
+  G.badgeRun = { got: {}, toasts: [] }; G.badgeToast = null; G.perfRun = 0; G.safeHigh = false;
   resetTowerBadges();
   newLeg();
   G.leanHold = null; G.hintDefuse = false; G.hintFreeze = false; G.lastPop = '';
@@ -1386,15 +1445,29 @@ const REQUEST = { bonus: 1.5, bonusNo: 2, carryGrow: 0.6, carryMin: 10, iceShare
 /* a "no X" customer pays ×2 (giving up balloons or TNT costs points and
  * balance, so ×1.5 did not pay; ×2.5 until loop 7a shrank the landing combo)
  * and lets you toss every X for free */
-function reqBonus(req) { return req && (req.kind === 'noBalloon' || req.kind === 'noTNT') ? REQUEST.bonusNo : REQUEST.bonus; }
+const PAYS_DOUBLE = ['noBalloon', 'noTNT', 'maxCrates', 'tnt'];
+function reqBonus(req) { return req && PAYS_DOUBLE.includes(req.kind) ? REQUEST.bonusNo : REQUEST.bonus; }
 function freeToss(type) {
   const q = G.route && G.route.request;
-  return !!q && ((q.kind === 'noBalloon' && type === 'balloon') || (q.kind === 'noTNT' && type === 'explosive'));
+  return !!q && (q.kind === 'maxCrates' || (q.kind === 'noBalloon' && type === 'balloon') || (q.kind === 'noTNT' && type === 'explosive'));
 }
 const REQUEST_KINDS = [
   { kind: 'crates', from: 1 }, { kind: 'fragile', from: 2 }, { kind: 'noBalloon', from: 2 },
   { kind: 'icecream', from: 2 }, { kind: 'noTNT', from: 3 }, { kind: 'fewCracks', from: 4 },
 ];
+/* the asks follow the player (towers depend on skill): base = your last delivered
+ * uncarried tower, or the tower you are carrying now if that is taller.
+ * A carried tower is a head start, not the target: on a carried leg the ask is the
+ * carried crates plus part of a normal tower, so carrying still has to build (loop 7a) */
+function askBase() {
+  const prevTower = G.route && G.route.lastTower ? G.route.lastTower : REQUEST.firstTower;
+  return G.route && G.route.carry > 0 ? G.stack.length + Math.round(REQUEST.carryGrow * prevTower) : prevTower;
+}
+function cratesAsk() {
+  // a carried tower may already be near the cap: then the ask may pass it, so carrying still asks for growth
+  const crMax = G.route && G.route.carry > 0 ? Math.max(REQUEST.cratesMax, G.stack.length + REQUEST.carryMin) : REQUEST.cratesMax;
+  return clamp(Math.round(askBase() * (1 + REQUEST.cratesGrow)) + REQUEST.beatBy, REQUEST.cratesMin, crMax);
+}
 function makeRequest(stop, last) {
   // a carried tower may already break a "no X" ask: never draw one that is lost before it starts
   const broken = k => (k === 'noBalloon' || k === 'noTNT' || k === 'fewCracks') && !requestStatus({ kind: k, n: k === 'fewCracks' ? REQUEST.maxCracked : 0 }).met;
@@ -1402,15 +1475,8 @@ function makeRequest(stop, last) {
   let pool = REQUEST_KINDS.filter(k => k.from <= tier && !broken(k.kind));
   if (pool.some(k => k.kind !== last)) pool = pool.filter(k => k.kind !== last); // no repeat, if there is a choice
   const kind = pool[(Math.random() * pool.length) | 0].kind;
-  // the asks follow the player (towers depend on skill): base = your last delivered
-  // uncarried tower, or the tower you are carrying now if that is taller
-  // a carried tower is a head start, not the target: on a carried leg the ask is the
-  // carried crates plus part of a normal tower, so carrying still has to build (loop 7a)
-  const prevTower = G.route && G.route.lastTower ? G.route.lastTower : REQUEST.firstTower;
-  const base = G.route && G.route.carry > 0 ? G.stack.length + Math.round(REQUEST.carryGrow * prevTower) : prevTower;
-  // a carried tower may already be near the cap: then the ask may pass it, so carrying still asks for growth
-  const crMax = G.route && G.route.carry > 0 ? Math.max(REQUEST.cratesMax, G.stack.length + REQUEST.carryMin) : REQUEST.cratesMax;
-  const n = kind === 'crates' ? clamp(Math.round(base * (1 + REQUEST.cratesGrow)) + REQUEST.beatBy, REQUEST.cratesMin, crMax)
+  const base = askBase();
+  const n = kind === 'crates' ? cratesAsk()
     : kind === 'fragile' ? clamp(Math.round(base * REQUEST.fragileShare), REQUEST.intactFirst, REQUEST.intactMax)
     : kind === 'icecream' ? clamp(Math.round(base * REQUEST.iceShare), REQUEST.iceMin, REQUEST.iceMax) // ice cream rarely cracks
     : kind === 'fewCracks' ? REQUEST.maxCracked : 0;
@@ -1426,11 +1492,13 @@ function requestStatus(req) {
     case 'icecream': have = cnt(it => it.type === 'icecream' && !it.cracked); break;
     case 'noBalloon': have = cnt(it => it.type === 'balloon'); break;
     case 'noTNT': have = cnt(it => it.type === 'explosive'); break;
+    case 'maxCrates': have = st.length; break;
+    case 'tnt': have = cnt(it => it.type === 'explosive' && !it.cracked); break;
     case 'fewCracks': have = cnt(it => it.cracked); break;
     default: have = 0;
   }
   // "none" kinds are limits: at most n (0 for NO BALLOONS / NO TNT)
-  const none = req.kind === 'noBalloon' || req.kind === 'noTNT' || req.kind === 'fewCracks';
+  const none = req.kind === 'noBalloon' || req.kind === 'noTNT' || req.kind === 'fewCracks' || req.kind === 'maxCrates';
   return { have, need: req.n, met: none ? have <= req.n : have >= req.n, none };
 }
 function requestLabel(req) {
@@ -1441,6 +1509,8 @@ function requestLabel(req) {
     case 'noBalloon': return 'NO BALLOONS';
     case 'noTNT': return 'NO TNT';
     case 'fewCracks': return 'MAX ' + req.n + ' CRACKED';
+    case 'maxCrates': return req.n + ' CRATES MAX';
+    case 'tnt': return req.n + ' TNT INTACT';
   }
   return '';
 }
@@ -1448,14 +1518,26 @@ function requestLabel(req) {
 function requestText() {
   const r = G.route;
   if (!r || !r.request) return '';
-  const q = requestStatus(r.request);
+  const q = requestStatus(r.request), kind = r.request.kind, n = r.request.n;
+  if (r.level && kind !== 'crates') { // level asks: shorter words on a narrow phone
+    const thin = VW < 360;
+    if (kind === 'maxCrates') return (thin ? 'MAX ' + n : requestLabel(r.request)) + (q.met ? ' · ✓ ' : ' · ✗ ') + q.have;
+    const what = kind === 'tnt' ? (thin ? 'TNT' : requestLabel(r.request)) : (thin ? '' : n + ' ') + 'ICE CREAM';
+    return what + ' · ' + (q.met ? '✓' : q.have + '/' + q.need);
+  }
   // limits: a broken one shows the count; NO BALLOONS / NO TNT remind you the toss is free;
   // MAX n CRACKED shows the cracks so far after a check (x/y would read as unfinished)
   const prog = q.none ? (!q.met ? '✗ ' + q.have : q.need > 0 ? '✓ ' + q.have : 'FREE TOSS') : (q.met ? '✓' : q.have + '/' + q.need);
   return requestLabel(r.request) + ' · ' + prog;
 }
 function reqMult() { return G.route && G.route.request && requestStatus(G.route.request).met ? reqBonus(G.route.request) : 1; }
-const CUSTOMERS = ['ANA', 'RUI', 'DONA LIA', 'SR. JOÃO', 'BIA', 'THEO', 'NINA', 'CAIO', 'LOLA', 'DUDA', 'TIO BETO', 'MEL'];
+/* customer -> [render3d pedestrian id, portrait background] */
+const PORTRAITS = {
+  'ANA': ['postwoman', '#80c4ff'], 'RUI': ['baker', '#80c4ff'], 'DONA LIA': ['granny', '#80c4ff'], 'SR. JOÃO': ['hipster', '#ffd447'],
+  'BIA': ['kid-balloon', '#ff9c68'], 'THEO': ['student', '#8fd17e'], 'NINA': ['gardener', '#8fd17e'], 'CAIO': ['office-worker', '#ffd447'],
+  'LOLA': ['cat-lady', '#ff9c68'], 'DUDA': ['jogger', '#ffd447'], 'TIO BETO': ['tourist', '#ff9c68'], 'MEL': ['sundress-girl', '#8fd17e'],
+};
+const CUSTOMERS = Object.keys(PORTRAITS);
 /* seconds to count crate i of n: 0.3 s each while the count (with the last
  * crate's beat before the total) fits in countMax; a taller tower starts at
  * the same pace and speeds up (0.3/(1+a·i)) so the whole count still fits */
@@ -1629,7 +1711,10 @@ function heightMult(n) {
 }
 function newLeg() {
   const r = G.route;
+  const was = r.level;
   r.stop++;
+  r.level = levelAt(r.stop); r.nextLevel = levelAt(r.stop + 1); r.bridge = null; r.card = false;
+  const level = LEVELS[r.level];
   // +50 m per stop, but no longer than this stop's time budget allows,
   // counting the pull-away and the speed ramp (whole 10 m)
   // timed from a standstill: a leg's length depends on the stop alone, so a
@@ -1637,7 +1722,8 @@ function newLeg() {
   // is never longer than one that pulls away from a stop
   const cap = ROUTE.firstLeg + (r.stop - 1) * ROUTE.legStep, budget = legBudget(r.stop);
   // the relief comes first: the leg's length is timed with its ramps
-  r.prof = G.noSlopes ? [] : makeProfile(cap, r.stop);
+  r.prof = G.noSlopes ? [] : !level ? makeProfile(cap, r.stop) :
+    level.ramps.map(([a, len, deg]) => ({ a, b: a + len, g: deg * Math.PI / 180 }));
   let lo = 0, hi = Math.floor(cap / 10);
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1;
@@ -1660,11 +1746,19 @@ function newLeg() {
     r.holes = r.holes.filter(h => h.at < st.a - 3 || h.at > st.b + 3);
   }
   r.passed = [];
-  r.birds = G.noHoles ? [] : planBirds(r.holes, r.legLen, G.speed, r.rampFrom, r.stop);
+  if (!level) r.birds = G.noHoles ? [] : planBirds(r.holes, r.legLen, G.speed, r.rampFrom, r.stop);
+  else { // a level's birds come at set shares of the ride
+    const ride = legRideTime(r.legLen, 0);
+    r.birds = G.noHoles ? [] : level.birds.map(f => ({ t: f * ride, perch: false }));
+    r.holes = r.holes.filter(h => !r.birds.some(b => Math.abs(h.t - b.t) < ROUTE.birdHoleGap));
+  }
   G.bird = null;
   let c; do { c = CUSTOMERS[(Math.random() * CUSTOMERS.length) | 0]; } while (c === r.customer && CUSTOMERS.length > 1);
   r.customer = c;
-  r.request = makeRequest(r.stop, r.request && r.request.kind);
+  r.request = !level ? makeRequest(r.stop, r.request && r.request.kind) :
+    level.ask.kind === 'crates' ? { kind: 'crates', n: cratesAsk() } : { ...level.ask };
+  // crates already handed out came from the old mix
+  if (level || was) for (const k of ['parcel', 'hold', 'preview']) if (G[k]) G[k] = nextParcel();
   G.legLeaned = false; // NO HANDS judges each leg on its own
   if (G.badgeRun) badgesOnStop(r.stop);
   r.reqPulse = 1; // the chip pops so the new ask is noticed
@@ -1783,6 +1877,38 @@ function tossRect() {
 }
 const inRect = (q, x, y) => x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h;
 
+/* the stop bridge (Low Bridge): in the brake it knocks off the crates over the
+ * limit, one by one from the top. Not a loss: no badge, combo or blast. */
+const BRIDGE = { hitT: 0.25, step: 0.07, spread: 0.7 };
+function strikeBridge(r, dt) {
+  if (r.t < BRIDGE.hitT) return;
+  const max = r.request.n, y = i => RACK_Y + G.camOff - (i + 0.5) * PARCEL_H;
+  if (!r.bridge) {
+    const over = G.stack.length - max;
+    r.bridge = { t: G.t, n: 0 };
+    r.knockT = 0; r.knockStep = Math.min(BRIDGE.step, BRIDGE.spread / Math.max(1, over));
+    if (over <= 0) popup(crateX(G.stack.length - 1), y(G.stack.length - 1), 'JUST FITS!', '#55edb0', 20);
+  }
+  if (G.stack.length <= max) return;
+  for (r.knockT -= dt; r.knockT <= 0 && G.stack.length > max; r.knockT += r.knockStep) {
+    const i = G.stack.length - 1, x = crateX(i), cy = y(i);
+    if (!r.bridge.n) {
+      popup(x, cy, 'BONK! -' + (G.stack.length - max), '#ff8a6a', 22);
+      G.shakeT = 0.35; G.shakeMag = 9;
+      burst(x, cy, 12, () => spawnP(x + rnd(-24, 24), cy + rnd(-18, 18), rnd(-190, 40), rnd(-120, 30), rnd(0.4, 0.8), rnd(2.5, 5), '#d9a080', 260, 0, rnd(-6, 6)));
+      AUDIO.land(0.1); buzz('collapse');
+    }
+    const it = G.stack.pop();
+    G.debris.push({
+      x, y: cy, vx: -260, vy: 120, rot: G.angle, vr: -rnd(2, 4),
+      type: it.type, value: it.value, kind: 'lost', tossed: true, bridged: true, frozen: it.frozen,
+      defused: it.defused, insulated: it.insulated, cracked: it.cracked, soaked: it.soaked,
+    });
+    r.bridge.n++;
+    syncSynergy();
+  }
+}
+
 function updateRoute(dt) {
   const r = G.route;
   r.t += dt; r.since = (r.since || 0) + dt;   // since: time in this phase (r.t is reused by the count)
@@ -1794,10 +1920,19 @@ function updateRoute(dt) {
       showFeed('CHECKPOINT AHEAD · ' + Math.ceil(r.legLeft) + ' m', '#ffd447', 2.6);
       AUDIO.pop();
     }
+    if (r.level && !r.card && r.t >= 0.6 && !G.feed && !G.hint?.fuse) { // the level's name card, once the road is clear
+      const L = LEVELS[r.level];
+      r.card = true;
+      showFeed('★ ' + L.name, L.col, 3.2);
+      showHint(L.hint, L.col, 3.2); G.hint.card = true;
+      say(L.name + '. ' + L.hint + '.');
+    }
     if (r.legLeft <= 0) { r.legLeft = 0; arrive(); }
   } else if (r.phase === 'brake') {
+    const bridge = r.level === 'bridge';
+    if (bridge) strikeBridge(r, dt);
     // wait for crates still in the air, and for a missed bomb to go off first
-    if (r.t >= ROUTE.brakeT && !G.debris.some(d => d.kind === 'falling' || d.bomb)) {
+    if (r.t >= ROUTE.brakeT && !G.debris.some(d => d.kind === 'falling' || d.bomb) && !(bridge && G.stack.length > r.request.n)) {
       if (G.stack.length < ROUTE.minCrates) { failDelivery('TOO FEW CRATES'); return; }
       r.phase = 'choose'; r.t = 0; r.tick = 0;
       AUDIO.click();
@@ -1947,6 +2082,10 @@ function attach(d) {
     pts = 0;
     popup(ax, ay - 30, 'OK · ' + item.value, '#d8e6ff', 16);
     AUDIO.land(0.2); buzz('wobble');
+  }
+  if (item.type === 'safe' && n >= SAFE.high && !G.safeHigh) {
+    G.safeHigh = true;
+    popup(ax, ay + 24, 'TOO HIGH! IT DRAGS', '#ff8a6a', 18);
   }
   G.bonus += pts;
   if (pts > 0) G.scorePulse = 1;
@@ -2103,6 +2242,11 @@ function blastTop() {
   let lost = 0;
   const stop0 = G.route.stop, n = blastCount(stop0);
   for (let k = 0; k < n && G.running && !G.over && G.stack.length > 0; k++) {
+    if (G.stack.at(-1).type === 'safe') { // bunker: the blast stops here
+      const i = G.stack.length - 1;
+      popup(crateX(i), RACK_Y + G.camOff - (i + 0.5) * PARCEL_H, 'BUNKER!', '#c5d4f0', 21);
+      break;
+    }
     detachTop('blast'); lost++;
     if (G.route.stop !== stop0) break; // the tower is gone: a new one is not blasted
   }
@@ -2116,7 +2260,7 @@ function groundBlast(x, y) {
   blastFx(x, y);
   const stop0 = G.route.stop, lost = blastTop();
   if (G.over || G.route.stop !== stop0) return; // nothing is left
-  boomPopup(x, y - 60, lost);
+  if (lost) boomPopup(x, y - 60, lost);
   G.omega += (Math.sign(aimX() - x) || 1) * 0.12; // the shock rocks the tower away from the blast
 }
 /* the fuse ran out: the TNT is destroyed, then the crates below it */
@@ -2344,6 +2488,25 @@ function stepBalance(h) {
       G.detachCd = 0.35;
     }
   }
+  if (G.route.phase === 'ride') safeBalance(h);
+}
+/* a safe steadies the tower low down and drags it up high, unless a balloon
+ * beside it takes the weight */
+const SAFE = { high: 8, low: -0.2, drag: 0.35, cap: 0.6 };
+function safeBalance(h) {
+  const s = G.stack, n = s.length;
+  let f = 0;
+  for (let i = 0; i < n; i++) {
+    const it = s[i];
+    if (it.type !== 'safe') continue;
+    const high = i >= SAFE.high, lifted = high && (s[i - 1].type === 'balloon' || s[i + 1]?.type === 'balloon');
+    if (lifted && !it.airlift) popup(crateX(i), RACK_Y + G.camOff - (i + 0.5) * PARCEL_H, 'AIRLIFT!', '#7fe3ff', 21);
+    it.airlift = lifted;
+    if (!lifted) f += high ? SAFE.drag : SAFE.low;
+  }
+  if (!f) return;
+  const gTorq = 1.5 + Math.min(n, 10) * 0.07 + INSTAB.torque * instability(n); // balloons do not lighten this
+  G.omega += gTorq * clamp(f, -SAFE.cap, SAFE.cap) * Math.sin(G.angle) * h;
 }
 
 function update(dt) {
@@ -2659,7 +2822,7 @@ let SIGN_Y = 102;
 const SIGN_H = 26, SIGN_PAD = 52, SIGN_FONT = 'italic 900 14px system-ui, sans-serif';
 let REQ_Y = 132;
 const REQ_H = 24, REQ_FONT = 'italic 900 13px system-ui, sans-serif';
-function hudLayout(vw, textW, reqTextW) {
+function hudLayout(vw, textW, reqTextW, withPortrait) {
   const next = { x: vw - SAFE_R - 62, y: HUD_TOP, w: 62, h: 62 };
   const ring = { x: vw - SAFE_R - 62, y: HUD_TOP + 61, w: 62, h: 62 };
   const w = Math.min(textW + SIGN_PAD + 12, ring.x - 6 - SAFE_R);
@@ -2667,8 +2830,28 @@ function hudLayout(vw, textW, reqTextW) {
   // request chip under the sign, same column rules (clear of the ring)
   const rw = Math.min((reqTextW || 0) + 24, ring.x - 6 - SAFE_R);
   const rx = Math.max(SAFE_L, Math.min(vw / 2 - rw / 2, ring.x - 6 - rw));
-  return { sign: { x, y: SIGN_Y, w, h: SIGN_H }, req: { x: rx, y: REQ_Y, w: rw, h: REQ_H }, next, ring,
+  const out = { sign: { x, y: SIGN_Y, w, h: SIGN_H }, req: { x: rx, y: REQ_Y, w: rw, h: REQ_H }, next, ring,
     textMax: w - SIGN_PAD - 12, reqMax: rw - 24 };
+  if (!withPortrait) return out;
+  // portrait on the left, sign and chip left-aligned beside it
+  const small = vw < 360, P = small ? 46 : 54, max = ring.x - 6 - SAFE_L - P - 2;
+  const sw = Math.min(textW + SIGN_PAD + 12, max), qw = Math.min((reqTextW || 0) + 24, max);
+  const group = P + 2 + Math.max(sw, qw), gx = Math.max(SAFE_L, Math.min(vw / 2 - group / 2, ring.x - 6 - group));
+  out.portrait = { x: gx, y: small ? SIGN_Y + 4 : SIGN_Y, w: P, h: P };
+  Object.assign(out.sign, { x: gx + P + 2, w: sw });
+  Object.assign(out.req, { x: gx + P + 2, w: qw });
+  out.textMax = max - SIGN_PAD - 12; out.reqMax = max - 24; // the room there is, however short the text
+  return out;
+}
+function drawPortrait(q, img, bg) {
+  cx2.save();
+  rr(cx2, q.x, q.y, q.w, q.h, 10); // our own path: roundChip leaves its gloss strip as the last one
+  cx2.fillStyle = bg; cx2.fill();
+  cx2.clip();
+  cx2.drawImage(img, q.x, q.y, q.w, q.h);
+  cx2.restore();
+  cx2.strokeStyle = '#142742'; cx2.lineWidth = 2.5; rr(cx2, q.x, q.y, q.w, q.h, 10); cx2.stroke();
+  cx2.strokeStyle = '#ffd447'; cx2.lineWidth = 1.5; rr(cx2, q.x - 2, q.y - 2, q.w + 4, q.h + 4, 12); cx2.stroke();
 }
 function heart(x, y, r) {
   cx2.beginPath();
@@ -2918,12 +3101,19 @@ function drawHUD() {
   const sp = 1 + Math.max(0, G.scorePulse) * 0.07;
   const mw = 148, mh = 15, mx = VW / 2 - mw / 2, my = HUD_ROW2 + 2;
   // measure the customer + request rows first: one plaque wraps every top row
-  let signR = null, reqR = null, rq = '', rMet = false, rPz = 0;
+  let signR = null, reqR = null, faceR = null, faceImg = null, faceBg = '', rq = '', rMet = false, rPz = 0;
   if (G.route && !beauty) {
+    const who = PORTRAITS[G.route.customer];
+    const face = who && R3D.ok && R3D.portrait ? R3D.portrait(who[0]) : null;
     cx2.font = SIGN_FONT;
-    if (hud.signW < 0) {
+    if (hud.signW < 0 || hud.signFace !== !!face) {
+      hud.signFace = !!face;
       hud.signW = textW(hud.signTxt);
-      const max = hudLayout(VW, 1e4).textMax; // narrow phones: shorten the name, keep the metres
+      const max = hudLayout(VW, 1e4, 0, !!face).textMax; // narrow phones: shorten the name, keep the metres
+      if (face && VW < 360 && hud.signW > max) { // the stop number goes first
+        hud.signTxt = hud.signTxt.replace(/^#\d+ /, '');
+        hud.signW = textW(hud.signTxt);
+      }
       while (hud.signW > max && hud.signTxt.length > 8) {
         const cut = hud.signTxt.indexOf(' · ');
         if (cut < 5) break;
@@ -2931,12 +3121,13 @@ function drawHUD() {
         hud.signW = textW(hud.signTxt);
       }
     }
-    signR = hudLayout(VW, hud.signW).sign;
     rq = requestText();
+    cx2.font = REQ_FONT;
+    const H = hudLayout(VW, hud.signW, rq ? textW(rq) + 46 : 0, !!face);
+    signR = H.sign;
+    if (face) { faceR = H.portrait; faceImg = face; faceBg = who[1]; }
     if (rq) {
-      cx2.font = REQ_FONT;
-      const tw = textW(rq) + 46;
-      reqR = hudLayout(VW, 0, tw).req;
+      reqR = H.req;
       rMet = requestStatus(G.route.request).met;
       rPz = G.route.reqPulse || 0;
     }
@@ -2952,7 +3143,8 @@ function drawHUD() {
   if (reqR) { x0 = Math.min(x0, reqR.x); x1 = Math.max(x1, reqR.x + reqR.w); y1 = Math.max(y1, reqR.y + reqR.h); }
   /* minimal glass console: one soft blurred container — no rim, frame or rules.
    * The background itself is #hudGlass (CSS backdrop blur under this canvas). */
-  const panelX = Math.max(2, x0 - 4);
+  if (faceR) { x0 = Math.min(x0, faceR.x); y1 = Math.max(y1, faceR.y + faceR.h); }
+  const panelX = Math.max(faceR && VW >= 360 ? SAFE_L + 46 : 2, x0 - 4); // clear of the pause button
   const panelW = Math.min(VW - 2, x1 + 4) - panelX;
   const panelY = mTop - 3;
   const panelH = y1 + 4 - panelY;
@@ -2974,20 +3166,28 @@ function drawHUD() {
   cx2.fillStyle = '#ffffff';
   cx2.fillText(hud.scoreTxt, 0, 1, scoreW);
   cx2.restore();
+  /* the customer's photo is a column on the left; both rows start beside it */
+  let col = panelX;
+  if (faceR) {
+    faceR.x = panelX + 8;
+    drawPortrait(faceR, faceImg, faceBg);
+    col = faceR.x + faceR.w - 4;
+  }
+  const colW = panelX + panelW - col;
   // customer row: hearts + name & metres + leg progress, straight on the container
   if (signR) {
     const L = signR, hy = L.y + 10;
     for (let i = 0; i < ROUTE.rep; i++) {
       cx2.fillStyle = i < G.route.rep ? '#ff6a5e' : 'rgba(255,255,255,0.18)';
-      heart(panelX + 13 + i * 13, hy, 4.4);
+      heart(col + 13 + i * 13, hy, 4.4);
     }
     cx2.textAlign = 'left';
     cx2.font = SIGN_FONT;
     cx2.fillStyle = G.route.phase === 'ride' ? '#ffffff' : '#ffd447';
-    const maxText = Math.max(40, panelX + panelW - 10 - (panelX + 52));
-    cx2.fillText(hud.signTxt, panelX + 52, hy, maxText);
+    const maxText = Math.max(40, colW - 62);
+    cx2.fillText(hud.signTxt, col + 52, hy, maxText);
     const routeProgress = clamp(1 - G.route.legLeft / Math.max(1, G.route.legLen), 0, 1);
-    const routeX = panelX + 12, routeW = panelW - 24, routeY = L.y + L.h - 5, routeH = 3;
+    const routeX = col + 12, routeW = colW - 24, routeY = L.y + L.h - 5, routeH = 3;
     cx2.fillStyle = 'rgba(5,10,22,0.55)';
     rr(cx2, routeX, routeY, routeW, routeH, 1.5); cx2.fill();
     cx2.fillStyle = G.route.legLeft <= 60 ? (SETTINGS.motion && Math.sin(G.t * 2) > 0 ? '#fff1b0' : '#ffd447') : '#63efb1';
@@ -3002,12 +3202,12 @@ function drawHUD() {
     const R = reqR;
     const sc = 1 + 0.05 * rPz * rPz;
     cx2.save();
-    cx2.translate(panelX + panelW / 2, R.y + R.h / 2); cx2.scale(sc, sc); cx2.translate(-(panelX + panelW / 2), -(R.y + R.h / 2));
+    cx2.translate(col + colW / 2, R.y + R.h / 2); cx2.scale(sc, sc); cx2.translate(-(col + colW / 2), -(R.y + R.h / 2));
     cx2.globalAlpha = rMet && rPz <= 0 ? 0.9 : 1;
     cx2.font = REQ_FONT;
     cx2.fillStyle = rMet ? '#a9f5cf' : '#ffd447';
-    cx2.fillText('×' + reqBonus(G.route.request), panelX + 34, R.y + R.h / 2 + 1, 44);
-    const tx0 = panelX + 64, tx1 = panelX + panelW - 10;
+    cx2.fillText('×' + reqBonus(G.route.request), col + 34, R.y + R.h / 2 + 1, 44);
+    const tx0 = col + 64, tx1 = col + colW - 10;
     cx2.fillStyle = rMet ? '#a9f5cf' : '#ffe9a8';
     cx2.fillText(rq, (tx0 + tx1) / 2, R.y + R.h / 2, Math.max(30, tx1 - tx0));
     cx2.restore();
@@ -3136,7 +3336,12 @@ function drawHUD() {
 
 /* the buttons' second lines: what each number includes */
 function deliverSub() { return G.stack.length + ' CRATES' + (reqMult() > 1 ? ' · REQ ✓' : ''); }
-function continueSub() { return '×' + fmtMult(carryMult(G.route.carry + 1)) + ' → +' + continuePreview() + ' · NEW REQ'; }
+function continueSub() {
+  const mult = '×' + fmtMult(carryMult(G.route.carry + 1));
+  // no preview before the bridge: it would count crates the bridge takes
+  if (levelAt(G.route.stop + 1) === 'bridge') return mult + ' · LOW BRIDGE: ' + LEVELS.bridge.ask.n + ' MAX';
+  return mult + ' → +' + continuePreview() + ' · NEW REQ';
+}
 function drawChoice() {
   const r = G.route;
   if (!r || r.phase !== 'choose' || G.over) return;
@@ -3227,6 +3432,11 @@ function drawRoute() {
   band(0, nCloud, 'rgba(84,217,119,0.16)');
   band(nCloud, nSpace, 'rgba(126,196,255,0.16)');
   band(nSpace, 1e6, 'rgba(140,110,230,0.16)');
+  if ([G.parcel, G.hold, G.preview].some(p => p?.type === 'safe')) { // where a safe steadies and where it drags
+    band(0, SAFE.high, 'rgba(85,237,176,0.25)');
+    band(SAFE.high, maxF, 'rgba(255,106,94,0.25)');
+    cx2.fillStyle = '#55edb0'; cx2.fillRect(gx + 2, yF(SAFE.high) - 1, gw - 4, 2);
+  }
   cx2.font = 'italic 800 10px system-ui, sans-serif';
   cx2.textAlign = 'center';
   for (let t = 10; t <= maxF; t += 10) {
@@ -3349,7 +3559,7 @@ function drawBanners() {
   const ph = G.route && G.route.phase;
   const feed = (ph === 'choose' || ph === 'done') ? null : G.feed;
   /* race / fail feeds stay a bit louder; teach hints quiet unless brand-new */
-  const feedLoud = !!(feed && /PASS|FAIL|ARRIV|CARRY|CHECKPOINT/.test(feed.txt));
+  const feedLoud = !!(feed && /PASS|FAIL|ARRIV|CARRY|CHECKPOINT|★/.test(feed.txt));
   const hintLoud = !!(G.hint && G.hint.t > (G.hint.max || 3) - 0.8);
   banner(feed, B.feed, 16, feedLoud);
   banner(G.hint, B.hint, 14, hintLoud);
@@ -3746,7 +3956,7 @@ const api = {
       combo: G.combo,
       speed: +G.speed.toFixed(2),
       angle: +G.angle.toFixed(4),
-      stack: G.stack.map(s => ({ type: s.type, value: s.value, offset: +s.offset.toFixed(2), frozen: !!s.frozen, defused: !!s.defused, insulated: !!s.insulated, cracked: !!s.cracked, soaked: !!s.soaked, fuse: s.fuse > 0 ? +s.fuse.toFixed(2) : 0 })),
+      stack: G.stack.map(s => ({ type: s.type, value: s.value, offset: +s.offset.toFixed(2), frozen: !!s.frozen, defused: !!s.defused, insulated: !!s.insulated, cracked: !!s.cracked, soaked: !!s.soaked, fuse: s.fuse > 0 ? +s.fuse.toFixed(2) : 0, airlift: !!s.airlift })),
       fuse: litTNT() ? +litTNT().fuse.toFixed(2) : null,
       soaked: G.stack.filter(s => s.soaked).length,
       parcel: G.parcel ? { type: G.parcel.type, value: G.parcel.value } : null,
@@ -3757,6 +3967,7 @@ const api = {
         left: Math.ceil(G.route.legLeft), phase: G.route.phase, delivered: G.route.delivered, lastTotal: G.route.total,
         carry: G.route.carry, carryMult: carryMult(G.route.carry), carried: G.route.carried,
         request: G.route.request ? Object.assign({ label: requestLabel(G.route.request) }, G.route.request, requestStatus(G.route.request)) : null,
+        level: G.route.level, bridge: G.route.bridge ? { ...G.route.bridge } : null, portraitId: PORTRAITS[G.route.customer]?.[0] || null,
         requestsMet: G.route.requestsMet, metStreak: G.route.metStreak, lastMet: G.route.lastMet,
         canCarry: canCarry(), deliverValue: G.route.phase === 'choose' ? deliverPreview() : null,
         continueValue: G.route.phase === 'choose' && canCarry() ? continuePreview() : null,
