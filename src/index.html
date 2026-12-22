@@ -10,6 +10,7 @@
 </head>
 <body>
 <canvas id="gl"></canvas>
+<div id="hudGlass" aria-hidden="true"></div>
 <canvas id="game"></canvas>
 <button id="pauseBtn" class="hudbtn" type="button" aria-label="Pause, help and settings">❚❚</button>
 <button id="muteBtn" class="hudbtn" type="button" aria-label="Mute sound" aria-pressed="false">
@@ -43,7 +44,9 @@
 <div id="overOverlay" class="overlay hidden">
   <div class="panel">
     <div class="overhead">RUN OVER</div>
+    <div class="newbest" id="overNewBest" hidden>NEW BEST!</div>
     <div class="reason" id="overReason">stack wiped</div>
+    <div class="reasonmeta" id="overReasonMeta"></div>
     <div class="bigscore" id="overScore">0</div>
     <div class="best" id="overBest">BEST 0</div>
     <div class="badges" id="overBadges"></div>
@@ -55,26 +58,28 @@
 <div id="menuOverlay" class="overlay modal hidden" role="dialog" aria-modal="true" aria-labelledby="menuTitle">
   <div class="panel menuPanel">
     <div class="overhead" id="menuTitle">PAUSED</div>
-    <div class="rules">
-      <div><b>DELIVER</b> 3+ crates per stop. Three failed deliveries end the run. Meet the request for ×1.5 (×2 for bans), or carry your stack for ×1.5 per extra stop, twice at most. New crate types join as you deliver or carry.</div>
-      <div><b>TAP</b> to drop. Aim for green to score now. <b>DRAG</b> toward the tilt to steady the load. <b>SWIPE ↓</b> to toss (3 per stop, free for banned types).</div>
-      <div><b>STANDARD 10</b> · <b>FRAGILE 20</b> cracks past half a crate or on a lean; a cracked crate pays half.</div>
-      <div><b>ICE CREAM 15</b> fuses a same-type run + itself (+30); frozen clumps defuse TNT and insulate fragile.</div>
-      <div><b>BALLOON 30</b> lightens the tower. <b>TNT 50</b> lights a 4 s fuse when it tips: drop a crate on it (ice cream makes it a dud). A blast takes 2 crates at first, more later, all from stop 11.</div>
-      <div><b>RAMPS</b> pull the tower: lean with the arrow. <b>BIRDS</b> hit the top and light TNT: cover it. Ice freezes them.</div>
-      <div><b>SPACE</b> drop / skip / deliver · <b>↑</b> carry · <b>← →</b> lean · <b>↓</b> toss · <b>M</b> mute · <b>P</b> pause</div>
+    <div class="tabs" role="tablist" aria-label="Pause menu sections">
+      <button class="tab on" id="tabRules" type="button" role="tab" aria-selected="true" aria-controls="rulesSec">RULES</button>
+      <button class="tab" id="tabSettings" type="button" role="tab" aria-selected="false" aria-controls="settingsSec">SETTINGS</button>
     </div>
-    <div class="settings">
+    <div class="rules msec" id="rulesSec" role="tabpanel">
+      <div class="rule"><b>DELIVER</b><span>3+ crates per stop · 3 failed deliveries end the run. Meet the request for ×1.5 (bans ×2) or carry on for ×1.5 per extra stop, max twice. No tap in 3 s = auto-deliver. New crate types join as you deliver or carry.</span></div>
+      <div class="rule"><b>CONTROLS</b><span><b>TAP</b> drops a crate — green scores now. <b>DRAG</b> toward the tilt to steady the load. <b>SWIPE ↓</b> tosses, 3 per stop (free for banned types).</span></div>
+      <div class="rule"><b>CARGO</b><span><b>STANDARD 10</b> · <b>FRAGILE 20</b> cracks past half or on a lean. <b>ICE CREAM 15</b> fuses a run (+30), freezes TNT. <b>BALLOON 30</b> lightens. <b>TNT 50</b> lights a 4 s fuse when it tips — drop a crate on it (ice cream makes it a dud).</span></div>
+      <div class="rule"><b>HAZARDS</b><span>Ramps pull the tower — lean with the arrow. Birds hit the top and light TNT — cover it, ice freezes them. A blast takes 2 crates at first, more later, all from stop 11.</span></div>
+      <div class="rule keys"><b>KEYS</b><span>SPACE drop / deliver · ↑ carry · ← → lean · ↓ toss · M mute · P pause</span></div>
+    </div>
+    <div class="settings msec" id="settingsSec" role="tabpanel" hidden>
+      <div class="setgroup">FEEL</div>
       <div class="setrow"><label for="setShake">SHAKE</label><input id="setShake" type="range" min="0" max="100" step="10" value="100" aria-label="Screen shake percent"></div>
-      <div class="setrow toggles">
-        <label><input id="setFlash" type="checkbox" checked> FLASHES</label>
-        <label><input id="setMotion" type="checkbox" checked> CAMERA MOTION</label>
-        <label><input id="setHaptics" type="checkbox" checked> HAPTICS</label>
-      </div>
+      <label class="sw"><span>FLASHES</span><input id="setFlash" type="checkbox" checked aria-label="Flashes"></label>
+      <label class="sw"><span>CAMERA MOTION</span><input id="setMotion" type="checkbox" checked aria-label="Camera motion"></label>
+      <label class="sw"><span>HAPTICS</span><input id="setHaptics" type="checkbox" checked aria-label="Haptics"></label>
+      <div class="setgroup">AUDIO</div>
       <div class="setrow"><label for="setMaster">VOLUME</label><input id="setMaster" type="range" min="0" max="100" step="5" value="85" aria-label="Master volume"></div>
       <div class="setrow"><label for="setMusic">MUSIC</label><input id="setMusic" type="range" min="0" max="100" step="5" value="75" aria-label="Music volume"></div>
       <div class="setrow"><label for="setSfx">SFX</label><input id="setSfx" type="range" min="0" max="100" step="5" value="90" aria-label="Effects volume"></div>
-      <div class="setrow toggles"><label><input id="setMute" type="checkbox"> MUTE ALL</label></div>
+      <label class="sw"><span>MUTE ALL</span><input id="setMute" type="checkbox" aria-label="Mute all"></label>
       <div class="setrow fs-row"><button id="fullMenuBtn" class="linkbtn" type="button" aria-pressed="false">FULLSCREEN</button></div>
     </div>
     <button class="cta" id="resumeBtn" type="button">RESUME</button>
