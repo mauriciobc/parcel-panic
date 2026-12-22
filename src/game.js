@@ -21,6 +21,10 @@ const rnd = (a, b) => a + Math.random() * (b - a);
 const wrap = (v, m) => ((v % m) + m) % m;
 const ease = t => t * t * (3 - 2 * t);
 const TAU = Math.PI * 2;
+function tr(key, vars) { return window.I18N ? I18N.t(key, vars) : String(key); }
+function trn(key, n, vars) { return window.I18N ? I18N.plural(key, n, vars) : String(key); }
+function tnum(n, opts) { return window.I18N ? I18N.num(n, opts) : String(n); }
+function tmult(n) { return window.I18N ? I18N.mult(n) : ('×' + n); }
 
 /* ============================== canvas ============================= */
 const cv = document.getElementById('game');
@@ -140,14 +144,14 @@ const TYPES = {
 const TYPE_KEYS = Object.keys(TYPES);
 /* signature levels: every third stop from 4; mix shares are cumulative in key order */
 const LEVELS = {
-  bridge:    { name: 'LOW BRIDGE', hint: '12 CRATES MAX · PAYS ×2', col: '#ffb03a', ask: { kind: 'maxCrates', n: 12 }, birds: [.6], ramps: [],
+  bridge:    { col: '#ffb03a', ask: { kind: 'maxCrates', n: 12 }, birds: [.6], ramps: [],
     mix: { standard: .42, balloon: .16, icecream: .16, fragile: .14, explosive: .12 } },
-  fireworks: { name: 'FIREWORK QUAY', hint: '3 TNT INTACT · PAYS ×2', col: '#ff8fc0', ask: { kind: 'tnt', n: 3 }, birds: [.35, .7], ramps: [],
+  fireworks: { col: '#ff8fc0', ask: { kind: 'tnt', n: 3 }, birds: [.35, .7], ramps: [],
     mix: { standard: .44, balloon: .08, icecream: .22, fragile: .06, explosive: .20 } },
-  bank:      { name: 'BANK RUN', hint: 'KEEP SAFES LOW', col: '#ffd447', ask: { kind: 'crates' }, birds: [],
+  bank:      { col: '#ffd447', ask: { kind: 'crates' }, birds: [],
     ramps: [[70, 70, 4], [190, 70, -4]], // [start m, length m, degrees]
     mix: { standard: .50, balloon: .10, icecream: .12, fragile: .10, safe: .18 } },
-  ice:       { name: 'ICE CREAM RUSH', hint: 'DELIVER 5 ICE CREAM', col: '#9fe8ff', ask: { kind: 'icecream', n: 5 }, birds: [.4, .6, .8], ramps: [],
+  ice:       { col: '#9fe8ff', ask: { kind: 'icecream', n: 5 }, birds: [.4, .6, .8], ramps: [],
     mix: { standard: .50, balloon: .12, icecream: .38 } },
 };
 const LEVEL_ORDER = ['bridge', 'fireworks', 'bank', 'ice'];
@@ -155,7 +159,7 @@ function levelAt(stop) { return stop >= 4 && (stop - 4) % 3 === 0 ? LEVEL_ORDER[
 /* localStorage keys (the game was called Tower Run before) */
 const STORE = { best: 'parcelpanic.best', seen: 'parcelpanic.seen', badges: 'parcelpanic.badges', settings: 'parcelpanic.settings' };
 /* user-facing accessibility, audio and motion preferences (persisted) */
-const SETTINGS = { shake: 1, flash: true, motion: true, haptics: true, master: 0.85, music: 0.75, sfx: 0.9, muted: false };
+const SETTINGS = { shake: 1, flash: true, motion: true, haptics: true, master: 0.85, music: 0.75, sfx: 0.9, muted: false, lang: '' };
 function loadSettings() {
   try {
     const o = JSON.parse(localStorage.getItem(STORE.settings) || '{}');
@@ -166,6 +170,7 @@ function loadSettings() {
       if (typeof o.haptics === 'boolean') SETTINGS.haptics = o.haptics;
       for (const k of ['master', 'music', 'sfx']) if (Number.isFinite(o[k])) SETTINGS[k] = clamp(Number(o[k]), 0, 1);
       if (typeof o.muted === 'boolean') SETTINGS.muted = o.muted;
+      if (o.lang === 'en' || o.lang === 'pt-BR') SETTINGS.lang = o.lang;
     }
   } catch (e) { /* private mode / old data */ }
 }
@@ -204,10 +209,10 @@ function teachTypes() {
   if (G.bird && !G.bird.crossed && G.route && G.bird.tc - G.route.t <= 0.3) return;
   // the tower gets wobblier as it grows (loop 6b): teach waiting for it to settle, once
   if (!SEEN.has('tall') && instability(G.stack.length) >= TALL_HINT_U) {
-    showHint(TEACH.tall.txt, TEACH.tall.col, 3.2); G.hint.teach = 'tall'; AUDIO.pop(); return;
+    showHint(tr('teach.tall'), TEACH.tall.col, 3.2); G.hint.teach = 'tall'; AUDIO.pop(); return;
   }
   if (SEEN.has(p.type) || !TEACH[p.type]) return;
-  showHint(TEACH[p.type].txt, TEACH[p.type].col, 3.2);
+  showHint(tr('teach.' + p.type), TEACH[p.type].col, 3.2);
   G.hint.teach = p.type;
   if (p.type === 'icecream') G.hintFreeze = true; // the lesson already says it
   AUDIO.pop();
@@ -226,13 +231,15 @@ const LESSON = { tilt: 0.18, cap: 0.21, input: 0.25, fix: 0.35, fixMax: 0.5, wor
 /* the words follow the last input used (G.input) */
 function lessonText() {
   const right = G.lesson.state === 'right';
-  if (G.input === 'keys') return right ? 'HOLD → TO LEAN' : 'NOW HOLD ←';
-  return right ? 'DRAG RIGHT TO LEAN' : 'NOW DRAG LEFT';
+  if (G.input === 'keys') return right ? tr('lesson.holdRight') : tr('lesson.holdLeft');
+  return right ? tr('lesson.dragRight') : tr('lesson.dragLeft');
 }
 function lessonSay() {
   const side = G.lesson.state === 'right' ? 'right' : 'left';
-  const act = G.input === 'keys' ? 'Hold the ' + (side === 'right' ? 'Right' : 'Left') + ' Arrow' : 'Drag ' + side;
-  return 'Tipping ' + side + '. ' + act + ' to steady the tower.';
+  const act = G.input === 'keys'
+    ? tr(side === 'right' ? 'lesson.actHoldRight' : 'lesson.actHoldLeft')
+    : tr(side === 'right' ? 'lesson.actDragRight' : 'lesson.actDragLeft');
+  return tr('lesson.say', { side: tr(side === 'right' ? 'lesson.sideRight' : 'lesson.sideLeft'), act });
 }
 function startHalf(state) {
   const L = G.lesson;
@@ -284,7 +291,7 @@ function stepLesson(h) {
     L.state = 'done';
     markSeen('lean');
     endLesson();
-    popup(VW / 2, RACK_Y + G.camOff + 24, 'YOU GOT IT!', '#55edb0', 22); // under the stack, clear of the drop
+    popup(VW / 2, RACK_Y + G.camOff + 24, tr('pop.gotIt'), '#55edb0', 22); // under the stack, clear of the drop
     AUDIO.land(0.7); buzz('success');
   } else if (L.t >= LESSON.timeout) { // not marked: it comes back next run
     L.state = 'timeout'; L.t = 0; L.from = L.angle;
@@ -767,7 +774,7 @@ function crackCrate(it, x, y) {
   if (it.type === 'fragile') { // padded: a balloon right above or below takes the knock
     const i = G.stack.indexOf(it);
     if (i >= 0 && (G.stack[i - 1]?.type === 'balloon' || G.stack[i + 1]?.type === 'balloon')) {
-      if (!it.padded) { it.padded = true; popup(x, y + 4, 'PADDED!', '#e3b7ff', 19); }
+      if (!it.padded) { it.padded = true; popup(x, y + 4, tr('pop.padded'), '#e3b7ff', 19); }
       return false;
     }
   }
@@ -776,7 +783,7 @@ function crackCrate(it, x, y) {
   if (it.type === 'explosive') it.defused = false; // a dud, not a defused charge
   // the cost shows up at delivery: crateWorth() halves this crate there
   // drawn on the crate itself, below the landing and MULTIPLIER popups
-  popup(x, y + 4, 'CRACKED! ½', it.type === 'fragile' ? '#e3b7ff' : '#ffcf9e', 18);
+  popup(x, y + 4, tr('pop.cracked'), it.type === 'fragile' ? '#e3b7ff' : '#ffcf9e', 18);
   burst(x, y, 6, () => spawnP(x + rnd(-14, 14), y + rnd(-10, 10), rnd(-60, 60), rnd(-90, -20), 0.5, rnd(1.5, 3), '#3a2a1c', 180, 0, rnd(-6, 6)));
   AUDIO.shatter(); buzz('crack');
   return true;
@@ -843,7 +850,7 @@ function perchBird(b, n) {
   if (it.type === 'icecream' || it.frozen) {
     b.frozen = true; b.leftAt = G.route.t;
     AUDIO.freezeSfx(); buzz('perch');
-    popup(x + 20, y - 10, 'FROZEN BIRD!', '#9fe8ff', 17);
+    popup(x + 20, y - 10, tr('pop.frozenBird'), '#9fe8ff', 17);
     return;
   }
   b.perched = true; b.landN = n; b.level = n;
@@ -876,26 +883,26 @@ function fusePopup(txt, col, size) {
 }
 function lightFuse(it) {
   it.fuse = TNT_FUSE.t; it.tip = 0;
-  showHint('FUSE LIT! COVER IT!', '#ff9a7a', TNT_FUSE.t);
+  showHint(tr('pop.fuseLit'), '#ff9a7a', TNT_FUSE.t);
   G.hint.fuse = true;
-  fusePopup('FUSE LIT! COVER IT!', '#ff9a7a', 19);
+  fusePopup(tr('pop.fuseLit'), '#ff9a7a', 19);
   AUDIO.whoosh(); buzz('fuse');
-  say('TNT fuse lit. Cover it with a crate or ice cream. Four seconds.');
+  say(tr('sr.fuseLit'));
 }
 /* a crate landed on a lit TNT */
 function coverFuse(it, by) {
   it.fuse = 0;
   if (by.type === 'icecream') {
     it.soaked = true;
-    fusePopup('SOAKED! TNT IS A DUD', '#9fe8ff', 19);
+    fusePopup(tr('pop.soaked'), '#9fe8ff', 19);
     AUDIO.defuse();
     award('fuse');
   } else {
-    fusePopup('FUSE OUT', '#55edb0', 20);
+    fusePopup(tr('pop.fuseOut'), '#55edb0', 20);
     AUDIO.insulate();
   }
   buzz('land');
-  say('Fuse out.');
+  say(tr('sr.fuseOut'));
 }
 /* after the pendulum and the falling crates: light, burn, burn out */
 function updateFuse(dt) {
@@ -929,7 +936,7 @@ function hitBird(b, n, u) {
   if (it.type === 'icecream' || it.frozen) {
     b.frozen = true;
     AUDIO.freezeSfx(); buzz('perch');
-    popup(x, y - 18, 'FROZEN BIRD!', '#9fe8ff', 17);
+    popup(x, y - 18, tr('pop.frozenBird'), '#9fe8ff', 17);
     burst(x, y, 8, () => spawnP(x + rnd(-10, 10), y + rnd(-8, 8), rnd(-50, 50), rnd(-80, -10), 0.6, rnd(2, 3.5), '#dff6ff', 160, 1, rnd(-4, 4)));
     return;
   }
@@ -949,13 +956,13 @@ function birdHint() {
   if (!b || b.crossed) return;
   if (G.hint) return; // never cuts a lesson on screen
   if (b.perch && !SEEN.has('birdperch')) {
-    showHint('BIRD LANDS: HOLD THE LEAN', '#cfe3f5', 2.4);
+    showHint(tr('hint.birdPerch'), '#cfe3f5', 2.4);
     G.hint.teach = 'birdperch';
   } else if (liveTNT(birdTarget(b)) && !SEEN.has('birdtnt')) { // the dangerous case teaches its own way out
-        showHint('BIRD ON TNT! DROP NOW!', '#ff8a7a', 2.4);
+        showHint(tr('hint.birdTnt'), '#ff8a7a', 2.4);
     G.hint.teach = 'birdtnt';
   } else if (!SEEN.has('bird')) {
-    showHint('BIRD! FOLLOW THE ARROW', '#cfe3f5', 2.4);
+    showHint(tr('hint.bird'), '#cfe3f5', 2.4);
     G.hint.teach = 'bird';
   } else return;
   AUDIO.pop();
@@ -1041,24 +1048,25 @@ const POPS = [];
 for (let i = 0; i < 18; i++) POPS.push({ on: false, x: 0, y: 0, txt: '', col: '#fff', life: 0, max: 1, size: 20, z: 24 });
 let popIdx = 0;
 let POP_HIDE = false;   // popups made while set keep their text but are not drawn
-function popup(x, y, txt, col, size, raw, z) {
+function popup(x, y, txt, col, size, raw, z, meta) {
   const p = POPS[popIdx]; popIdx = (popIdx + 1) % POPS.length;
   p.hide = POP_HIDE;
   p.on = true; p.x = x; p.y = y; p.txt = txt; p.col = col; p.life = 0.9; p.max = 0.9; p.size = size || 20;
   p.raw = !!raw; p.z = z === undefined ? 24 : z;
+  p.tag = meta && meta.tag || '';
+  p.n = meta && meta.n;
   G.lastPop = txt;
 }
 /* loss cues share one slot above the tower: a missed crate and a lost top
  * crate fire in the same breath, and two stacked labels block the trailer */
-const FAIL_POP = /^(MISSED!|LOST!|LOOK OUT!)$/;
 function failPopup(x, y, txt, col, size) {
-  for (const p of POPS) if (p.on && FAIL_POP.test(p.txt)) p.on = false;
-  popup(x, y, txt, col, size);
+  for (const p of POPS) if (p.on && p.tag === 'fail') p.on = false;
+  popup(x, y, txt, col, size, false, undefined, { tag: 'fail' });
 }
 
 /* Race and tutorial messages share the space below the bike. */
-function showFeed(txt, col, dur) {
-  G.feed = { txt, col, t: dur || 2.4, max: dur || 2.4 };
+function showFeed(txt, col, dur, kind) {
+  G.feed = { txt, col, t: dur || 2.4, max: dur || 2.4, kind: kind || '', highlight: !!kind };
   G.lastPop = txt;
 }
 function showHint(txt, col, dur) {
@@ -1125,20 +1133,22 @@ const STATION = { x: 220, y: 208 };
  * (or a higher tier) is new for the player, and the end screen lists all
  * eleven, earned and locked, with the rule as the goal. */
 const BADGES = [
-  { id: 'steady', name: 'STEADY HAND', rule: n => n + ' PERFECT DROPS IN A ROW', tiers: [5, 10, 20] },
-  { id: 'flawless', name: 'FLAWLESS', rule: () => '6+ CRATES, NONE LOST OR CRACKED' },
-  { id: 'happy', name: 'HAPPY CUSTOMER', rule: () => '3 REQUESTS MET IN A ROW' },
-  { id: 'bomb', name: 'BOMB SQUAD', rule: () => 'DELIVER AN INTACT TNT' },
-  { id: 'fuse', name: 'ICE ON THE FUSE', rule: () => 'DEFUSE A TNT WITH ICE CREAM' },
-  { id: 'glass', name: 'GLASSMAN', rule: () => '5 FRAGILE, NONE EVER CRACKED' },
-  { id: 'feather', name: 'LIGHT AS A FEATHER', rule: () => '3 BALLOONS IN ONE TOWER' },
-  { id: 'double', name: 'DOUBLE DOWN', rule: () => 'CONTINUE TWICE, THEN DELIVER' },
-  { id: 'sky', name: 'SKYSCRAPER', rule: n => 'DELIVER A ' + n + '-CRATE TOWER', tiers: [15, 25, 35] },
-  { id: 'route', name: 'LONG ROUTE', rule: n => 'REACH STOP ' + n, tiers: [5, 10, 15] },
-  { id: 'nohands', name: 'NO HANDS', rule: () => '10+ CRATES, NO LEAN ON THE LAST LEG' },
+  { id: 'steady', name: 'STEADY HAND', rule: n => tr('badge.steady.rule', { n }), tiers: [5, 10, 20] },
+  { id: 'flawless', name: 'FLAWLESS', rule: () => tr('badge.flawless.rule') },
+  { id: 'happy', name: 'HAPPY CUSTOMER', rule: () => tr('badge.happy.rule') },
+  { id: 'bomb', name: 'BOMB SQUAD', rule: () => tr('badge.bomb.rule') },
+  { id: 'fuse', name: 'ICE ON THE FUSE', rule: () => tr('badge.fuse.rule') },
+  { id: 'glass', name: 'GLASSMAN', rule: () => tr('badge.glass.rule') },
+  { id: 'feather', name: 'LIGHT AS A FEATHER', rule: () => tr('badge.feather.rule') },
+  { id: 'double', name: 'DOUBLE DOWN', rule: () => tr('badge.double.rule') },
+  { id: 'sky', name: 'SKYSCRAPER', rule: n => tr('badge.sky.rule', { n }), tiers: [15, 25, 35] },
+  { id: 'route', name: 'LONG ROUTE', rule: n => tr('badge.route.rule', { n }), tiers: [5, 10, 15] },
+  { id: 'nohands', name: 'NO HANDS', rule: () => tr('badge.nohands.rule') },
 ];
+function badgeName(b) { return tr('badge.' + b.id + '.name'); }
+function tierName(i) { return tr(['tier.bronze', 'tier.silver', 'tier.gold'][i]); }
 const BADGE = { flawlessMin: 6, noHandsMin: 10, happyStreak: 3, glass: 5, feather: 3, bomb: 1, fuse: 1, carries: 2, leanDead: 0.05, toastT: 2.2 };
-const TIER_NAMES = ['BRONZE', 'SILVER', 'GOLD'];
+const TIER_NAMES = ['BRONZE', 'SILVER', 'GOLD']; // English fallback; live labels use tierName()
 /* earned: id -> tier reached (1..3; 1 for badges without tiers) */
 let EARNED = {};
 function loadBadges() {
@@ -1167,15 +1177,17 @@ function award(id, tier) {
   const b = badgeDef(id);
   if ((EARNED[id] || 0) >= tier) return false; // already had it: no toast, still counts this run
   EARNED[id] = tier; saveBadges();
-  const label = b.tiers ? b.name + ' · ' + TIER_NAMES[tier - 1] : b.name;
-  run.toasts.push({ txt: label, name: b.name, tierTxt: b.tiers ? TIER_NAMES[tier - 1] : '', tier: b.tiers ? tier : 0 });
+  const name = badgeName(b);
+  const tierTxt = b.tiers ? tierName(tier - 1) : '';
+  const label = b.tiers ? name + ' · ' + tierTxt : name;
+  run.toasts.push({ txt: label, name, tierTxt, tier: b.tiers ? tier : 0, id: id });
   if (!G.badgeToast) nextBadgeToast();
   return true;
 }
 function nextBadgeToast() {
   const run = G.badgeRun;
   const n = run && run.toasts.shift();
-  G.badgeToast = n ? { txt: n.txt, name: n.name, tierTxt: n.tierTxt, tier: n.tier, t: BADGE.toastT, max: BADGE.toastT } : null;
+  G.badgeToast = n ? { txt: n.txt, name: n.name, tierTxt: n.tierTxt, tier: n.tier, id: n.id, t: BADGE.toastT, max: BADGE.toastT } : null;
   if (n) { AUDIO.badge(); buzz('badge'); }
 }
 /* per-tower facts the badges read; a new tower starts them over */
@@ -1210,21 +1222,21 @@ function badgeListHTML() {
     const have = EARNED[b.id] || 0, now = got[b.id] || 0;
     const nextN = b.tiers ? b.tiers[Math.min(have, b.tiers.length - 1)] : 0;
     const shown = now || have; // this run's tier on a run row, the best one otherwise
-    const tierTxt = b.tiers && shown ? ' · ' + TIER_NAMES[shown - 1] : '';
-    const rule = b.tiers ? (have >= b.tiers.length ? b.rule(b.tiers[b.tiers.length - 1]) : 'NEXT: ' + b.rule(nextN)) : b.rule();
+    const tierTxt = b.tiers && shown ? ' · ' + tierName(shown - 1) : '';
+    const rule = b.tiers ? (have >= b.tiers.length ? b.rule(b.tiers[b.tiers.length - 1]) : tr('badge.next', { rule: b.rule(nextN) })) : b.rule();
     const cls = now ? 'badge run' : have ? 'badge got' : 'badge locked';
     const mark = now ? '★' : have ? '✓' : '○';
-    return '<div class="' + cls + '"><span class="seal">' + mark + '</span><span class="bname">' + esc(b.name + tierTxt) +
+    return '<div class="' + cls + '"><span class="seal">' + mark + '</span><span class="bname">' + esc(badgeName(b) + tierTxt) +
       '</span><span class="brule">' + esc(rule) + '</span></div>';
   });
   const n = BADGES.filter(b => EARNED[b.id]).length;
-  return '<div class="bhead">BADGES ' + n + '/' + BADGES.length + '</div>' + rows.join('');
+  return '<div class="bhead">' + tr('badge.head', { n, total: BADGES.length }) + '</div>' + rows.join('');
 }
 
 /* ============================ run control ========================== */
 const RIVAL_NAMES = ['KOSTEY', 'MAYA', 'BRUNO', 'ZAZA', 'OTTO', 'LU'];
 function resetRun() {
-  G.running = true; G.over = false; G.overReason = ''; G.failReason = '';
+  G.running = true; G.over = false; G.overReason = ''; G.overText = null; G.failReason = '';
   G.angle = 0; G.omega = 0; G.leanIn = 0; G.dropBuf = 0; G.leanKeep = 0; G.paused = false;
   G.speed = ROUTE.speedBase * ROUTE.rampStart; G.speedOverride = null; G.dist = 0; G.rampP = 0; G.closeOut = 0;
   G.scoreF = 0; G.bonus = 0; G.combo = 0;
@@ -1274,6 +1286,17 @@ function startRun() {
   document.body.classList.add('playing');
   syncSR(true);
 }
+function paintOverReason(reason) {
+  const parts = String(reason || '').split(' · ');
+  const rm = document.getElementById('overReasonMeta');
+  if (parts.length >= 4) {
+    overReason.textContent = parts[2];
+    if (rm) rm.textContent = [parts[0], parts[1], parts[3]].join(' · ');
+  } else {
+    overReason.textContent = reason;
+    if (rm) rm.textContent = '';
+  }
+}
 function gameOver(reason) {
   if (G.over) return;
   G.over = true; G.running = false; G.overReason = reason; G.rampP = 0; G.paused = false;
@@ -1288,19 +1311,14 @@ function gameOver(reason) {
   AUDIO.gameover(); buzz('gameover');
   /* one cause line, one meta line — the four-clause run-on wrapped to two
    * centered lines exactly when the player needs to read what killed the run */
-  const parts = String(reason).split(' · ');
-  const rm = document.getElementById('overReasonMeta');
-  if (parts.length >= 4) {
-    overReason.textContent = parts[2];
-    if (rm) rm.textContent = [parts[0], parts[1], parts[3]].join(' · ');
-  } else {
-    overReason.textContent = reason;
-    if (rm) rm.textContent = '';
-  }
+  paintOverReason(reason);
   const nb = document.getElementById('overNewBest');
-  if (nb) nb.hidden = !(score > 0 && score >= prevBest); // a tie with BEST counts as a best
+  if (nb) {
+    nb.hidden = !(score > 0 && score >= prevBest); // a tie with BEST counts as a best
+    nb.textContent = tr('over.newBest');
+  }
   overScore.textContent = String(score);
-  overBest.textContent = 'BEST ' + G.best + ' · STOP ' + (G.route ? G.route.stop : 1) + ' · ' + Math.floor(G.dist) + ' M';
+  overBest.textContent = tr('over.best', { best: G.best, stop: G.route ? G.route.stop : 1, dist: Math.floor(G.dist) });
   const ob = document.getElementById('overBadges');
   if (ob) ob.innerHTML = badgeListHTML();
   overOverlay.classList.remove('hidden');
@@ -1366,7 +1384,7 @@ function refuse() {
   if (!G.parcel || G.incoming > 0) return false;
   const free = freeToss(G.parcel.type);
   if (G.refuseLeft <= 0 && !free) {
-    popup(clawX(), droneBaseY() + 40, 'NO TOSSES LEFT', '#ffb3ac', 17);
+    popup(clawX(), droneBaseY() + 40, tr('pop.noToss'), '#ffb3ac', 17);
     AUDIO.click(); buzz('miss');
     return false;
   }
@@ -1376,7 +1394,7 @@ function refuse() {
     x, y: droneBaseY() + 96, vx: side * 620, vy: -260, rot: 0, vr: side * 7,
     type: G.parcel.type, value: G.parcel.value, kind: 'lost', tossed: true, frozen: false,
   });
-  popup(x, droneBaseY() + 40, free ? 'TOSSED! FREE' : G.refuseLeft > 0 ? 'TOSSED! ' + G.refuseLeft + ' LEFT' : 'TOSSED! LAST ONE', '#cfe3ff', 18);
+  popup(x, droneBaseY() + 40, free ? tr('pop.tossFree') : G.refuseLeft > 0 ? tr('pop.tossLeft', { n: G.refuseLeft }) : tr('pop.tossLast'), '#cfe3ff', 18);
   G.parcel = null;
   G.reload = 0.45;
   AUDIO.whoosh();
@@ -1503,14 +1521,14 @@ function requestStatus(req) {
 }
 function requestLabel(req) {
   switch (req.kind) {
-    case 'crates': return req.n + '+ CRATES';
-    case 'fragile': return req.n + ' FRAGILE INTACT';
-    case 'icecream': return req.n + ' ICE CREAM INTACT';
-    case 'noBalloon': return 'NO BALLOONS';
-    case 'noTNT': return 'NO TNT';
-    case 'fewCracks': return 'MAX ' + req.n + ' CRACKED';
-    case 'maxCrates': return req.n + ' CRATES MAX';
-    case 'tnt': return req.n + ' TNT INTACT';
+    case 'crates': return tr('req.crates', { n: req.n });
+    case 'fragile': return tr('req.fragile', { n: req.n });
+    case 'icecream': return tr('req.icecream', { n: req.n });
+    case 'noBalloon': return tr('req.noBalloon');
+    case 'noTNT': return tr('req.noTNT');
+    case 'fewCracks': return tr('req.fewCracks', { n: req.n });
+    case 'maxCrates': return tr('req.maxCrates', { n: req.n });
+    case 'tnt': return tr('req.tnt', { n: req.n });
   }
   return '';
 }
@@ -1521,13 +1539,13 @@ function requestText() {
   const q = requestStatus(r.request), kind = r.request.kind, n = r.request.n;
   if (r.level && kind !== 'crates') { // level asks: shorter words on a narrow phone
     const thin = VW < 360;
-    if (kind === 'maxCrates') return (thin ? 'MAX ' + n : requestLabel(r.request)) + (q.met ? ' · ✓ ' : ' · ✗ ') + q.have;
-    const what = kind === 'tnt' ? (thin ? 'TNT' : requestLabel(r.request)) : (thin ? '' : n + ' ') + 'ICE CREAM';
+    if (kind === 'maxCrates') return (thin ? tr('req.maxShort', { n }) : requestLabel(r.request)) + (q.met ? ' · ✓ ' : ' · ✗ ') + q.have;
+    const what = kind === 'tnt' ? (thin ? 'TNT' : requestLabel(r.request)) : (thin ? tr('req.iceShort') : tr('req.ice', { n }));
     return what + ' · ' + (q.met ? '✓' : q.have + '/' + q.need);
   }
   // limits: a broken one shows the count; NO BALLOONS / NO TNT remind you the toss is free;
   // MAX n CRACKED shows the cracks so far after a check (x/y would read as unfinished)
-  const prog = q.none ? (!q.met ? '✗ ' + q.have : q.need > 0 ? '✓ ' + q.have : 'FREE TOSS') : (q.met ? '✓' : q.have + '/' + q.need);
+  const prog = q.none ? (!q.met ? '✗ ' + q.have : q.need > 0 ? '✓ ' + q.have : tr('req.freeToss')) : (q.met ? '✓' : q.have + '/' + q.need);
   return requestLabel(r.request) + ' · ' + prog;
 }
 function reqMult() { return G.route && G.route.request && requestStatus(G.route.request).met ? reqBonus(G.route.request) : 1; }
@@ -1795,12 +1813,12 @@ function arrive() {
   const r = G.route;
   r.phase = 'brake'; r.t = 0;
   if (G.lesson.on) { G.lesson.state = 'timeout'; endLesson(); } // the stop cuts the lesson short: not marked
-  showFeed('ARRIVING: ' + r.customer, '#ffd447', 1.6);
+  showFeed(tr('feed.arrive', { name: r.customer }), '#ffd447', 1.6, 'arrive');
   const lit = litTNT();
   if (lit) { // the bike stops: the fuse goes out, unused
     lit.fuse = 0;
-    fusePopup('SAFE AT THE DOOR', '#55edb0', 20);
-    say('Fuse out.');
+    fusePopup(tr('pop.safeDoor'), '#55edb0', 20);
+    say(tr('sr.fuseOut'));
   }
 }
 /* how long the rider's reaction lasts (s): thumbs up on a delivery, dejected on a failure */
@@ -1813,17 +1831,19 @@ function failDelivery(reason) {
   G.failReason = reason || '';
   G.mood = { k: 'sad', t: RIDER_MOOD.sad };
   if (r.rep <= 0) {
-    gameOver('3 FAILED DELIVERIES · ' + r.delivered + ' DELIVERED · ' + (reason || 'FAILED') + ' · STOP ' + r.stop);
+    const key = ['few', 'collapse'].find(k => tr('fail.' + k) === reason);
+    G.overText = () => tr('over.failed', { n: r.delivered, reason: key ? tr('fail.' + key) : reason || tr('fail.generic'), stop: r.stop });
+    gameOver(G.overText());
     return;
   }
-  showFeed('DELIVERY FAILED · ' + r.rep + ' LEFT', '#ff8f7a', 2.4);
+  showFeed(tr('feed.fail', { n: r.rep }), '#ff8f7a', 2.4, 'fail');
   G.flashT = 0.2; G.flashCol = '#ffb3a0';
   AUDIO.rearm(); buzz('error');
   newTower();
   newLeg();
 }
 function canCarry() { return G.route.carry < ROUTE.carryMax; }
-function fmtMult(m) { return (Math.round(m * 100) / 100).toString(); }
+function fmtMult(m) { return tnum(Math.round(m * 100) / 100, { maximumFractionDigits: 2 }); }
 /* deliver: count and bank the tower. continue: carry the whole tower to the
  * next stop for ×1.5 more at its delivery (stacks per stop carried past). */
 function chooseDelivery(kind, auto) {
@@ -1835,7 +1855,7 @@ function chooseDelivery(kind, auto) {
     r.carry++; r.carried++;
     for (const it of G.stack) it.carry = (it.carry || 0) + 1; // only the load carried past
     newLeg();
-    showFeed('CARRYING ' + G.stack.length + ' CRATES · ×' + fmtMult(carryMult(r.carry)), '#ffb347', 2.2);
+    showFeed(tr('feed.carry', { n: G.stack.length, m: tmult(carryMult(r.carry)) }), '#ffb347', 2.2, 'carry');
     AUDIO.rearm(); if (!auto) buzz('checkpoint');
   } else {
     r.phase = 'count'; r.t = 0; r.since = 0; r.countI = 0; r.sum = 0; r.plainSum = 0; r.skip = false; r.closeUp = false;
@@ -1868,7 +1888,7 @@ function carryLabel() {
   if (!r || !r.carry || G.over || r.phase === 'choose') return null;
   let n = 0, top = 0;
   for (const it of G.stack) if (it.carry) { n++; top = Math.max(top, it.carry); }
-  return n ? n + ' CARRIED ×' + fmtMult(carryMult(top)) : null;
+  return n ? tr('hud.carried', { n, m: tmult(carryMult(top)) }) : null;
 }
 function showStackChip() { return !(G.route && G.route.phase === 'choose' && !G.over); }
 function tossRect() {
@@ -1887,13 +1907,13 @@ function strikeBridge(r, dt) {
     const over = G.stack.length - max;
     r.bridge = { t: G.t, n: 0 };
     r.knockT = 0; r.knockStep = Math.min(BRIDGE.step, BRIDGE.spread / Math.max(1, over));
-    if (over <= 0) popup(crateX(G.stack.length - 1), y(G.stack.length - 1), 'JUST FITS!', '#55edb0', 20);
+    if (over <= 0) popup(crateX(G.stack.length - 1), y(G.stack.length - 1), tr('pop.fits'), '#55edb0', 20);
   }
   if (G.stack.length <= max) return;
   for (r.knockT -= dt; r.knockT <= 0 && G.stack.length > max; r.knockT += r.knockStep) {
     const i = G.stack.length - 1, x = crateX(i), cy = y(i);
     if (!r.bridge.n) {
-      popup(x, cy, 'BONK! -' + (G.stack.length - max), '#ff8a6a', 22);
+      popup(x, cy, tr('pop.bonk', { n: G.stack.length - max }), '#ff8a6a', 22);
       G.shakeT = 0.35; G.shakeMag = 9;
       burst(x, cy, 12, () => spawnP(x + rnd(-24, 24), cy + rnd(-18, 18), rnd(-190, 40), rnd(-120, 30), rnd(0.4, 0.8), rnd(2.5, 5), '#d9a080', 260, 0, rnd(-6, 6)));
       AUDIO.land(0.1); buzz('collapse');
@@ -1917,15 +1937,16 @@ function updateRoute(dt) {
     r.legLeft -= G.speed * dt;
     if (!r.aheadWarn && r.legLeft <= Math.min(60, r.legLen * 0.25)) {
       r.aheadWarn = true;
-      showFeed('CHECKPOINT AHEAD · ' + Math.ceil(r.legLeft) + ' m', '#ffd447', 2.6);
+      showFeed(tr('feed.checkpoint', { n: Math.ceil(r.legLeft) }), '#ffd447', 2.6, 'checkpoint');
       AUDIO.pop();
     }
     if (r.level && !r.card && r.t >= 0.6 && !G.feed && !G.hint?.fuse) { // the level's name card, once the road is clear
       const L = LEVELS[r.level];
       r.card = true;
-      showFeed('★ ' + L.name, L.col, 3.2);
-      showHint(L.hint, L.col, 3.2); G.hint.card = true;
-      say(L.name + '. ' + L.hint + '.');
+      const name = tr('level.' + r.level + '.name'), hint = tr('level.' + r.level + '.hint');
+      showFeed('★ ' + name, L.col, 3.2, 'level');
+      showHint(hint, L.col, 3.2); G.hint.card = true;
+      say(name + '. ' + hint + '.');
     }
     if (r.legLeft <= 0) { r.legLeft = 0; arrive(); }
   } else if (r.phase === 'brake') {
@@ -1933,7 +1954,7 @@ function updateRoute(dt) {
     if (bridge) strikeBridge(r, dt);
     // wait for crates still in the air, and for a missed bomb to go off first
     if (r.t >= ROUTE.brakeT && !G.debris.some(d => d.kind === 'falling' || d.bomb) && !(bridge && G.stack.length > r.request.n)) {
-      if (G.stack.length < ROUTE.minCrates) { failDelivery('TOO FEW CRATES'); return; }
+      if (G.stack.length < ROUTE.minCrates) { failDelivery(tr('fail.few')); return; }
       r.phase = 'choose'; r.t = 0; r.tick = 0;
       AUDIO.click();
     }
@@ -1971,17 +1992,17 @@ function updateRoute(dt) {
       // the result lines go on a fixed panel for the close-up (drawClosePanel);
       // the popups keep the record but are not drawn over the moving camera
       POP_HIDE = true;
-      r.panel = [{ t: 'DELIVERED +' + r.total, c: '#4ee3a5', s: 26 }];
-      popup(VW / 2, top, 'DELIVERED +' + r.total, '#4ee3a5', 26);
+      r.panel = [{ t: tr('pop.delivered', { n: r.total }), c: '#4ee3a5', s: 26 }];
+      popup(VW / 2, top, tr('pop.delivered', { n: r.total }), '#4ee3a5', 26);
       G.mood = { k: 'happy', t: RIDER_MOOD.happy };
       r.closeUp = true; // render3d: camera moves in on the rider, who turns to it and smiles
       let line = top + 28;
       const sub = (txt, col) => { popup(VW / 2, line, txt, col, 16); r.panel.push({ t: txt, c: col, s: 16 }); line += 26; };
-      if (hm > 1) sub(r.sum + ' × ' + hm.toFixed(1) + ' HEIGHT', '#bfe0ff');
+      if (hm > 1) sub(tr('pop.height', { sum: r.sum, m: tnum(hm, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) }), '#bfe0ff');
       // what carrying really added, after the height and request multipliers
       const extra = r.total - Math.round(r.plainSum * hm * rm);
-      if (extra > 0) sub('CARRY BONUS +' + extra, '#ffc07a');
-      sub(met ? 'REQUEST MET × ' + rm : 'REQUEST MISSED', met ? '#7dffb6' : '#c4cbd8');
+      if (extra > 0) sub(tr('pop.carryBonus', { n: extra }), '#ffc07a');
+      sub(met ? tr('pop.reqMet', { m: tnum(rm, { maximumFractionDigits: 2 }) }) : tr('pop.reqMiss'), met ? '#7dffb6' : '#c4cbd8');
       POP_HIDE = false;
       if (r.skip) AUDIO.tally(n - 1, n);
       checkMilestone(top - 34);
@@ -2046,7 +2067,7 @@ function attach(d) {
           side * rnd(22, 82), rnd(-95, -12), 0.62, rnd(1.8, 3.6),
           i % 3 ? '#eaffff' : '#42dbff', 90, SETTINGS.motion && SETTINGS.flash ? 1 : 0, rnd(-4, 4));
       });
-      popup(ax, ay - 66, allIce ? 'FUSED +30' : 'FROZEN +30', '#b5f2ff', 21);
+      popup(ax, ay - 66, allIce ? tr('pop.fused') : tr('pop.frozen'), '#b5f2ff', 21);
       G.bonus += 30;
       AUDIO.freezeSfx(); buzz('fuse');
     }
@@ -2062,7 +2083,7 @@ function attach(d) {
     G.perfRun = (G.perfRun || 0) + 1; badgesOnPerfect(G.perfRun);
     item.offset *= 0.5; // auto-center assist
     pts = Math.round(item.value * COMBO.perfMul * prevMult);
-    popup(ax, ay - 34, 'PERFECT +' + pts, '#ffd447', 26);
+    popup(ax, ay - 34, tr('pop.perfect', { n: pts }), '#ffd447', 26, false, undefined, { tag: 'perfect', n: pts });
     burst(ax, ay - 6, 12, () => spawnP(ax + rnd(-20, 20), ay + rnd(-14, 6), rnd(-130, 130), rnd(-190, -60), 0.6, rnd(2, 4), '#ffe98a', 120, 1, rnd(-8, 8)));
     spawnP(ax, ay, 0, 0, 0.45, 22, '#ffe98a', 0, 3, 0); // shock ring
     G.flashT = 0.14; G.flashCol = '#fff7d0';
@@ -2074,18 +2095,18 @@ function attach(d) {
     quality = 0.7;
     G.combo++; G.perfRun = 0;
     pts = 0;
-    popup(ax, ay - 30, 'GOOD · ' + item.value, '#ffffff', 18);
+    popup(ax, ay - 30, tr('pop.good', { n: item.value }), '#ffffff', 18);
     AUDIO.land(0.7); buzz('land');
   } else {
     quality = 0.3;
     G.combo = 0; G.perfRun = 0;
     pts = 0;
-    popup(ax, ay - 30, 'OK · ' + item.value, '#d8e6ff', 16);
+    popup(ax, ay - 30, tr('pop.ok', { n: item.value }), '#d8e6ff', 16);
     AUDIO.land(0.2); buzz('wobble');
   }
   if (item.type === 'safe' && n >= SAFE.high && !G.safeHigh) {
     G.safeHigh = true;
-    popup(ax, ay + 24, 'TOO HIGH! IT DRAGS', '#ff8a6a', 18);
+    popup(ax, ay + 24, tr('pop.safeHigh'), '#ff8a6a', 18);
   }
   G.bonus += pts;
   if (pts > 0) G.scorePulse = 1;
@@ -2097,7 +2118,7 @@ function attach(d) {
     /* a milestone crossing fires on this same frame: the ring pulse carries the
      * step so the payoff beat shows one loud label (PERFECT · MILESTONE), not
      * two banners stacked over the tower */
-    if (Math.floor(G.scoreF + G.bonus) < G.milestone) popup(ax, ay - 58, 'MULTIPLIER ×' + newMult, '#4ee3a5', 21);
+    if (Math.floor(G.scoreF + G.bonus) < G.milestone) popup(ax, ay - 58, tr('pop.mult', { n: newMult }), '#4ee3a5', 21);
     AUDIO.comboUp(newMult);
   }
   // physics reaction
@@ -2117,15 +2138,15 @@ function checkMilestone(y, combinePerfect) {
    * two labels so they do not collide above the tower; keep the confetti and
    * milestone sound as their own reward. */
   const perfect = combinePerfect && POPS
-    .filter(p => p.on && /^PERFECT \+(\d+)$/.test(p.txt) && p.life > 0.72)
+    .filter(p => p.on && p.tag === 'perfect' && p.life > 0.72)
     .sort((a, b) => b.life - a.life)[0];
   if (perfect) {
-    const points = perfect.txt.match(/^PERFECT \+(\d+)$/)[1];
-    perfect.txt = 'PERFECT +' + points + ' · MILESTONE';
+    const points = perfect.n;
+    perfect.txt = tr('pop.perfectMile', { n: points });
     perfect.x = Math.min(VW - 64, perfect.x + 40);
     perfect.col = '#4ee3a5'; perfect.size = 18;
     G.lastPop = perfect.txt;
-  } else popup(VW / 2, my, 'MILESTONE!', '#4ee3a5', 26);
+  } else popup(VW / 2, my, tr('pop.milestone'), '#4ee3a5', 26);
   burst(VW / 2, my, 26, () => spawnP(rnd(60, VW - 60), my + rnd(-130, 100), rnd(-70, 70), rnd(-40, 90), 1.1, rnd(3, 5), ['#ffd447', '#ff6a5e', '#4ee3a5', '#7fc4ff'][(Math.random() * 4) | 0], 40, 1, rnd(-9, 9)));
   AUDIO.milestone();
 }
@@ -2157,7 +2178,7 @@ function syncSynergy() {
       if (near && !it.defused) {
         it.defused = true;
         if (!defused) {
-          popup(px, topY, 'DEFUSED', '#9fe8ff', 22);
+          popup(px, topY, tr('pop.defused'), '#9fe8ff', 22);
           AUDIO.defuse(); buzz('land');
           defused = true;
         }
@@ -2165,7 +2186,7 @@ function syncSynergy() {
         burst(px, py, 10, () => spawnP(px + rnd(-18, 18), py + rnd(-14, 14), rnd(-50, 50), rnd(-120, -20), 0.6, rnd(2, 4), '#d5f4ff', 50, 0, rnd(-3, 3)));
       } else if (!near && it.defused) {
         it.defused = false;
-        popup(px, py - 34, 'RE-ARMED!', '#ff8f7a', 21);
+        popup(px, py - 34, tr('pop.rearmed'), '#ff8f7a', 21);
         G.flashT = 0.16; G.flashCol = '#ffb3a0';
         AUDIO.rearm(); buzz('miss');
       }
@@ -2173,13 +2194,13 @@ function syncSynergy() {
       if (near && !it.insulated) {
         it.insulated = true;
         if (!insulated) {
-          popup(px, topY, 'INSULATED', '#bfeaff', 19);
+          popup(px, topY, tr('pop.insulated'), '#bfeaff', 19);
           AUDIO.insulate();
           insulated = true;
         }
       } else if (!near && it.insulated) {
         it.insulated = false;
-        popup(px, py - 34, 'EXPOSED!', '#e3b7ff', 16);
+        popup(px, py - 34, tr('pop.exposed'), '#e3b7ff', 16);
       }
     }
   }
@@ -2209,24 +2230,24 @@ function detachTop(reason) {
     // tipped off (lit or not): it goes off on the street; one thrown by a blast does not
     if (reason !== 'blast') {
       d.bomb = true;
-      popup(x, y - 26, 'LOOK OUT!', '#ff8a6a', 18);
+      failPopup(x, y - 26, tr('pop.lookOut'), '#ff8a6a', 18);
     }
   } else if (top.type === 'balloon') {
     d.kind = 'float'; d.vy = -170; d.vx = sway * 30;
-    popup(x, y - 26, 'FLOATED!', '#7fe3ff', 18);
+    popup(x, y - 26, tr('pop.floated'), '#7fe3ff', 18);
     AUDIO.pop();
   } else if (top.type === 'explosive') {
     // defused, soaked or cracked: tumbles down inert, no detonation
-    popup(x, y - 26, top.cracked && !top.defused ? 'DUD!' : 'INERT!', '#9fe8ff', 20);
+    popup(x, y - 26, top.cracked && !top.defused ? tr('pop.dud') : tr('pop.inert'), '#9fe8ff', 20);
     d.vr *= 0.35; // slow icy tumble
     AUDIO.inertFall();
   } else if (top.type === 'fragile') {
-    popup(x, y - 26, 'SMASHED!', '#e3b7ff', 18);
+    popup(x, y - 26, tr('pop.smashed'), '#e3b7ff', 18);
   } else {
-    failPopup(x, y - 26, 'LOST!', '#ffb3ac', 18);
+    failPopup(x, y - 26, tr('pop.lost'), '#ffb3ac', 18);
   }
   syncSynergy();
-  if (G.stack.length === 0) failDelivery('STACK COLLAPSED!');
+  if (G.stack.length === 0) failDelivery(tr('fail.collapse'));
 }
 
 /* an explosive that missed or tipped off goes off on the street: big shake,
@@ -2244,7 +2265,7 @@ function blastTop() {
   for (let k = 0; k < n && G.running && !G.over && G.stack.length > 0; k++) {
     if (G.stack.at(-1).type === 'safe') { // bunker: the blast stops here
       const i = G.stack.length - 1;
-      popup(crateX(i), RACK_Y + G.camOff - (i + 0.5) * PARCEL_H, 'BUNKER!', '#c5d4f0', 21);
+      popup(crateX(i), RACK_Y + G.camOff - (i + 0.5) * PARCEL_H, tr('pop.bunker'), '#c5d4f0', 21);
       break;
     }
     detachTop('blast'); lost++;
@@ -2253,7 +2274,7 @@ function blastTop() {
   return lost;
 }
 function boomPopup(x, y, lost) {
-  popup(x, y, 'BOOM! -' + lost + (lost === 1 ? ' CRATE' : ' CRATES'), '#ff8a6a', 22);
+  popup(x, y, trn('pop.boomN', lost, { n: lost }), '#ff8a6a', 22);
 }
 function groundBlast(x, y) {
   if (!G.running || G.over) return; // the run already ended: no late blast
@@ -2270,7 +2291,7 @@ function burnout() {
   G.stack.pop();
   if (G.towerBadge) G.towerBadge.lost++;
   G.perfRun = 0; G.combo = 0;
-  if (!G.stack.length) { failDelivery('STACK COLLAPSED!'); return; }
+  if (!G.stack.length) { failDelivery(tr('fail.collapse')); return; }
   const stop0 = G.route.stop, lost = blastTop() + 1;
   if (G.over || G.route.stop !== stop0) return;
   syncSynergy();
@@ -2338,14 +2359,14 @@ function updateRival(dt, pn) {
       G.passFlash = 1;
       if (SETTINGS.flash) { G.flashT = 0.18; G.flashCol = '#ffe9a0'; }
       G.zoomPunch = Math.max(G.zoomPunch, 0.05);
-      showFeed('PASSED ' + r.name + ' +200', '#ffd447', 2.4);
+      showFeed(tr('feed.passed', { name: r.name }), '#ffd447', 2.4, 'pass');
       const ty = rivalTopY(G.camOff);
       burst(rivalCX(), ty, 18, () => spawnP(rivalCX() + rnd(-40, 40), ty + rnd(-14, 10), rnd(-110, 110), rnd(-170, -40), 0.8, rnd(2.5, 4.5), ['#ffd447', '#4ee3a5', '#7fc4ff', '#ff9d6a'][(Math.random() * 4) | 0], 90, 1, rnd(-8, 8), true, RIV_Z), true);
       AUDIO.fanfare(); buzz('badge');
-    } else showFeed('AHEAD OF ' + r.name, '#ffd447', 1.6);
+    } else showFeed(tr('feed.ahead', { name: r.name }), '#ffd447', 1.6);
   } else if (pn + 1 < eff && r.passed) {
     r.passed = false;
-    popup(rivalCX(), rivalTopY(G.camOff) - 36, r.name + ' AHEAD!', '#ff9d94', 17, true, RIV_Z);
+    popup(rivalCX(), rivalTopY(G.camOff) - 36, tr('pop.ahead', { name: r.name }), '#ff9d94', 17, true, RIV_Z);
   }
 }
 /* ============================== update ============================= */
@@ -2500,7 +2521,7 @@ function safeBalance(h) {
     const it = s[i];
     if (it.type !== 'safe') continue;
     const high = i >= SAFE.high, lifted = high && (s[i - 1].type === 'balloon' || s[i + 1]?.type === 'balloon');
-    if (lifted && !it.airlift) popup(crateX(i), RACK_Y + G.camOff - (i + 0.5) * PARCEL_H, 'AIRLIFT!', '#7fe3ff', 21);
+    if (lifted && !it.airlift) popup(crateX(i), RACK_Y + G.camOff - (i + 0.5) * PARCEL_H, tr('pop.airlift'), '#7fe3ff', 21);
     it.airlift = lifted;
     if (!lifted) f += high ? SAFE.drag : SAFE.low;
   }
@@ -2591,14 +2612,14 @@ function update(dt) {
     if (nxt) {
       if (defuseReady() && !G.hintDefuse && hintFree()) {
         G.hintDefuse = true;
-        showHint('DEFUSER! DROP IT ON ICE', '#9fe8ff', 3.4);
+        showHint(tr('hint.defuser'), '#9fe8ff', 3.4);
         AUDIO.pop();
       }
       const nn = G.stack.length;
       if (nxt.type === 'icecream' && !G.hintFreeze && hintFree() && nn >= 2 && !G.stack[nn - 1].frozen &&
           G.stack[nn - 1].type === G.stack[nn - 2].type) {
         G.hintFreeze = true;
-        showHint('PAIR ON TOP: ICE CREAM!', '#9fe8ff', 3.2);
+        showHint(tr('hint.pairIce'), '#9fe8ff', 3.2);
         AUDIO.pop();
       }
     }
@@ -2658,7 +2679,7 @@ function update(dt) {
           /* a missed explosive keeps falling and goes off on the street:
            * the blast knocks the top 2 crates off, the run goes on */
           const live = d.type === 'explosive' && !d.defused;
-          failPopup(d.x, ty - 26, live ? 'LOOK OUT!' : 'MISSED!', live ? '#ff8a6a' : '#ffb3ac', 18);
+          failPopup(d.x, ty - 26, live ? tr('pop.lookOut') : tr('pop.missed'), live ? '#ff8a6a' : '#ffb3ac', 18);
           d.kind = 'lost'; d.vx = dir * 130; d.vy = -90; d.vr = dir * rnd(2, 4);
           if (live) d.bomb = true;
         } else { attach(d); continue; }
@@ -2739,8 +2760,8 @@ function update(dt) {
     const key = r.stop * 1e6 + (r.phase === 'ride' ? lm : r.phase === 'brake' ? -1 : r.phase === 'choose' ? -3 : -2);
     if (key !== hud.signKey) {
       hud.signKey = key;
-      const where = r.phase === 'ride' ? lm + ' m' : r.phase === 'brake' ? 'ARRIVING' : r.phase === 'choose' ? 'DELIVER?' : 'DELIVERY';
-      hud.signTxt = '#' + r.stop + ' ' + r.customer + ' · ' + where;
+      const where = r.phase === 'ride' ? lm + ' m' : r.phase === 'brake' ? tr('hud.arriving') : r.phase === 'choose' ? tr('hud.deliverQ') : tr('hud.delivery');
+      hud.signTxt = tr('hud.sign', { stop: r.stop, name: r.customer, where });
       hud.signW = -1; // measured again at draw time
     }
   }
@@ -2819,9 +2840,9 @@ function drawPassFX() {
  * The sign sits in its own row under the tilt meter (pointer ends ~y98),
  * clear of the NEXT preview and of the multiplier ring (pulses to R 31). */
 let SIGN_Y = 102;
-const SIGN_H = 26, SIGN_PAD = 52, SIGN_FONT = 'italic 900 14px system-ui, sans-serif';
-let REQ_Y = 132;
-const REQ_H = 24, REQ_FONT = 'italic 900 13px system-ui, sans-serif';
+const SIGN_H = 28, SIGN_PAD = 52, SIGN_FONT = 'italic 900 14px system-ui, sans-serif';
+let REQ_Y = 134;
+const REQ_H = 26, REQ_FONT = 'italic 900 13px system-ui, sans-serif';
 function hudLayout(vw, textW, reqTextW, withPortrait) {
   const next = { x: vw - SAFE_R - 62, y: HUD_TOP, w: 62, h: 62 };
   const ring = { x: vw - SAFE_R - 62, y: HUD_TOP + 61, w: 62, h: 62 };
@@ -3158,7 +3179,7 @@ function drawHUD() {
     /* the sign row already carries metres-to-stop: a second bare `m` number
      * meant something different, so the plate names the stop instead */
     cx2.fillStyle = '#ffd447';
-    cx2.fillText('STOP ' + (G.route ? G.route.stop : 1), plate - 30, 1, 48);
+    cx2.fillText(tr('hud.stop', { n: G.route ? G.route.stop : 1 }), plate - 30, 1, 48);
   }
   cx2.scale(sp, sp);
   cx2.font = 'italic 900 30px system-ui, sans-serif';
@@ -3206,7 +3227,7 @@ function drawHUD() {
     cx2.globalAlpha = rMet && rPz <= 0 ? 0.9 : 1;
     cx2.font = REQ_FONT;
     cx2.fillStyle = rMet ? '#a9f5cf' : '#ffd447';
-    cx2.fillText('×' + reqBonus(G.route.request), col + 34, R.y + R.h / 2 + 1, 44);
+    cx2.fillText(tmult(reqBonus(G.route.request)), col + 34, R.y + R.h / 2 + 1, 44);
     const tx0 = col + 64, tx1 = col + colW - 10;
     cx2.fillStyle = rMet ? '#a9f5cf' : '#ffe9a8';
     cx2.fillText(rq, (tx0 + tx1) / 2, R.y + R.h / 2, Math.max(30, tx1 - tx0));
@@ -3260,7 +3281,7 @@ function drawHUD() {
   rr(cx2, nxr + 4, nyr + 4, 54, 54, 11);
   cx2.strokeStyle = 'rgba(255,255,255,0.10)'; cx2.lineWidth = 1.5; cx2.stroke();
   cx2.font = 'italic 900 10px system-ui, sans-serif';
-  cx2.fillStyle = '#ffd447'; cx2.fillText('NEXT', nxr + 31, nyr + 9);
+  cx2.fillStyle = '#ffd447'; cx2.fillText(tr('hud.next'), nxr + 31, nyr + 9, 54);
   cx2.fillStyle = 'rgba(255,212,71,0.45)'; cx2.fillRect(nxr + 19, nyr + 15, 24, 2);
   const pv = G.preview || G.hold || G.parcel;
   if (pv) {
@@ -3286,7 +3307,7 @@ function drawHUD() {
       roundChip(cs.x - 46, cs.y - 11, 92, 24, 11, '#12507a', '#9fe8ff', 2.5);
       cx2.font = 'italic 900 12px system-ui, sans-serif';
       cx2.fillStyle = '#e2f7ff';
-      cx2.fillText('❄ DEFUSE', cs.x, cs.y + 1);
+      cx2.fillText(tr('hud.defuse'), cs.x, cs.y + 1, 84);
       cx2.globalAlpha = 1;
     }
   }
@@ -3297,7 +3318,7 @@ function drawHUD() {
     const baseY = bot - (cl ? 44 : 36);
     cx2.font = 'italic 900 12px system-ui, sans-serif';
     cx2.fillStyle = '#c7e4ff'; cx2.textAlign = 'left';
-    cx2.fillText('STACK', SAFE_L + 10, baseY);
+    cx2.fillText(tr('hud.stack'), SAFE_L + 10, baseY, 52);
     cx2.font = 'italic 900 18px system-ui, sans-serif';
     cx2.textAlign = 'right'; cx2.fillStyle = '#ffd447';
     const short = G.stack.length < ROUTE.minCrates;
@@ -3317,7 +3338,7 @@ function drawHUD() {
         free ? '#c9ffe4' : active ? '#ffe9b0' : '#4f74a5', 2.5, 4);
       cx2.font = 'italic 900 16px system-ui, sans-serif';
       cx2.fillStyle = active ? '#142742' : '#c7e4ff';
-      cx2.fillText('↓ TOSS ' + (free ? 'FREE' : G.refuseLeft), toss.x + toss.w / 2, bot - 36, 96);
+      cx2.fillText(free ? tr('hud.tossFree') : tr('hud.toss', { n: G.refuseLeft }), toss.x + toss.w / 2, bot - 36, 96);
     }
   }
   if (G.speed > 9 && G.running) {
@@ -3335,12 +3356,12 @@ function drawHUD() {
 }
 
 /* the buttons' second lines: what each number includes */
-function deliverSub() { return G.stack.length + ' CRATES' + (reqMult() > 1 ? ' · REQ ✓' : ''); }
+function deliverSub() { return tr(reqMult() > 1 ? 'choice.deliverSubReq' : 'choice.deliverSub', { n: G.stack.length }); }
 function continueSub() {
-  const mult = '×' + fmtMult(carryMult(G.route.carry + 1));
+  const m = tmult(carryMult(G.route.carry + 1));
   // no preview before the bridge: it would count crates the bridge takes
-  if (levelAt(G.route.stop + 1) === 'bridge') return mult + ' · LOW BRIDGE: ' + LEVELS.bridge.ask.n + ' MAX';
-  return mult + ' → +' + continuePreview() + ' · NEW REQ';
+  if (levelAt(G.route.stop + 1) === 'bridge') return tr('choice.bridgeSub', { m, n: LEVELS.bridge.ask.n });
+  return tr('choice.continueSub', { m, n: continuePreview() });
 }
 function drawChoice() {
   const r = G.route;
@@ -3362,14 +3383,14 @@ function drawChoice() {
     cx2.fillStyle = 'rgba(255,255,255,0.95)'; cx2.fillText(l2, q.x + q.w / 2, q.y + 41, q.w - 12);
     cx2.restore();
   };
-  btn(L.deliver, '#1a7a52', urgent ? '#ffd447' : '#a9f5cf', 'DELIVER +' + deliverPreview(), deliverSub());
-  if (canCarry()) btn(L.cont, '#a3570f', '#ffe2b8', 'CONTINUE', continueSub());
-  else btn(L.cont, '#4b5568', 'rgba(255,255,255,0.35)', 'MAX CARRY', '×' + fmtMult(carryMult(r.carry)) + ' REACHED');
+  btn(L.deliver, '#1a7a52', urgent ? '#ffd447' : '#a9f5cf', tr('choice.deliver', { n: deliverPreview() }), deliverSub());
+  if (canCarry()) btn(L.cont, '#a3570f', '#ffe2b8', tr('choice.continue'), continueSub());
+  else btn(L.cont, '#4b5568', 'rgba(255,255,255,0.35)', tr('choice.maxCarry'), tr('choice.reached', { m: tmult(carryMult(r.carry)) }));
   cx2.fillStyle = 'rgba(4,12,24,0.55)'; rr(cx2, L.bar.x, L.bar.y, L.bar.w, L.bar.h, 3); cx2.fill();
   cx2.fillStyle = urgent ? '#ffd447' : '#a9f5cf'; rr(cx2, L.bar.x, L.bar.y, L.bar.w * left, L.bar.h, 3); cx2.fill();
   /* name the countdown: no tap in 3 s delivers, and the rule now says so too */
   const secs = Math.max(1, Math.ceil(ROUTE.chooseT - r.t));
-  const label = 'AUTO DELIVER ' + secs + '…';
+  const label = tr('choice.auto', { n: secs });
   cx2.font = 'italic 800 10px system-ui, sans-serif';
   const lw = textW(label);
   const lx = L.deliver.x + L.deliver.w / 2, ly = L.deliver.y + L.deliver.h + 10;
@@ -3469,14 +3490,14 @@ function drawRoute() {
   cx2.fillStyle = 'rgba(255,255,255,0.7)';
   cx2.fillRect(gx + 1.5, py - 3, 2.5, 7);
   cx2.font = 'italic 900 10px system-ui, sans-serif';
-  roundChip(gx - 2, gy + gh + 6, 42, 17, 7, '#142742', 'rgba(255,212,71,0.65)', 1.5, 1);
+  roundChip(gx - 2, gy + gh + 6, 46, 18, 7, '#142742', 'rgba(255,212,71,0.65)', 1.5, 1);
   cx2.fillStyle = '#ffd447';
-  cx2.fillText('ROUTE', gx + 18, gy + gh + 14);
+  cx2.fillText(tr('hud.route'), gx + 20, gy + gh + 15, 40);
   if (G.passFlash > 0) {
     cx2.font = 'italic 900 11px system-ui, sans-serif';
-    roundChip(gx - 3, gy - 24, 42, 19, 9, '#142742', '#ffd447', 2, 1);
+    roundChip(gx - 3, gy - 24, 46, 20, 9, '#142742', '#ffd447', 2, 1);
     cx2.fillStyle = '#ffd447';
-    cx2.fillText('PASS!', gx + 18, gy - 14);
+    cx2.fillText(tr('hud.pass'), gx + 20, gy - 14, 40);
   }
 }
 
@@ -3504,7 +3525,7 @@ function drawBadgeToast() {
   const age = b.max - b.t;
   const slide = age < 0.2 ? 1 - age / 0.2 : 0;
   const a = clamp(b.t / 0.3, 0, 1);
-  const top = b.tierTxt ? 'NEW BADGE · ' + b.tierTxt : 'NEW BADGE';
+  const top = b.tierTxt ? tr('badge.newTier', { tier: b.tierTxt }) : tr('badge.new');
   cx2.font = BADGE_FONT;
   const nameWidth = textW(b.name || b.txt);
   cx2.font = 'italic 800 10px system-ui, sans-serif';
@@ -3559,7 +3580,7 @@ function drawBanners() {
   const ph = G.route && G.route.phase;
   const feed = (ph === 'choose' || ph === 'done') ? null : G.feed;
   /* race / fail feeds stay a bit louder; teach hints quiet unless brand-new */
-  const feedLoud = !!(feed && /PASS|FAIL|ARRIV|CARRY|CHECKPOINT|★/.test(feed.txt));
+  const feedLoud = !!(feed && feed.highlight);
   const hintLoud = !!(G.hint && G.hint.t > (G.hint.max || 3) - 0.8);
   banner(feed, B.feed, 16, feedLoud);
   banner(G.hint, B.hint, 14, hintLoud);
@@ -3771,8 +3792,8 @@ function openMenu() {
   if (G.running && !G.over) G.paused = true;
   if (AUDIO.ctx) AUDIO.engine(0, false);
   const t = document.getElementById('menuTitle');
-  if (t) t.textContent = G.paused ? 'PAUSED' : 'HELP & SETTINGS';
-  resumeBtn.textContent = G.paused ? 'RESUME' : 'BACK';
+  if (t) t.textContent = G.paused ? tr('menu.paused') : tr('menu.help');
+  resumeBtn.textContent = G.paused ? tr('menu.resume') : tr('menu.back');
   titleOverlay.inert = overOverlay.inert = pauseBtn.inert = muteBtn.inert = true;
   if (fullBtn) fullBtn.inert = true;
   applySettingsUI();
@@ -3798,11 +3819,10 @@ function syncSR(force) {
   // the lesson and the fuse speak alone: with the score and metres in it, the
   // same instruction would be read again at every change
   const note = G.srNote && G.t - G.srNote.t < 3 ? G.srNote.txt : G.lesson.on && G.lesson.state !== 'timeout' ? lessonSay() : '';
-  const txt = note || 'Score ' + Math.floor(G.scoreF + G.bonus) + '. ' + G.stack.length + ' crates. ' +
-    (phase === 'ride' ? Math.ceil(G.route.legLeft) + ' metres to stop ' + G.route.stop + '.' :
-     phase === 'choose' ? 'At stop ' + G.route.stop + '. Space delivers, Arrow Up carries on.' :
-     phase === 'count' || phase === 'done' ? 'Delivering at stop ' + G.route.stop + '.' : 'Arriving at stop ' + G.route.stop + '.') +
-    (danger ? ' Tilt danger!' : '');
+  const phaseTxt = phase === 'ride' ? tr('sr.ride', { m: Math.ceil(G.route.legLeft), stop: G.route.stop }) :
+     phase === 'choose' ? tr('sr.choose', { stop: G.route.stop }) :
+     phase === 'count' || phase === 'done' ? tr('sr.delivering', { stop: G.route.stop }) : tr('sr.arriving', { stop: G.route.stop });
+  const txt = note || tr('sr.score', { score: Math.floor(G.scoreF + G.bonus), n: G.stack.length, phase: phaseTxt, danger: danger ? tr('sr.danger') : '' });
   if (force || txt !== srKey) { srKey = txt; if (srStatus) srStatus.textContent = txt; }
 }
 function bindSetting(id, type, apply) {
@@ -3870,11 +3890,11 @@ function syncFullscreenBtn() {
   if (document.body && document.body.classList) document.body.classList.toggle('fs-on', fsSupported());
   if (fullBtn) {
     fullBtn.setAttribute('aria-pressed', String(on));
-    fullBtn.setAttribute('aria-label', on ? 'Exit fullscreen' : 'Enter fullscreen');
+    fullBtn.setAttribute('aria-label', on ? tr('aria.fullExit') : tr('aria.fullEnter'));
   }
   if (fullMenuBtn) {
     fullMenuBtn.setAttribute('aria-pressed', String(on));
-    fullMenuBtn.textContent = on ? 'EXIT FULLSCREEN' : 'FULLSCREEN';
+    fullMenuBtn.textContent = on ? tr('menu.exitFullscreen') : tr('menu.fullscreen');
   }
 }
 function toggleFullscreen() {
@@ -4019,6 +4039,68 @@ syncHapticsSetting();
 AUDIO.muted = SETTINGS.muted;
 muteBtn.setAttribute('aria-pressed', String(AUDIO.muted));
 applySettingsUI();
+window.__invalidateHudLang = function () {
+  hud.signKey = -3; hud.signW = -1; hud.signTxt = '';
+  hud.score = hud.speed = hud.dist = hud.stack = -1;
+};
+window.__onLangChange = function (lang) {
+  SETTINGS.lang = lang;
+  saveSettings();
+  applySettingsUI();
+  syncLangButtons();
+  syncFullscreenBtn();
+  if (menuOpen) {
+    const title = document.getElementById('menuTitle');
+    if (title) title.textContent = G.paused ? tr('menu.paused') : tr('menu.help');
+    if (resumeBtn) resumeBtn.textContent = G.paused ? tr('menu.resume') : tr('menu.back');
+  }
+  if (G.over) {
+    if (G.overText) G.overReason = G.overText(); // say it again in the new language
+    paintOverReason(G.overReason);
+    overBest.textContent = tr('over.best', { best: G.best, stop: G.route ? G.route.stop : 1, dist: Math.floor(G.dist) });
+    const nb = document.getElementById('overNewBest');
+    if (nb && !nb.hidden) nb.textContent = tr('over.newBest');
+    const ob = document.getElementById('overBadges');
+    if (ob) ob.innerHTML = badgeListHTML();
+  }
+  if (G.badgeToast && G.badgeToast.id) {
+    const b = badgeDef(G.badgeToast.id);
+    if (b) {
+      G.badgeToast.name = badgeName(b);
+      G.badgeToast.tierTxt = G.badgeToast.tier ? tierName(G.badgeToast.tier - 1) : '';
+      G.badgeToast.txt = G.badgeToast.tierTxt ? G.badgeToast.name + ' · ' + G.badgeToast.tierTxt : G.badgeToast.name;
+    }
+  }
+  srKey = '';
+  syncSR(true);
+  redraw = true;
+};
+function syncLangButtons() {
+  const en = document.getElementById('setLangEn');
+  const pt = document.getElementById('setLangPt');
+  const lang = (window.I18N && I18N.lang) || SETTINGS.lang || 'en';
+  if (en) en.setAttribute('aria-pressed', String(lang === 'en'));
+  if (pt) pt.setAttribute('aria-pressed', String(lang === 'pt-BR'));
+}
+function bindLangBtn(id) {
+  const el = document.getElementById(id);
+  if (!el || !el.addEventListener) return;
+  el.addEventListener('click', e => {
+    if (e && e.stopPropagation) e.stopPropagation();
+    uiTap();
+    const lang = el.getAttribute('data-lang');
+    SETTINGS.lang = lang;
+    if (window.I18N) I18N.setLang(lang);
+    else saveSettings();
+  });
+}
+bindLangBtn('setLangEn');
+bindLangBtn('setLangPt');
+syncLangButtons();
+if (window.I18N) {
+  if (!SETTINGS.lang) SETTINGS.lang = I18N.detect();
+  I18N.setLang(SETTINGS.lang);
+}
 
 function frame(now) {
   let dt = (now - last) / 1000;
@@ -4060,7 +4142,7 @@ if (!R3D.ok) {
   const note = document.createElement('div');
   note.className = 'tag';
   note.style.color = '#ffb3ac';
-  note.textContent = 'this browser has no WebGL: the 3D world cannot be drawn';
+  note.textContent = tr('webgl.missing');
   const panel = titleOverlay.querySelector('.titleArt');
   if (panel) panel.appendChild(note);
 }
