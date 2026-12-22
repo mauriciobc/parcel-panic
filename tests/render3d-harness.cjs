@@ -83,6 +83,7 @@ function loadR3D() {
       syncTelegraph();
       return { aimMarker, droneBeam, telePerf };
     },
+    DIST, MOODS, syncDistrict, districtAt,
     walkMaterial, syncRig, RIDER_SCARED, turnHead, syncCheckpoint,
     checkpointProbe() {
       if (!scene) scene = new THREE.Scene();

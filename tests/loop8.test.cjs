@@ -18,9 +18,10 @@ function test(name, fn) {
 const R = loadR3D();
 const TXT = () => R.texts.filter(x => x.s).map(x => x.s);
 const THREE = R.THREE;
-const TYPES = ['standard', 'fragile', 'icecream', 'balloon', 'explosive'];
+const TYPES = ['standard', 'fragile', 'icecream', 'balloon', 'explosive', 'safe'];
 const SPEC = {            // spec table: width x depth, value
   standard: [64, 34, 10], fragile: [58, 34, 20], icecream: [50, 32, 15], balloon: [70, 38, 30], explosive: [52, 34, 50],
+  safe: [60, 34, 25],
 };
 const item = (type, o) => Object.assign({ type, frozen: false, cracked: false, insulated: false, defused: false }, o || {});
 const parts = g => g.children;
@@ -340,12 +341,12 @@ test('a solid ink seam marks the lid front on every crate', () => {
   }
 });
 
-test('each type keeps its spec colour family: orange, purple, light blue, green, red', () => {
+test('each type keeps its spec colour family: orange, purple, light blue, green, red, and steel grey for the safe', () => {
   const hue = hex => { const c = new THREE.Color(hex), o = {}; c.getHSL(o); return o; };
-  const want = { standard: [20, 45], fragile: [255, 285], icecream: [190, 210], balloon: [85, 115], explosive: [-10, 10] };
+  const want = { standard: [20, 45], fragile: [255, 285], icecream: [190, 210], balloon: [85, 115], explosive: [-10, 10], safe: [205, 225] };
   for (const t of TYPES) {
     const h = hue(R.PDIM[t].front), deg = h.h * 360 > 300 ? h.h * 360 - 360 : h.h * 360;
-    assert.ok(deg >= want[t][0] && deg <= want[t][1] && h.s > 0.5, t + ' front hue ' + deg.toFixed(0));
+    assert.ok(deg >= want[t][0] && deg <= want[t][1] && (t === 'safe' ? h.s < 0.5 : h.s > 0.5), t + ' front hue ' + deg.toFixed(0));
   }
   /* plain sRGB hue (THREE.Color works in linear space, which bends hues) */
   const hueDeg = hex => { const n = parseInt(hex.slice(1), 16), r = (n >> 16) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;

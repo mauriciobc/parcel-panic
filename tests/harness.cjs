@@ -20,6 +20,7 @@ const EXPORTS = [
   'TNT_FUSE', 'blastCount', 'litTNT', 'arrive', 'hitBird', 'G', 'TYPES', 'update', 'drop', 'attach', 'detachTop', 'clawX', 'stackTopX', 'aimX', 'levelX', 'crateX', 'refuse', 'groundBlast', 'SEEN', 'STORE', 'crateWorth', 'CRACK', 'fallAngle', 'syncSynergy', 'ROUTE', 'newLeg', 'newTower', 'failDelivery', 'heightMult', 'legSpeed', 'legSpeedAt', 'legBudget', 'legRideTime', 'rampFrac', 'planHoles', 'hitHole', 'planBirds', 'birdsFor', 'slopeAt', 'slopeSpeed', 'roadH', 'makeProfile', 'slopeMaxDeg', 'nextRamp', 'timeRamps', 'drawSlopeWarn', 'kickCap', 'birdWarnY', 'liveTNT', 'birdTarget', 'holeRate', 'bigHoleP', 'roadWarnY', 'typeWeight', 'hudLayout', 'countStep', 'resetRival', 'SIGN_Y', 'REQ_Y', 'drawHUD', 'makeRequest', 'requestStatus', 'requestLabel', 'requestText', 'reqMult', 'REQUEST', 'carryLabel', 'chooseDelivery', 'carryMult', 'chooseLayout', 'hud', 'canCarry', 'deliverPreview', 'continuePreview', 'showStackChip', 'deliveryWorth', 'VW', 'VH', 'S', 'GAUGE', 'bannerYs', 'deliverSub', 'continueSub', 'INSTAB', 'instability', 'freeToss', 'drawBanners', 'showFeed', 'showHint', 'drawRoute', 'teachTypes', 'reqBonus', 'TEACH', 'TALL_HINT_U', 'springK', 'placementTilt', 'COMBO', 'comboMult', 'comboProg', 'BADGES', 'BADGE', 'award', 'badgesOnDelivery', 'badgeListHTML', 'tierFor', 'gameOver', 'crackCrate', 'drawBadgeToast', 'badgeToastRect', 'badgeToastHidden', 'inBadgeList', 'resetRun', 'RACK_Y', 'PARCEL_H', 'PARCEL_W', 'aimX', 'drawParcelBody', 'CRATE2D', 'NEXT_PV', 'cx2',
   'resetRun', 'startRun', 'gameOver', 'api', 'THFALL', 'THHARD', 'PARCEL_W',
   'PARCEL_H', 'RACK_Y', 'POPS', 'POOL', 'spawnP', 'pointer', 'nextParcel', 'RIDER_MOOD', 'countStepAt', 'skipStop', 'AUDIO',
+  'LEVELS', 'levelAt', 'hintFree', 'blastTop', 'burnout', 'pickType', 'PORTRAITS',
   'LESSON', 'tierAt', 'tossRect', 'arrive', 'REQUEST_KINDS', 'SETTINGS', 'popup', 'drawPopups', 'prepHazards', 'stepBalance', 'PHYS_DT', 'openMenu', 'closeMenu', 'syncSR', 'readSafeInsets',
 ];
 
@@ -93,13 +94,13 @@ function makeGame(opts) {
     carryScreen: () => ({ x: 0, y: 0 }),
   };
   /* display compression like render3d stackMapY: the tall tower is squeezed
-   * into ~SMAX display px with the top 4 crates near full scale, so the tilt
+   * into ~SMAX display px with the top 2 crates near full scale, so the tilt
    * moves the visible top by the displayed (not simulated) height */
   if (o.disp !== false) {
-    const SMAX = o.dispMax || 380, PH = 50, T4 = 4;
+    const SMAX = o.dispMax || 380, PH = 50, FULL_TOP = 2;
     R3D.mapY = s => {
       const n = sandbox.__T ? sandbox.__T.G.stack.length : 0;
-      const F = n * PH, S = Math.min(F, SMAX), K = Math.min(n, T4) * PH;
+      const F = n * PH, S = Math.min(F, SMAX), K = Math.min(n, FULL_TOP) * PH;
       if (S >= F - 0.01 || F <= K + 0.5) return s;
       let sTop, sLow;
       if (S < K) { sTop = Math.max(0.45, Math.min(1, 0.82 * S / K)); sLow = Math.max(0.001, (S - sTop * K) / (F - K)); }
@@ -217,7 +218,7 @@ function bot(g, skill, opts) {
     // opts.aware: reads the request and tosses what the customer forbids (free tosses),
     // as a player would: only while the ask can still be met (once broken, keep the crate)
     if (o.aware && G.parcel && G.incoming <= 0 && T.freeToss && T.freeToss(G.parcel.type) &&
-        T.requestStatus(G.route.request).met) { T.refuse(); return; }
+        G.route.request.kind !== 'maxCrates' && T.requestStatus(G.route.request).met) { T.refuse(); return; }
     if (G.parcel && G.incoming <= 0) {
       if (G.parcel !== lastParcel) { lastParcel = G.parcel; aimErr = (rnd() * 2 - 1) * (o.noise || 0); }
       const target = (T.aimX ? T.aimX() : T.stackTopX(G.stack.length - 1)) + aimErr;
