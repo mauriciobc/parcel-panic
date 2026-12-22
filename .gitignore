@@ -2,3 +2,5 @@ node_modules/
 rounds/
 ref/
 progress/server.log
+# purchased model pack: licence forbids republishing it (see tools/build-pedestrians.mjs)
+/assets/
