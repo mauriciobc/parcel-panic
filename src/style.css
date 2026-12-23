@@ -235,6 +235,12 @@ body.motion-off .panel, body.motion-off .cta { animation: none !important; }
   box-shadow: inset 0 1px #fff4bb;
 }
 body.motion-off .sw input[type="checkbox"]::after { transition: none; }
+/* what the test buzz found, under the HAPTICS switch */
+.sethint {
+  margin: -2px 4px 2px; padding: 4px 8px; border-radius: 8px;
+  background: rgba(8, 20, 38, 0.42);
+  font: 600 13px/1.25 "Barlow Condensed", system-ui, sans-serif; color: #dfeaff;
+}
 .langrow { margin-top: 4px; }
 .langpick { display: flex; gap: 8px; flex: 1 1 auto; }
 .langbtn {

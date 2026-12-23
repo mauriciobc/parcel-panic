@@ -3,10 +3,11 @@
  * presets, throttling, the on/off switch, user-gesture unlock, and silent
  * fallbacks when the device or test harness cannot vibrate.
  *
- * Patterns are solid millisecond pulses. web-haptics PWM-chops any pulse
- * whose intensity is below 1 into ~20 ms fragments; Android linear motors
- * never spin up for those 2–14 ms slices, so every vibration is sent at
- * intensity 1 and navigator.vibrate receives the durations unchanged.
+ * Patterns are solid millisecond pulses. Where the Vibration API exists
+ * (Android) they go straight to navigator.vibrate, unchopped; web-haptics is
+ * only the iOS path, through its hidden switch. Chrome on Android plays
+ * nothing while the phone's ringer is on silent, and nothing before the
+ * page's first real tap; the settings hint tells the player which.
  */
 'use strict';
 (function (root) {
@@ -47,8 +48,6 @@
     crack: 60, blast: 80, badge: 80, fuse: 80, default: 45,
   };
 
-  const FALLBACK_MS = 18;
-
   function now() {
     try {
       if (root.performance && typeof root.performance.now === 'function') return root.performance.now();
@@ -56,14 +55,18 @@
     return Date.now();
   }
 
+  /* Chrome ignores navigator.vibrate (and returns false) until the page has
+   * had a real activation: a tap released, a click or a key. A touch
+   * pointerdown is not one, so our own unlock flag cannot stand in for it:
+   * when the browser reports userActivation, that report decides. */
   function gestureReady() {
-    if (HAPTICS.unlocked) return true;
     try {
       const ua = root.navigator && root.navigator.userActivation;
-      if (ua && (ua.hasBeenActive || ua.isActive)) { HAPTICS.unlocked = true; return true; }
-      /* Chrome blocks navigator.vibrate until the first tap. If the browser
-       * exposes userActivation, wait for a real gesture instead of probing. */
-      if (ua) return false;
+      if (ua) {
+        const ok = !!(ua.hasBeenActive || ua.isActive);
+        if (ok) HAPTICS.unlocked = true;
+        return ok;
+      }
       /* Node harnesses and older browsers have no userActivation: allow play
        * so tests and desktop no-ops still exercise the module. */
       HAPTICS.unlocked = true;
@@ -81,24 +84,13 @@
     return HAPTICS._engine;
   }
 
-  function fallbackVibrate(input) {
-    try {
-      const nav = root.navigator;
-      if (!nav || typeof nav.vibrate !== 'function') return false;
-      let pattern = input;
-      if (typeof input === 'string') pattern = FALLBACK_MS;
-      else if (typeof input === 'number') pattern = input;
-      else if (Array.isArray(input) && input.length && typeof input[0] === 'object') {
-        pattern = [];
-        for (let i = 0; i < input.length; i++) {
-          const v = input[i] || {};
-          if (v.delay) pattern.push(v.delay);
-          pattern.push(v.duration || FALLBACK_MS);
-        }
-      }
-      nav.vibrate(pattern);
-      return true;
-    } catch (e) { return false; }
+  function vibrateNow(input) {
+    const nav = root.navigator;
+    if (!nav || typeof nav.vibrate !== 'function') return null;
+    /* false means the browser refused (no activation yet, bad pattern).
+     * true only means it was accepted: Chrome on Android still drops it
+     * when the phone's ringer is on silent. */
+    return nav.vibrate(input.slice()) !== false;
   }
 
   const HAPTICS = {
@@ -108,6 +100,9 @@
     lastAt: -1e12,
     lastAtByKind: Object.create(null),
     lastInput: null,
+    /* 'sent' | 'blocked' | 'locked' | 'unsupported' | 'off' | '' — read by the
+     * settings hint after the test buzz */
+    lastResult: '',
     strongUntil: -1e12,
     plays: 0,
     skipped: 0,
@@ -143,8 +138,8 @@
 
     play(kind) {
       try {
-        if (!this.enabled) { this.skipped++; return false; }
-        if (!gestureReady()) { this.skipped++; return false; }
+        if (!this.enabled) { this.skipped++; this.lastResult = 'off'; return false; }
+        if (!gestureReady()) { this.skipped++; this.lastResult = 'locked'; return false; }
         const input = PATTERNS[kind] || PATTERNS.ui;
         const t = now();
         const gap = GAP_MS[kind] || GAP_MS.default;
@@ -160,14 +155,26 @@
         this.lastAtByKind[kind] = t;
         this.lastInput = input;
         this.plays++;
+        /* Android and any browser with the Vibration API: call it directly,
+         * so its answer is ours to read. Every pulse is solid, so the
+         * library's intensity chopping has nothing to add here. */
+        const sent = vibrateNow(input);
+        if (sent !== null) {
+          this.lastResult = sent ? 'sent' : 'blocked';
+          return sent;
+        }
+        /* iOS Safari has no Vibration API: web-haptics ticks a hidden switch. */
         const h = engine();
         if (h && typeof h.trigger === 'function') {
           const p = h.trigger(input, { intensity: 1 });
           if (p && typeof p.then === 'function') p.catch(function () {});
+          this.lastResult = 'sent';
           return true;
         }
-        return fallbackVibrate(input);
+        this.lastResult = 'unsupported';
+        return false;
       } catch (e) {
+        this.lastResult = 'blocked';
         return false;
       }
     },

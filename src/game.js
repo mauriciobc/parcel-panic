@@ -3870,7 +3870,19 @@ bindSetting('setHaptics', 'change', v => {
   SETTINGS.haptics = !!v;
   syncHapticsSetting();
   if (SETTINGS.haptics) { firstGesture(); buzz('test'); } // a clear buzz: does this phone vibrate?
+  showHapticsHint(SETTINGS.haptics && window.HAPTICS ? HAPTICS.lastResult : '');
 });
+/* Say what the test buzz found: the browser can accept it and the phone still
+ * stay still (Chrome on Android drops every vibration while on silent). */
+function showHapticsHint(result) {
+  const el = document.getElementById('setHapticsHint');
+  if (!el) return;
+  const key = result === 'sent' ? 'set.hapticsSent'
+    : (result === 'blocked' || result === 'locked') ? 'set.hapticsLocked'
+    : result === 'unsupported' ? 'set.hapticsNone' : '';
+  el.textContent = key ? tr(key) : '';
+  el.hidden = !key;
+}
 bindSetting('setMaster', 'input', v => AUDIO.setVolume('master', Number(v) / 100));
 bindSetting('setMusic', 'input', v => AUDIO.setVolume('music', Number(v) / 100));
 bindSetting('setSfx', 'input', v => AUDIO.setVolume('sfx', Number(v) / 100));
