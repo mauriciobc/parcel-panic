@@ -152,14 +152,49 @@ test('a UI tap never swallows the drop or land that follows it', () => {
   assert.equal(m.H.play('land'), true, 'land is not blocked by the earlier drop');
 });
 
-test('play waits for a user gesture when the browser exposes userActivation', () => {
+test('play waits for a real activation when the browser exposes userActivation', () => {
   const m = loadModule();
-  m.sandbox.navigator.userActivation = { hasBeenActive: false, isActive: false };
+  const ua = { hasBeenActive: false, isActive: false };
+  m.sandbox.navigator.userActivation = ua;
   m.H.unlocked = false;
   assert.equal(m.H.play('ui'), false);
+  assert.equal(m.H.lastResult, 'locked');
   assert.equal(m.vibes.length, 0);
+  /* a touch pointerdown calls unlock() before Chrome counts any activation:
+   * the browser's report decides, not our flag */
   m.H.unlock();
+  assert.equal(m.H.play('ui'), false, 'unlock alone must not send a call Chrome would refuse');
+  assert.equal(m.vibes.length, 0);
+  ua.hasBeenActive = true; // the tap was released
+  m.tick(80);
   assert.equal(m.H.play('ui'), true);
+  assert.equal(m.H.lastResult, 'sent');
+  assert.equal(m.vibes.length, 1);
+});
+
+test('play reports what the browser said: sent, blocked or unsupported', () => {
+  const m = loadModule();
+  assert.equal(m.H.play('test'), true);
+  assert.equal(m.H.lastResult, 'sent');
+  m.sandbox.navigator.vibrate = p => { m.vibes.push(p); return false; }; // Chrome refusing
+  m.H.strongUntil = -1e12; m.H.lastAtByKind = Object.create(null);
+  assert.equal(m.H.play('test'), false);
+  assert.equal(m.H.lastResult, 'blocked');
+  const bare = loadModule({ noVibrate: true, withLib: false });
+  assert.equal(bare.H.play('test'), false);
+  assert.equal(bare.H.lastResult, 'unsupported');
+  const ios = loadModule({ noVibrate: true, withLib: true });
+  assert.equal(ios.H.play('test'), true, 'iOS goes through the web-haptics switch');
+  assert.equal(ios.H.lastResult, 'sent');
+});
+
+test('Android gets navigator.vibrate directly, even with the library loaded', () => {
+  const m = loadModule({ withLib: true });
+  let triggered = 0;
+  m.H._engine = { trigger() { triggered++; return null; }, cancel() {} };
+  assert.equal(m.H.play('land'), true);
+  assert.equal(triggered, 0, 'the library is only the iOS path');
+  assert.deepEqual(vibrateArray(m.vibes.at(-1)), [50]);
 });
 
 test('unsupported browsers and missing libraries never throw', () => {
@@ -190,6 +225,20 @@ test('HAPTICS toggle persists with the other settings', () => {
   g2.els.setHaptics.dispatch('change', { target: { checked: true } });
   assert.equal(g2.T.SETTINGS.haptics, true);
   assert.equal(JSON.parse(g2.store.get('parcelpanic.settings')).haptics, true);
+});
+
+test('switching HAPTICS on says what the test buzz found, and off hides it', () => {
+  const g = makeGame({ seed: 1 });
+  g.api.start();
+  const hint = g.els.setHapticsHint;
+  g.els.setHaptics.dispatch('change', { target: { checked: false } });
+  assert.equal(hint.hidden, true);
+  g.els.setHaptics.dispatch('change', { target: { checked: true } });
+  assert.equal(g.sandbox.HAPTICS.lastKind, 'test');
+  assert.equal(hint.hidden, false);
+  assert.match(hint.textContent, /silent/i, 'a sent buzz names silent mode, the usual reason a phone stays still');
+  g.els.setHaptics.dispatch('change', { target: { checked: false } });
+  assert.equal(hint.hidden, true);
 });
 
 test('gameplay events fire distinct haptic kinds', () => {
