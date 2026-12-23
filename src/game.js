@@ -47,7 +47,7 @@ function syncHudGlass(show, x, y, w, h) {
 /* cached text widths: drawHUD/drawBanners call these every frame for the same strings */
 const textW = (() => {
   const cache = new Map();
-  return s => {
+  const width = s => {
     const key = String(cx2.font) + '|' + s;
     let w = cache.get(key);
     if (w === undefined) {
@@ -57,6 +57,8 @@ const textW = (() => {
     }
     return w;
   };
+  width.clear = () => cache.clear();
+  return width;
 })();
 let DPR = 1, VW = 390, VH = 844, S = 1;   // design height adapts to keep the whole HUD on screen
 let SAFE_T = 0, SAFE_B = 0, SAFE_L = 12, SAFE_R = 12, HUD_TOP = 14, HUD_ROW2 = 66;
@@ -406,7 +408,7 @@ function drawParcelBody(c, type, frozen, flags) {
   if (type === 'icecream') sticker2D(c, x + W - 12, y + lh + (H - lh) / 2 + 1, 8.5);
   if (type === 'safe') dial2D(c, x + W - 14, y + lh + (H - lh) / 2);
   if (type === 'explosive') {
-    c.font = '900 10.5px system-ui, sans-serif'; c.fillStyle = '#140c0a';
+    c.font = '900 12px "Barlow Condensed", system-ui, sans-serif'; c.fillStyle = '#140c0a';
     c.fillText('TNT', x + W - 12, y + H - 11);
   }
   // state layers
@@ -427,7 +429,7 @@ function drawParcelBody(c, type, frozen, flags) {
 function label2D(c, x, y, w, h, txt) {
   c.fillStyle = '#fbf7ee'; rr(c, x, y, w, h, 3.5); c.fill();
   c.strokeStyle = CRATE2D.ink; c.lineWidth = 2; rr(c, x, y, w, h, 3.5); c.stroke();
-  c.fillStyle = '#1d222b'; c.font = '900 9.5px system-ui, sans-serif';
+  c.fillStyle = '#1d222b'; c.font = '900 11px "Barlow Condensed", system-ui, sans-serif';
   c.fillText(txt, x + w / 2, y + h / 2 + 0.5);
 }
 function sticker2D(c, cx, cy, r) {
@@ -2795,7 +2797,7 @@ function drawPopups() {
     if (!wp.vis) continue;
     cx2.globalAlpha = Math.min(1, a * 2);
     cx2.save();
-    cx2.font = 'italic 900 ' + p.size + 'px system-ui, sans-serif';
+    cx2.font = 'italic 900 ' + p.size * 1.15 + 'px "Barlow Condensed", system-ui, sans-serif';
     const tw = textW(p.txt);
     const scale = Math.min(sc, (VW - SAFE_L - SAFE_R) / (tw + 18));
     const half = (tw / 2 + 9) * scale;
@@ -2840,9 +2842,9 @@ function drawPassFX() {
  * The sign sits in its own row under the tilt meter (pointer ends ~y98),
  * clear of the NEXT preview and of the multiplier ring (pulses to R 31). */
 let SIGN_Y = 102;
-const SIGN_H = 28, SIGN_PAD = 52, SIGN_FONT = 'italic 900 14px system-ui, sans-serif';
+const SIGN_H = 28, SIGN_PAD = 52, SIGN_FONT = 'italic 900 16px "Barlow Condensed", system-ui, sans-serif';
 let REQ_Y = 134;
-const REQ_H = 26, REQ_FONT = 'italic 900 13px system-ui, sans-serif';
+const REQ_H = 26, REQ_FONT = 'italic 900 15px "Barlow Condensed", system-ui, sans-serif';
 function hudLayout(vw, textW, reqTextW, withPortrait) {
   const next = { x: vw - SAFE_R - 62, y: HUD_TOP, w: 62, h: 62 };
   const ring = { x: vw - SAFE_R - 62, y: HUD_TOP + 61, w: 62, h: 62 };
@@ -2933,7 +2935,7 @@ function drawBirdWarn() {
   }
   if (tnt) {
     roundChip(-27, -34, 30, 15, 5, '#e8382c', '#ffffff', 2, 1);
-    cx2.fillStyle = '#ffffff'; cx2.font = 'italic 900 10px system-ui, sans-serif';
+    cx2.fillStyle = '#ffffff'; cx2.font = 'italic 900 11.5px "Barlow Condensed", system-ui, sans-serif';
     cx2.textAlign = 'center'; cx2.textBaseline = 'middle'; cx2.fillText('TNT', -12, -26.5);
   }
   cx2.restore();
@@ -3003,7 +3005,7 @@ function drawClosePanel() {
   cx2.textAlign = 'center'; cx2.textBaseline = 'middle';
   let ly = y + 10;
   for (const l of r.panel) {
-    cx2.font = 'italic 900 ' + l.s + 'px system-ui, sans-serif';
+    cx2.font = 'italic 900 ' + l.s * 1.15 + 'px "Barlow Condensed", system-ui, sans-serif';
     cx2.shadowColor = 'rgba(4,14,10,0.6)'; cx2.shadowOffsetY = 2;
     cx2.fillStyle = l.c;
     cx2.fillText(l.t, VW / 2, ly + l.s / 2 + 2, w - 24);
@@ -3093,7 +3095,7 @@ function drawFuse() {
   for (let k = 0; k < sec; k++) {
     cx2.beginPath(); cx2.arc(x, y, r - 1.5, -TAU / 4 + k * seg + 0.1, -TAU / 4 + (k + 1) * seg - 0.1); cx2.stroke();
   }
-  cx2.font = '900 ' + Math.round(r * 1.25) + 'px system-ui, sans-serif';
+  cx2.font = '900 ' + Math.round(r * 1.4) + 'px "Barlow Condensed", system-ui, sans-serif';
   cx2.fillStyle = '#ffffff';
   cx2.fillText(String(sec), x, y + 1);
   // spark on a short stub, blinking at 2 Hz (solid without flash, still without motion)
@@ -3173,7 +3175,7 @@ function drawHUD() {
   cx2.save();
   cx2.translate(VW / 2, mTop + 22);
   if (stats) {
-    cx2.font = 'italic 900 11px system-ui, sans-serif';
+    cx2.font = 'italic 900 12.5px "Barlow Condensed", system-ui, sans-serif';
     cx2.fillStyle = '#c7e4ff';
     cx2.fillText(hud.speedTxt, 30 - plate, 1, 48);
     /* the sign row already carries metres-to-stop: a second bare `m` number
@@ -3182,7 +3184,7 @@ function drawHUD() {
     cx2.fillText(tr('hud.stop', { n: G.route ? G.route.stop : 1 }), plate - 30, 1, 48);
   }
   cx2.scale(sp, sp);
-  cx2.font = 'italic 900 30px system-ui, sans-serif';
+  cx2.font = 'italic 900 34.5px "Barlow Condensed", system-ui, sans-serif';
   cx2.shadowColor = 'rgba(4,10,22,0.75)'; cx2.shadowOffsetY = 3;
   cx2.fillStyle = '#ffffff';
   cx2.fillText(hud.scoreTxt, 0, 1, scoreW);
@@ -3260,7 +3262,7 @@ function drawHUD() {
     const k = SETTINGS.motion ? 1 + 0.12 * Math.sin(G.t * 4) : 1;
     cx2.save();
     cx2.translate(ax, my + 7); cx2.scale(k, k);
-    cx2.font = 'italic 900 20px system-ui, sans-serif';
+    cx2.font = 'italic 900 23px "Barlow Condensed", system-ui, sans-serif';
     cx2.lineJoin = 'round';
     cx2.strokeStyle = 'rgba(8,18,34,0.8)'; cx2.lineWidth = 4;
     cx2.strokeText(right ? '▶' : '◀', 0, 0);
@@ -3270,7 +3272,7 @@ function drawHUD() {
     cx2.textAlign = 'center';
   } else if (danger) {
     const ax = tilt > 0 ? Math.min(panelX + panelW - 10, mx + mw + 12) : Math.max(panelX + 10, mx - 12);
-    cx2.font = 'italic 900 15px system-ui, sans-serif'; cx2.fillStyle = '#ff8f7a';
+    cx2.font = 'italic 900 17px "Barlow Condensed", system-ui, sans-serif'; cx2.fillStyle = '#ff8f7a';
     cx2.fillText(tilt > 0 ? '→' : '←', ax, my + 7);
     cx2.textAlign = 'center';
   }
@@ -3280,7 +3282,7 @@ function drawHUD() {
   roundChip(nxr, nyr, 62, 62, 14, '#142742', '#ffbf39', 3);
   rr(cx2, nxr + 4, nyr + 4, 54, 54, 11);
   cx2.strokeStyle = 'rgba(255,255,255,0.10)'; cx2.lineWidth = 1.5; cx2.stroke();
-  cx2.font = 'italic 900 10px system-ui, sans-serif';
+  cx2.font = 'italic 900 11.5px "Barlow Condensed", system-ui, sans-serif';
   cx2.fillStyle = '#ffd447'; cx2.fillText(tr('hud.next'), nxr + 31, nyr + 9, 54);
   cx2.fillStyle = 'rgba(255,212,71,0.45)'; cx2.fillRect(nxr + 19, nyr + 15, 24, 2);
   const pv = G.preview || G.hold || G.parcel;
@@ -3292,7 +3294,7 @@ function drawHUD() {
     drawParcelBody(cx2, pv.type, false);
     cx2.restore();
   } else {
-    cx2.font = 'italic 900 15px system-ui, sans-serif';
+    cx2.font = 'italic 900 17px "Barlow Condensed", system-ui, sans-serif';
     cx2.fillStyle = '#9fb6d8';
     cx2.fillText('…', nxr + 31, nyr + 40);
   }
@@ -3305,7 +3307,7 @@ function drawHUD() {
       const pu = 0.7 + 0.3 * Math.sin(G.t * 7);
       cx2.globalAlpha = pu;
       roundChip(cs.x - 46, cs.y - 11, 92, 24, 11, '#12507a', '#9fe8ff', 2.5);
-      cx2.font = 'italic 900 12px system-ui, sans-serif';
+      cx2.font = 'italic 900 14px "Barlow Condensed", system-ui, sans-serif';
       cx2.fillStyle = '#e2f7ff';
       cx2.fillText(tr('hud.defuse'), cs.x, cs.y + 1, 84);
       cx2.globalAlpha = 1;
@@ -3316,16 +3318,16 @@ function drawHUD() {
   if (showStackChip()) {
     roundChip(SAFE_L, bot - 58, 108, 44, 12, '#142742', '#ffbf39', 3, 3);
     const baseY = bot - (cl ? 44 : 36);
-    cx2.font = 'italic 900 12px system-ui, sans-serif';
+    cx2.font = 'italic 900 14px "Barlow Condensed", system-ui, sans-serif';
     cx2.fillStyle = '#c7e4ff'; cx2.textAlign = 'left';
     cx2.fillText(tr('hud.stack'), SAFE_L + 10, baseY, 52);
-    cx2.font = 'italic 900 18px system-ui, sans-serif';
+    cx2.font = 'italic 900 20.5px "Barlow Condensed", system-ui, sans-serif';
     cx2.textAlign = 'right'; cx2.fillStyle = '#ffd447';
     const short = G.stack.length < ROUTE.minCrates;
     cx2.fillText(short ? G.stack.length + '/' + ROUTE.minCrates : hud.stackTxt, SAFE_L + 98, baseY);
     cx2.textAlign = 'center';
     if (cl) {
-      cx2.font = 'italic 800 11px system-ui, sans-serif';
+      cx2.font = 'italic 800 12.5px "Barlow Condensed", system-ui, sans-serif';
       cx2.fillStyle = '#ffd447';
       cx2.fillText(cl, SAFE_L + 54, bot - 26, 98);
     }
@@ -3336,7 +3338,7 @@ function drawHUD() {
       roundChip(toss.x, toss.y, toss.w, toss.h, 12,
         free ? '#2fbf83' : active ? '#ffcb52' : '#2a4a76',
         free ? '#c9ffe4' : active ? '#ffe9b0' : '#4f74a5', 2.5, 4);
-      cx2.font = 'italic 900 16px system-ui, sans-serif';
+      cx2.font = 'italic 900 18.5px "Barlow Condensed", system-ui, sans-serif';
       cx2.fillStyle = active ? '#142742' : '#c7e4ff';
       cx2.fillText(free ? tr('hud.tossFree') : tr('hud.toss', { n: G.refuseLeft }), toss.x + toss.w / 2, bot - 36, 96);
     }
@@ -3374,11 +3376,11 @@ function drawChoice() {
     cx2.textAlign = 'center';
     cx2.save();
     cx2.lineJoin = 'round';
-    cx2.font = 'italic 900 18px system-ui, sans-serif';
+    cx2.font = 'italic 900 20.5px "Barlow Condensed", system-ui, sans-serif';
     cx2.strokeStyle = 'rgba(6,16,28,0.55)'; cx2.lineWidth = 4;
     cx2.strokeText(l1, q.x + q.w / 2, q.y + 22, q.w - 12);
     cx2.fillStyle = '#ffffff'; cx2.fillText(l1, q.x + q.w / 2, q.y + 22, q.w - 12);
-    cx2.font = '800 12px system-ui, sans-serif';
+    cx2.font = '800 14px "Barlow Condensed", system-ui, sans-serif';
     cx2.strokeText(l2, q.x + q.w / 2, q.y + 41, q.w - 12);
     cx2.fillStyle = 'rgba(255,255,255,0.95)'; cx2.fillText(l2, q.x + q.w / 2, q.y + 41, q.w - 12);
     cx2.restore();
@@ -3391,7 +3393,7 @@ function drawChoice() {
   /* name the countdown: no tap in 3 s delivers, and the rule now says so too */
   const secs = Math.max(1, Math.ceil(ROUTE.chooseT - r.t));
   const label = tr('choice.auto', { n: secs });
-  cx2.font = 'italic 800 10px system-ui, sans-serif';
+  cx2.font = 'italic 800 11.5px "Barlow Condensed", system-ui, sans-serif';
   const lw = textW(label);
   const lx = L.deliver.x + L.deliver.w / 2, ly = L.deliver.y + L.deliver.h + 10;
   roundChip(lx - lw / 2 - 8, ly - 8, lw + 16, 17, 8, '#142742', urgent ? '#ffd447' : 'rgba(233,255,241,0.45)', 1.5, 1);
@@ -3421,12 +3423,12 @@ function drawMultRing(x, y, R) {
     cx2.lineCap = 'butt';
   }
   cx2.textAlign = 'center'; cx2.textBaseline = 'middle';
-  cx2.font = 'italic 900 16px system-ui, sans-serif';
+  cx2.font = 'italic 900 18.5px "Barlow Condensed", system-ui, sans-serif';
   cx2.fillStyle = '#ffd447';
   cx2.fillText('×' + mult, 0, G.combo >= 2 ? -4 : 1);
   if (G.combo >= 2) {
     /* the count rides inside the ring — one element, not a second chip */
-    cx2.font = 'italic 900 9px system-ui, sans-serif';
+    cx2.font = 'italic 900 10.5px "Barlow Condensed", system-ui, sans-serif';
     cx2.fillStyle = 'rgba(255,255,255,0.9)';
     cx2.fillText(String(G.combo), 0, 11, R - 6);
   }
@@ -3458,7 +3460,7 @@ function drawRoute() {
     band(SAFE.high, maxF, 'rgba(255,106,94,0.25)');
     cx2.fillStyle = '#55edb0'; cx2.fillRect(gx + 2, yF(SAFE.high) - 1, gw - 4, 2);
   }
-  cx2.font = 'italic 800 10px system-ui, sans-serif';
+  cx2.font = 'italic 800 11.5px "Barlow Condensed", system-ui, sans-serif';
   cx2.textAlign = 'center';
   for (let t = 10; t <= maxF; t += 10) {
     const ty = yF(t);
@@ -3489,12 +3491,12 @@ function drawRoute() {
   cx2.fillRect(gx - 1, py - 3, 8, 7);
   cx2.fillStyle = 'rgba(255,255,255,0.7)';
   cx2.fillRect(gx + 1.5, py - 3, 2.5, 7);
-  cx2.font = 'italic 900 10px system-ui, sans-serif';
+  cx2.font = 'italic 900 11.5px "Barlow Condensed", system-ui, sans-serif';
   roundChip(gx - 2, gy + gh + 6, 46, 18, 7, '#142742', 'rgba(255,212,71,0.65)', 1.5, 1);
   cx2.fillStyle = '#ffd447';
   cx2.fillText(tr('hud.route'), gx + 20, gy + gh + 15, 40);
   if (G.passFlash > 0) {
-    cx2.font = 'italic 900 11px system-ui, sans-serif';
+    cx2.font = 'italic 900 12.5px "Barlow Condensed", system-ui, sans-serif';
     roundChip(gx - 3, gy - 24, 46, 20, 9, '#142742', '#ffd447', 2, 1);
     cx2.fillStyle = '#ffd447';
     cx2.fillText(tr('hud.pass'), gx + 20, gy - 14, 40);
@@ -3511,7 +3513,7 @@ function bannerYs(hasHint) {
  * the bike, clear of the claw's swing, the route gauge, the banners and the
  * STACK chip (bottom left); it waits while the deliver/continue buttons are up */
 const SEAL_COL = ['#ffd447', '#d98a4a', '#cfd8e6', '#ffd447'];
-const BADGE_FONT = 'italic 900 12px system-ui, sans-serif';
+const BADGE_FONT = 'italic 900 14px "Barlow Condensed", system-ui, sans-serif';
 function badgeToastRect(vw, textW) {
   // on the ride it sits above the TOSS button, never on it
   const h = 40, y = VH - SAFE_B - (G.route && G.route.phase === 'ride' ? 58 + 8 + h : 56), minX = SAFE_L + 114 + 10; // right of the STACK chip
@@ -3528,7 +3530,7 @@ function drawBadgeToast() {
   const top = b.tierTxt ? tr('badge.newTier', { tier: b.tierTxt }) : tr('badge.new');
   cx2.font = BADGE_FONT;
   const nameWidth = textW(b.name || b.txt);
-  cx2.font = 'italic 800 10px system-ui, sans-serif';
+  cx2.font = 'italic 800 11.5px "Barlow Condensed", system-ui, sans-serif';
   const L = badgeToastRect(VW, Math.max(nameWidth, textW(top)));
   cx2.font = BADGE_FONT;
   let txt = b.name || b.txt;
@@ -3541,10 +3543,10 @@ function drawBadgeToast() {
   cx2.beginPath(); cx2.arc(20, L.h / 2, 13, 0, TAU); cx2.fill();
   cx2.strokeStyle = '#081326'; cx2.lineWidth = 2; cx2.stroke();
   cx2.fillStyle = '#1a2233'; cx2.textAlign = 'center'; cx2.textBaseline = 'middle';
-  cx2.font = '900 14px system-ui, sans-serif';
+  cx2.font = '900 16px "Barlow Condensed", system-ui, sans-serif';
   cx2.fillText('★', 20, L.h / 2 + 1);
   cx2.textAlign = 'left';
-  cx2.font = 'italic 800 10px system-ui, sans-serif'; cx2.fillStyle = '#9fd4ff';
+  cx2.font = 'italic 800 11.5px "Barlow Condensed", system-ui, sans-serif'; cx2.fillStyle = '#9fd4ff';
   cx2.fillText(top, 40, 12, L.textMax);
   cx2.font = BADGE_FONT; cx2.fillStyle = '#ffffff';
   cx2.fillText(txt, 40, 27);
@@ -3565,7 +3567,7 @@ function drawBanners() {
     cx2.save();
     cx2.translate(VW / 2, y);
     cx2.scale(sc, sc);
-    cx2.font = 'italic 900 ' + size + 'px system-ui, sans-serif';
+    cx2.font = 'italic 900 ' + size * 1.15 + 'px "Barlow Condensed", system-ui, sans-serif';
     const w = Math.min(textW(b.txt), VW - SAFE_L - SAFE_R - 24);
     roundChip(-w / 2 - 11, -size * 0.85, w + 22, size * 1.65, 9, '#142742',
       loud ? b.col : 'rgba(255,255,255,0.22)', loud ? 2.5 : 1.5);
@@ -4145,6 +4147,14 @@ if (!R3D.ok) {
   note.textContent = tr('webgl.missing');
   const panel = titleOverlay.querySelector('.titleArt');
   if (panel) panel.appendChild(note);
+}
+/* text drawn before the game font arrived used the device's own: measure and paint it again */
+if (document.fonts && document.fonts.load) {
+  Promise.all(['italic 900', '800', '600'].map(w => document.fonts.load(w + ' 16px "Barlow Condensed"'))).then(() => {
+    textW.clear();
+    window.__invalidateHudLang();
+    if (R3D.refreshCheckpointSign) R3D.refreshCheckpointSign();
+  }).catch(() => { /* offline: the device font stays */ });
 }
 api.ready = true;
 requestAnimationFrame(frame);

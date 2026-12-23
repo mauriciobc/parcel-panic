@@ -464,6 +464,7 @@ window.R3D = (function () {
     draw(cv.getContext('2d'), w, h);
     t = texSRGB(new THREE.CanvasTexture(cv));
     t.anisotropy = 2;
+    t.userData = { draw };
     crateTexCache.set(key, t);
     return t;
   }
@@ -473,7 +474,7 @@ window.R3D = (function () {
       g.fillStyle = '#fbf7ee'; rr(g, 5, 5, 118, 54, 12); g.fill();
       g.strokeStyle = CRATE.ink; g.lineWidth = 7; rr(g, 5, 5, 118, 54, 12); g.stroke();
       g.fillStyle = 'rgba(36,22,12,0.12)'; g.fillRect(9, 44, 110, 10);
-      g.fillStyle = '#1d222b'; g.font = '900 45px system-ui, sans-serif';
+      g.fillStyle = '#1d222b'; g.font = '900 51.5px "Barlow Condensed", system-ui, sans-serif';
       g.textAlign = 'center'; g.textBaseline = 'middle';
       g.fillText('+' + val, 64, 34);
     });
@@ -515,7 +516,7 @@ window.R3D = (function () {
   /* "TNT": white glyphs, tinted by material colour (black, gently pulsing while live) */
   function tntTexture() {
     return cachedTex('tnt', 128, 64, (g) => {
-      g.fillStyle = '#ffffff'; g.font = '900 58px system-ui, sans-serif';
+      g.fillStyle = '#ffffff'; g.font = '900 66.5px "Barlow Condensed", system-ui, sans-serif';
       g.textAlign = 'center'; g.textBaseline = 'middle';
       g.fillText('TNT', 64, 34);
     });
@@ -1606,8 +1607,7 @@ window.R3D = (function () {
     return cachedTex('max12', 216, 88, drawMaxSign);
   }
   function drawMaxSign(g) {
-    g.clearRect(0, 0, 216, 88);
-    g.fillStyle = '#ffd447'; g.font = '900 46px system-ui, sans-serif';
+    g.fillStyle = '#ffd447'; g.font = '900 53px "Barlow Condensed", system-ui, sans-serif';
     g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillText('\u25bc ' + ((window.I18N && I18N.t) ? I18N.t('sign.max', { n: 12 }) : 'MAX 12'), 108, 46, 204);
   }
@@ -3058,17 +3058,22 @@ window.R3D = (function () {
     g.fillStyle = '#ffd447'; g.textAlign = 'center'; g.textBaseline = 'middle';
     const top = (window.I18N && I18N.t) ? I18N.t('sign.delivery') : 'DELIVERY';
     const bot = (window.I18N && I18N.t) ? I18N.t('sign.stop') : 'STOP';
-    g.font = '900 35px system-ui, sans-serif';
+    g.font = '900 40px "Barlow Condensed", system-ui, sans-serif';
     g.fillText(top, 128, 48, 220);
-    g.font = '900 42px system-ui, sans-serif';
+    g.font = '900 48.5px "Barlow Condensed", system-ui, sans-serif';
     g.fillText(bot, 128, 88, 220);
   }
+  /* repaint every texture with words on it: new language, or the font has arrived */
   function refreshCheckpointSign() {
     if (!checkpointCanvas) return;
     paintCheckpointSign(checkpointCanvas);
     if (checkpointTex) checkpointTex.needsUpdate = true;
-    const max = crateTexCache.get('max12');
-    if (max) { drawMaxSign(max.image.getContext('2d')); max.needsUpdate = true; }
+    for (const [key, t] of crateTexCache) {         // crate labels, TNT, MAX 12
+      if (!/^(label.*|tnt|max12)$/.test(key)) continue;
+      const g = t.image.getContext('2d');
+      g.clearRect(0, 0, t.image.width, t.image.height);
+      t.userData.draw(g); t.needsUpdate = true;
+    }
   }
   function buildCheckpoint() {
     checkpointG = new THREE.Group(); scene.add(checkpointG);
