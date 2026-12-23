@@ -20,6 +20,8 @@ I18N.register('en', {
   'title.help': 'HELP & SETTINGS',
   'title.tag': 'Deliver {b}3+ crates{/b} at each stop!',
   'title.start': 'START RIDE',
+  'title.hapticNote': 'No vibration? Turn on touch feedback in your phone\'s Sound & vibration settings.',
+  'title.hapticNoteOk': 'OK',
   'howto.tap': 'Tap',
   'howto.space': 'Space',
   'howto.drop': 'drop',

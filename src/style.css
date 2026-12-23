@@ -399,3 +399,12 @@ body.motion-off .sw input[type="checkbox"]::after { transition: none; }
   font: 700 12px system-ui, sans-serif; padding: 6px 10px; border-radius: 6px;
   border: 1px solid #9f9; background: #143; color: #dfd; touch-action: manipulation;
 }
+
+/* once per Android phone, under START: where to turn vibration on */
+.hapticnote {
+  display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 10px;
+  border-radius: 10px; background: rgba(8, 20, 38, 0.62); border: 2px solid rgba(24, 33, 58, 0.9);
+  font: 600 14px/1.25 "Barlow Condensed", system-ui, sans-serif; color: #dfeaff;
+}
+.hapticnote[hidden] { display: none; }
+.hapticnote .linkbtn { flex: 0 0 auto; }

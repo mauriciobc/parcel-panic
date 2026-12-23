@@ -20,6 +20,8 @@ I18N.register('pt-BR', {
   'title.help': 'AJUDA E AJUSTES',
   'title.tag': 'Entregue {b}3+ caixas{/b} em cada parada!',
   'title.start': 'COMEÇAR',
+  'title.hapticNote': 'Sem vibração? Ligue o retorno tátil em Som e vibração, nas configurações do celular.',
+  'title.hapticNoteOk': 'OK',
   'howto.tap': 'Toque',
   'howto.space': 'Espaço',
   'howto.drop': 'solta',
