@@ -476,7 +476,9 @@ const AUDIO = {
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
-      this.ctx = new AC();
+      /* a larger output buffer than 'interactive': on a busy phone the audio
+       * thread otherwise runs dry while WebGL renders, and the sound crackles */
+      try { this.ctx = new AC({ latencyHint: 'balanced' }); } catch (e) { this.ctx = new AC(); }
       /* master -> soft limiter -> output; category buses keep peaks in check */
       this.master = this.ctx.createGain();
       this.master.gain.value = this.muted ? 0 : SETTINGS.master;
@@ -572,9 +574,14 @@ const AUDIO = {
   engine(norm, running) {
     if (!this.ctx) return;
     const g = this.engineGain.gain, t = this.ctx.currentTime;
-    const target = running ? 0.028 + 0.05 * norm : 0;
+    const target = running ? 0.028 + 0.05 * norm : 0, freq = 46 + 80 * norm;
+    /* called every frame: send a new glide only ~12 times a second or on a
+     * real change, so the audio thread is not fed 120 automation events/s */
+    const e = this.engineLast || (this.engineLast = { t: -1, g: -1, f: -1 });
+    if (t - e.t < 0.08 && Math.abs(target - e.g) < 0.004 && Math.abs(freq - e.f) < 2) return;
+    e.t = t; e.g = target; e.f = freq;
     g.setTargetAtTime(target, t, 0.1);
-    this.engineOsc.frequency.setTargetAtTime(46 + 80 * norm, t, 0.1);
+    this.engineOsc.frequency.setTargetAtTime(freq, t, 0.1);
   },
   click() { this.tone('square', 900, 700, 0.06, 0.25); },
   whoosh() { this.noise(0.18, 0.12, 900); },
@@ -636,7 +643,7 @@ const TUNES = {
 };
 const MUSIC = {
   tune: TUNES.day, hiss: null,
-  started: false, gain: null, nextT: 0, step: 0,
+  started: false, gain: null, nextT: 0, step: 0, gainT: -1, gainV: -1, stalls: 0, dropped: 0,
   start() {
     if (!AUDIO.ctx || this.started) return;
     this.started = true;
@@ -649,7 +656,10 @@ const MUSIC = {
     if (!this.started || !AUDIO.ctx) return;
     const t = AUDIO.ctx.currentTime;
     const target = running ? 0.3 + 0.12 * intensity : 0.08;
-    this.gain.gain.setTargetAtTime(target, t, 0.5);
+    if (t - this.gainT > 0.1 || Math.abs(target - this.gainV) > 0.01) {
+      this.gain.gain.setTargetAtTime(target, t, 0.5);
+      this.gainT = t; this.gainV = target;
+    }
     if (AUDIO.ctx.state !== 'running') { this.nextT = t + 0.2; return; }
     const want = TUNES[(G.running && G.route && G.route.level) || 'day'];
     if (want.rain && !this.hiss) {                 // rain: a soft loop of filtered noise
@@ -662,6 +672,15 @@ const MUSIC = {
     if (this.step % 8 === 0) this.tune = want;     // changes on the bar
     const bpm = 106 + intensity * 34;
     const spb = 30 / bpm; // one eighth note
+    /* after a long frame the clock has passed notes not yet scheduled: drop
+     * them, keeping the beat, instead of starting them all at once (a burst
+     * of late kicks, hats and bass is heard as a crackle) */
+    if (this.nextT < t) {
+      this.stalls++;
+      let skip = 64;
+      while (this.nextT < t && skip-- > 0) { this.step = (this.step + 1) % 32; this.nextT += spb; this.dropped++; }
+      if (this.nextT < t) this.nextT = t + 0.05;
+    }
     let guard = 8;
     while (this.nextT < t + 0.3 && guard-- > 0) {
       this.schedule(this.step, this.nextT, intensity);

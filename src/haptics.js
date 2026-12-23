@@ -103,6 +103,17 @@
     /* 'sent' | 'blocked' | 'locked' | 'unsupported' | 'off' | '' — read by the
      * settings hint after the test buzz */
     lastResult: '',
+    /* the last calls, for the on-screen debug panel */
+    log: [],
+    note(kind, result) {
+      let act = 'n/a';
+      try {
+        const ua = root.navigator && root.navigator.userActivation;
+        if (ua) act = (ua.hasBeenActive ? 'had' : 'never') + (ua.isActive ? '+now' : '');
+      } catch (e) { /* ignore */ }
+      this.log.push({ t: now(), kind: kind, result: result, act: act });
+      if (this.log.length > 12) this.log.shift();
+    },
     strongUntil: -1e12,
     plays: 0,
     skipped: 0,
@@ -138,17 +149,18 @@
 
     play(kind) {
       try {
-        if (!this.enabled) { this.skipped++; this.lastResult = 'off'; return false; }
-        if (!gestureReady()) { this.skipped++; this.lastResult = 'locked'; return false; }
+        if (!this.enabled) { this.skipped++; this.lastResult = 'off'; this.note(kind, 'off'); return false; }
+        if (!gestureReady()) { this.skipped++; this.lastResult = 'locked'; this.note(kind, 'locked'); return false; }
         const input = PATTERNS[kind] || PATTERNS.ui;
         const t = now();
         const gap = GAP_MS[kind] || GAP_MS.default;
         const lastSame = this.lastAtByKind[kind];
         if (lastSame != null && (t - lastSame) < gap) {
           this.skipped++;
+          this.note(kind, 'skipped: too soon');
           return false;
         }
-        if (!STRONG[kind] && t < this.strongUntil) { this.skipped++; return false; }
+        if (!STRONG[kind] && t < this.strongUntil) { this.skipped++; this.note(kind, 'skipped: big one playing'); return false; }
         if (STRONG[kind]) this.strongUntil = t + input.reduce((a, b) => a + b, 0);
         this.lastKind = kind;
         this.lastAt = t;
@@ -161,6 +173,7 @@
         const sent = vibrateNow(input);
         if (sent !== null) {
           this.lastResult = sent ? 'sent' : 'blocked';
+          this.note(kind, this.lastResult + ' ' + JSON.stringify(input));
           return sent;
         }
         /* iOS Safari has no Vibration API: web-haptics ticks a hidden switch. */
@@ -169,12 +182,15 @@
           const p = h.trigger(input, { intensity: 1 });
           if (p && typeof p.then === 'function') p.catch(function () {});
           this.lastResult = 'sent';
+          this.note(kind, 'sent (ios switch)');
           return true;
         }
         this.lastResult = 'unsupported';
+        this.note(kind, 'unsupported');
         return false;
       } catch (e) {
         this.lastResult = 'blocked';
+        this.note(kind, 'error ' + (e && e.message));
         return false;
       }
     },
