@@ -24,7 +24,8 @@ html, body {
 #hudGlass {
   position: fixed; z-index: 0; display: none; pointer-events: none;
   box-sizing: border-box;
-  background: rgba(16, 32, 58, 0.56);
+  /* darker toward the customer and request rows: their text must read over snow and sky */
+  background: linear-gradient(rgba(16, 32, 58, 0.66), rgba(16, 32, 58, 0.82) 55%);
   -webkit-backdrop-filter: blur(10px) saturate(1.1);
   backdrop-filter: blur(10px) saturate(1.1);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
@@ -249,7 +250,12 @@ body.motion-off .sw input[type="checkbox"]::after { transition: none; }
   box-shadow: inset 0 2px #fff4bb, 0 3px #dc5519;
 }
 .langbtn:active { transform: translateY(2px); }
-.menuPanel .cta { position: sticky; bottom: 0; }
+.menuPanel .cta, #retryCta {
+  position: sticky; bottom: -10px; z-index: 1;
+  /* the last shadow is a slab of panel colour: no text peeks out below the button */
+  box-shadow: inset 0 3px #fff4bb, 0 4px #dc5519, 0 7px #18213a, 0 12px 0 4px #101d34;
+}
+.menuPanel .cta:active, #retryCta:active { box-shadow: inset 0 2px #fff4bb, 0 3px #18213a, 0 8px 0 4px #101d34; }
 .menuPanel .cta, #retryCta { display: block; width: 100%; }
 @keyframes popin {
   from { transform: scale(0.7); opacity: 0; }
@@ -367,3 +373,7 @@ body.motion-off .sw input[type="checkbox"]::after { transition: none; }
 .badge.got .seal, .badge.got .bname { color: #9fd4ff; }
 .badge.locked { opacity: 0.72; }
 .badge.locked .bname { color: #dfe6f2; }
+@media (max-height: 690px) { /* short phones: more of the result, less list */
+  .badges { max-height: 24vh; }
+  .bigscore { font-size: 52px; }
+}
