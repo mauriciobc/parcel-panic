@@ -33,7 +33,7 @@ window.R3D = (function () {
   const BASE_TGT = 690;        // screen y anchor for the ground under the rig
   const RIV_FH = 42;           // rival floor height at full scale
   const DISP = { n: -1, F: 0, S: 0, STarget: null, K: 0, sTop: 1, sLow: 1, hCut: 0,
-    spine: false, locked: false, gap: 110, head: 165, fallK: 0.6, carryX: 195, cap: null };
+    spine: false, locked: false, gap: 110, head: 165, fallK: 0.6, carryX: 195, cap: null, gapT: null };
   let inited = false, ok = false, degraded = 0;
   function viewW() { return SIM && SIM.view && SIM.view.VW ? SIM.view.VW : 390; }
   function viewH() { return SIM && SIM.view && SIM.view.VH ? SIM.view.VH : 844; }
@@ -329,6 +329,8 @@ window.R3D = (function () {
     if (si >= DISP.hCut && DISP.hCut < DISP.F) return DISP.sTop;
     return DISP.sLow;
   }
+  const GAP_MIN = 74;               // clear gap over a tower that fills the frame
+  const hoverGap = F => clamp(210 - F * 0.45, 80, 200); // wide, dramatic hover over a short one
   function updateDisp(dt) {
     const n = SIM.stack.length;
     const F = n * PH;
@@ -361,9 +363,10 @@ window.R3D = (function () {
       DISP.hCut = F - K;
       DISP.spine = false;
     }
-    /* hover gap: wide dramatic hover while the tower fits the frame, tight
-     * clear gap once compressed (keeps the top window at full scale) */
-    const gapT = DISP.S >= F - 1 ? clamp(210 - DISP.S * 0.45, 80, 200) : 74;
+    /* hover gap: decided by fitTower from the tower's final height, never from
+     * the height still easing toward it (that made the drone dip and spring
+     * back on every landing). Held under the stop bridge: tight. */
+    const gapT = DISP.cap != null && DISP.S < F - 1 ? GAP_MIN : DISP.gapT ?? hoverGap(F);
     DISP.gap += (gapT - DISP.gap) * (1 - Math.exp(-dt * 5));
     DISP.head = DISP.gap + 116; // drone origin +91, plus rotor guards
     DISP.fallK = (DISP.gap + 8) / 179;
@@ -4108,6 +4111,40 @@ window.R3D = (function () {
   let punchFov = 50;
   let fastFov = 0;             // eased 0..1 share of the speed-ramp FOV widening
   let pitchBias = 0;           // keeps the rig base pinned near y=688 at lock
+  /* screen y of a point at height h over the rig, seen by the settled camera at
+   * its farthest: no zoom punch, shake, drift or easing. The framing decisions
+   * use only this, so an effect on the live camera can never feed back into them */
+  function steadyY(S, x, h) {
+    const cy = clamp(172 + (STACK_BASE + S) * 0.05, 172, 225), d = DCAP * 1.02;
+    camera.position.set(43 - d * 0.14, cy, d * 0.94);
+    camera.lookAt(43, cy + (STACK_BASE + S) * 0.16 + 10 + pitchBias, 0);
+    camera.updateMatrixWorld(true);
+    V3.set(x, h, 0).project(camera);
+    return (1 - (V3.y + 1) / 2) * H / DS;
+  }
+  let fitKey = '';
+  const fitOut = { S: 0, gap: 0, base: 688 };
+  /* how tall the tower may be drawn and how high the drone hovers over it. The
+   * hover gives way first, down to GAP_MIN; only then is the tower compressed. */
+  function fitTower(F, topX, TOP) {
+    const key = [F, topX.toFixed(1), TOP, pitchBias.toFixed(1), H, DS].join('|');
+    if (key === fitKey) return fitOut;
+    fitKey = key;
+    const px = camera.position.x, py = camera.position.y, pz = camera.position.z, fov = camera.fov;
+    camera.fov = 50; camera.updateProjectionMatrix();
+    const fits = (S, gap) => steadyY(S, topX, STACK_BASE + S + gap + 116) >= TOP + 4;
+    const most = (lo, hi, ok) => { // the largest value that still fits
+      if (ok(hi)) return hi;
+      for (let i = 0; i < 12; i++) { const m = (lo + hi) / 2; if (ok(m)) lo = m; else hi = m; }
+      return lo;
+    };
+    if (fits(F, GAP_MIN)) { fitOut.S = F; fitOut.gap = most(GAP_MIN, hoverGap(F), g => fits(F, g)); }
+    else { fitOut.gap = GAP_MIN; fitOut.S = most(0, F, S => fits(S, GAP_MIN)); }
+    fitOut.base = steadyY(fitOut.S, 0, 0);
+    camera.position.set(px, py, pz); camera.fov = fov; camera.updateProjectionMatrix();
+    camera.lookAt(look);
+    return fitOut;
+  }
   function updateCamera(dt) {
     /* the stop close-up blends from the normal framing each frame: put the
      * normal pose back before it is solved again (no feedback through the lerp) */
@@ -4168,32 +4205,15 @@ window.R3D = (function () {
     /* punch: brief zoom-in on perfect landings */
     punchFov = motion ? 50 * (1 - SIM.zoomPunch * 0.5) : 50;
     if (Math.abs(camera.fov - punchFov) > 0.01) { camera.fov = punchFov; camera.updateProjectionMatrix(); }
-    /* compression controller: measure the cluster top at the solved camera.
-     * Overflow shrinks the displayed top (compression), slack grows it back
-     * toward the real tower top (identity) — the camera distance never does. */
-    camera.updateMatrixWorld(true);
-    rotSlope(V3.set(topX, topExt, 0)).project(camera);
-    const tyNow = ((1 - (V3.y + 1) / 2)) * H / DS;
-    rotSlope(V3.set(topX, topExt - 50, 0)).project(camera);
-    const tyLo = ((1 - (V3.y + 1) / 2)) * H / DS;
-    const pxPerUnit = Math.max(0.2, (tyLo - tyNow) / 50);
-    let st;
-    if (!DISP.locked || DISP.S >= n * PH - 0.01) {
-      st = n * PH;                                     // fits: keep identity
-    } else if (tyNow < TOP - 3) {
-      st = DISP.S - (TOP - tyNow) / pxPerUnit;     // overflow: compress
-    } else if (tyNow > TOP + 24) {
-      st = Math.min(n * PH, DISP.S + 26 / pxPerUnit);  // slack: relax a touch
-    } else st = DISP.S;
     /* the stop close-up moves the camera on purpose: hold the tower's
      * compression and the base pin while it plays */
     const closing = closeK > 0.02;
-    if (!closing) DISP.STarget = clamp(st, 0, Math.max(0, n * PH));
+    const fit = fitTower(n * PH, topX, TOP);
+    if (!closing) DISP.STarget = clamp(fit.S, 0, n * PH);
+    if (!closing) DISP.gapT = fit.gap;
     /* base pin: keep the rig base near y=688 at lock */
-    V3.set(0, 0, 0).project(camera);
-    const byNow = ((1 - (V3.y + 1) / 2)) * H / DS;
     if (closing) { /* hold pitchBias */ } else if (DISP.locked) {
-      if (Math.abs(byNow - 688) > 8) pitchBias += clamp((688 - byNow) * 0.05, -40, 40);
+      if (Math.abs(fit.base - 688) > 8) pitchBias += clamp((688 - fit.base) * 0.05, -40, 40);
     } else pitchBias *= Math.exp(-3 * dt);
     pitchBias = clamp(pitchBias, -520, 220);
     /* The key light and target rise with the camera once it climbs,

@@ -3869,7 +3869,7 @@ bindSetting('setMotion', 'change', v => { SETTINGS.motion = !!v; });
 bindSetting('setHaptics', 'change', v => {
   SETTINGS.haptics = !!v;
   syncHapticsSetting();
-  if (SETTINGS.haptics) { firstGesture(); buzz('ui'); }
+  if (SETTINGS.haptics) { firstGesture(); buzz('test'); } // a clear buzz: does this phone vibrate?
 });
 bindSetting('setMaster', 'input', v => AUDIO.setVolume('master', Number(v) / 100));
 bindSetting('setMusic', 'input', v => AUDIO.setVolume('music', Number(v) / 100));
