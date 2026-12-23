@@ -115,3 +115,20 @@ test('fullscreen toggle enters and exits, then updates the button state', () => 
   assert.equal(g.els.fullBtn.getAttribute('aria-pressed'), 'false');
   assert.equal(g.els.fullBtn.getAttribute('aria-label'), 'Enter fullscreen');
 });
+
+test('HUD type keeps a readable minimum in real px when a short screen shrinks the canvas', () => {
+  for (const [w, h] of [[390, 844], [390, 664], [320, 568]]) {
+    const g = makeGame({ seed: 5, width: w, height: h }), S = g.T.S;
+    assert.ok(g.T.hudPx(11.5, 11) * S >= 10.9, 'labels at ' + h);
+    assert.ok(g.T.hudPx(15, 13) * S >= 12.9, 'request row at ' + h);
+    assert.ok(g.T.hudPx(11.5, 13) * S >= 12.9, 'auto-deliver countdown at ' + h);
+  }
+  const g = makeGame({ seed: 5, width: 667, height: 300 });
+  assert.ok(g.T.hudPx(11, 11) <= 17, 'growth is capped where the boxes would burst');
+  assert.match(g.T.hudFont(15, 13), /^italic 900 /);
+  assert.match(g.T.labelFont(12.5, 11), /^800 /);
+});
+
+test('RIDE AGAIN stays in view while the run-over panel scrolls', () => {
+  assert.match(css, /#retryCta \{\s*position: sticky;/);
+});
