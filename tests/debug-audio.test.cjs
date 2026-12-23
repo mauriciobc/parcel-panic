@@ -61,14 +61,32 @@ test('after a long frame the music drops the missed notes instead of bursting th
   M.start();
   rec.ctx.currentTime = 0.1; M.tick(0.5, true);
   assert.equal(M.stalls, 0);
-  rec.ctx.currentTime = 2.5; // a 2-second stall on the main thread
+  rec.ctx.currentTime = 1.1; // a 0.6-second stall on the main thread
   rec.starts.length = 0;
   M.tick(0.5, true);
   assert.equal(M.stalls, 1);
   assert.ok(M.dropped > 0);
-  const late = rec.starts.filter(t => t < rec.ctx.currentTime - 1e-9);
+  let late = rec.starts.filter(t => t < rec.ctx.currentTime - 1e-9);
   assert.equal(late.length, 0, 'no note starts in the past: ' + late.length);
   assert.ok(rec.starts.length > 0, 'the groove carries on from now');
+
+  /* a pause (menu open, no ticks) also drops the gap, but is not a slow frame */
+  rec.ctx.currentTime = 9;
+  rec.starts.length = 0;
+  M.tick(0.5, true);
+  assert.equal(M.stalls, 1, 'a long gap is a pause, not counted as a stall');
+  late = rec.starts.filter(t => t < rec.ctx.currentTime - 1e-9);
+  assert.equal(late.length, 0, 'no burst on resume either');
+});
+
+test('a phone that dropped to low quality starts there next time', () => {
+  const R3D = fs.readFileSync(path.join(__dirname, '..', 'src', 'render3d.js'), 'utf8');
+  const init = R3D.slice(R3D.indexOf('  function init() {'), R3D.indexOf('    scene = new THREE.Scene();'));
+  assert.match(init, /rememberedLow\(\)[^\n]*lowMode = true[^\n]*shadowMap\.enabled = false/, 'init starts low, before any material compiles');
+  const auto = R3D.slice(R3D.indexOf('  function autoQuality() {'), R3D.indexOf('  /* ------------------------- rig animation'));
+  assert.match(auto, /lowMode = true; resize\(\); rememberLow\(true\)/, 'the downgrade is remembered');
+  const force = R3D.slice(R3D.indexOf('function forceQuality()'), R3D.indexOf('function streetReady()'));
+  assert.match(force, /rememberLow\(false\)/, 'forcing quality forgets it');
 });
 
 test('the debug panel reports vibration, raw buzz, audio and frames', () => {

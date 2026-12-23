@@ -60,7 +60,7 @@ I18N.register('en', {
   'set.motion': 'CAMERA MOTION',
   'set.haptics': 'HAPTICS',
   'set.debug': 'DEBUG',
-  'set.hapticsSent': 'Buzz sent. Felt nothing? Take the phone off silent: Chrome won\'t vibrate on silent. Also check vibration is on in the phone\'s settings.',
+  'set.hapticsSent': 'Buzz sent. Felt nothing? Take the phone off silent: Chrome won\'t vibrate on silent. Also turn on touch feedback (haptic feedback) in the phone\'s sound and vibration settings: many phones need it for any vibration.',
   'set.hapticsLocked': 'The browser blocked the buzz. Tap the screen once, then switch it off and on again.',
   'set.hapticsNone': 'This browser can\'t vibrate.',
   'set.volume': 'VOLUME',

@@ -1015,6 +1015,9 @@ window.R3D = (function () {
     ok = true;
     DPR3 = clamp(window.devicePixelRatio || 1, 1, 2);
     renderer.shadowMap.enabled = true;
+    /* a phone that dropped to low quality before starts there: no slow first
+     * seconds and no stall while every material recompiles mid-ride */
+    if (rememberedLow() && !window.__beauty) { lowMode = true; degraded = 1; renderer.shadowMap.enabled = false; }
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.shadowMap.autoUpdate = false; // refreshed every other frame in frame()
 
@@ -3317,6 +3320,13 @@ window.R3D = (function () {
   }
 
   let shadowFrame = 0;
+  const LOW_KEY = 'parcelpanic.lowgfx';
+  function rememberedLow() {
+    try { return window.localStorage && window.localStorage.getItem(LOW_KEY) === '1'; } catch (e) { return false; }
+  }
+  function rememberLow(on) {
+    try { if (on) window.localStorage.setItem(LOW_KEY, '1'); else window.localStorage.removeItem(LOW_KEY); } catch (e) { /* private mode */ }
+  }
   function autoQuality() {
     if (lowMode || degraded > 3 || window.__beauty) return;
     autoQuality.n = (autoQuality.n || 0) + 1;
@@ -3329,7 +3339,7 @@ window.R3D = (function () {
       if (fps < 45) {
         degraded++;
         if (degraded === 1) {
-          lowMode = true; resize();
+          lowMode = true; resize(); rememberLow(true);
           renderer.shadowMap.enabled = false;
           dirLight.castShadow = false;
           scene.traverse(o => { if (o.material) { const ms = Array.isArray(o.material) ? o.material : [o.material]; for (const m of ms) m.needsUpdate = true; } });
@@ -4392,7 +4402,7 @@ window.R3D = (function () {
   }
 
   function forceQuality() {
-    lowMode = false; degraded = 0;
+    lowMode = false; degraded = 0; rememberLow(false);
     if (renderer) {
       renderer.shadowMap.enabled = true;
       /* undo the auto-quality downgrade fully: the light casts again, materials recompile */

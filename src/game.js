@@ -676,7 +676,7 @@ const MUSIC = {
      * them, keeping the beat, instead of starting them all at once (a burst
      * of late kicks, hats and bass is heard as a crackle) */
     if (this.nextT < t) {
-      this.stalls++;
+      if (t - this.nextT < 1) this.stalls++; // a longer gap is a pause, not a slow frame
       let skip = 64;
       while (this.nextT < t && skip-- > 0) { this.step = (this.step + 1) % 32; this.nextT += spb; this.dropped++; }
       if (this.nextT < t) this.nextT = t + 0.05;
