@@ -4368,7 +4368,7 @@ window.R3D = (function () {
     if (!ok || !renderer) return { ok: false };
     return {
       ok: true, rev: THREE.REVISION,
-      dpr: renderer.getPixelRatio(), lowMode,
+      dpr: renderer.getPixelRatio(), lowMode, degraded, shadows: renderer.shadowMap.enabled,
       calls: renderer.info.render.calls, tris: renderer.info.render.triangles,
       fps: Math.round(SIM ? SIM.fps : 0),
       customHero,
