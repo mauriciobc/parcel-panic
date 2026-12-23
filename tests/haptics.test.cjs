@@ -65,7 +65,7 @@ function assertSolidPulse(kind, v) {
     assert.equal(typeof arr[i], 'number', kind + ' vibrate entries must be milliseconds');
     assert.ok(arr[i] >= 15, kind + ' has a sub-15 ms PWM fragment at [' + i + ']: ' + JSON.stringify(arr));
     if (i % 2 === 0) {
-      assert.ok(arr[i] >= 18 && arr[i] <= 80, kind + ' on-pulse must stay in the 18–80 ms solid range: ' + JSON.stringify(arr));
+      assert.ok(arr[i] >= 25 && arr[i] <= 120, kind + ' on-pulse must stay in the 25–120 ms range a phone motor can play: ' + JSON.stringify(arr));
     }
   }
 }
@@ -74,7 +74,7 @@ test('haptics module plays named presets and records the last kind', () => {
   const m = loadModule();
   assert.equal(m.H.play('land'), true);
   assert.equal(m.H.lastKind, 'land');
-  assert.deepEqual(vibrateArray(m.H.lastInput), [28]);
+  assert.deepEqual(vibrateArray(m.H.lastInput), [50]);
   assert.ok(m.vibes.length >= 1, 'vibrate should fire when the API exists');
   m.tick(80);
   assert.equal(m.H.play('perfect'), true);
@@ -87,18 +87,18 @@ test('haptics module plays named presets and records the last kind', () => {
 
 test('every pattern reaches navigator.vibrate as solid un-chopped pulses', () => {
   const expected = {
-    ui: [18],
-    drop: [22],
-    land: [28],
-    perfect: [22, 40, 38],
-    hole: [28],
-    holeBig: [45, 35, 35],
-    bird: [30, 35, 25],
-    success: [35, 45, 60],
-    error: [55, 40, 55, 40, 75],
-    gameover: [55, 40, 55, 40, 75],
-    collapse: [70, 35, 70],
-    blast: [70, 35, 70],
+    ui: [25],
+    drop: [35],
+    land: [50],
+    perfect: [35, 45, 70],
+    hole: [45],
+    holeBig: [65, 40, 50],
+    bird: [45, 40, 40],
+    success: [50, 50, 90],
+    error: [80, 50, 80, 50, 110],
+    gameover: [80, 50, 80, 50, 110],
+    collapse: [100, 40, 100],
+    blast: [120, 40, 100],
   };
 
   for (const withLib of [true, false]) {
@@ -108,6 +108,7 @@ test('every pattern reaches navigator.vibrate as solid un-chopped pulses', () =>
     for (const kind of kinds) {
       m.H.lastAtByKind = Object.create(null);
       m.H.plays = 0;
+      m.H.strongUntil = -1e12;
       m.vibes.length = 0;
       assert.equal(m.H.play(kind), true, kind + ' should play');
       assert.equal(m.vibes.length, 1, kind + ' should call navigator.vibrate once');
@@ -141,11 +142,11 @@ test('a UI tap never swallows the drop or land that follows it', () => {
   const m = loadModule();
   assert.equal(m.H.play('ui'), true);
   assert.equal(m.H.play('drop'), true, 'drop must fire right after a UI tap');
-  assert.deepEqual(vibrateArray(m.vibes.at(-1)), [22]);
+  assert.deepEqual(vibrateArray(m.vibes.at(-1)), [35]);
   m.tick(50);
   assert.equal(m.H.play('ui'), true);
   assert.equal(m.H.play('land'), true, 'land must fire right after a UI tap');
-  assert.deepEqual(vibrateArray(m.vibes.at(-1)), [28]);
+  assert.deepEqual(vibrateArray(m.vibes.at(-1)), [50]);
   m.tick(50);
   assert.equal(m.H.play('drop'), true, 'drop is not blocked by the earlier land');
   assert.equal(m.H.play('land'), true, 'land is not blocked by the earlier drop');
@@ -211,7 +212,7 @@ test('gameplay events fire distinct haptic kinds', () => {
   g.step(1 / 60, calm(g));
   assert.equal(H.lastKind, 'perfect');
 
-  g.advanceClock(100);
+  g.advanceClock(200); // PERFECT plays for 150 ms and a small bump waits for it
   g.T.hitHole({ big: false });
   assert.equal(H.lastKind, 'hole');
   g.advanceClock(100);
@@ -241,4 +242,14 @@ test('the Node harness stays quiet when vibration is missing', () => {
     g.T.hitHole({ big: true });
     g.T.gameOver('TEST');
   });
+});
+
+test('a small bump never cuts a big moment short, and works again once it ends', () => {
+  const m = loadModule();
+  assert.equal(m.H.play('perfect'), true);
+  m.tick(40);
+  assert.equal(m.H.play('hole'), false, 'a pothole must not replace PERFECT');
+  assert.equal(m.H.play('collapse'), true, 'another big moment may');
+  m.tick(300);
+  assert.equal(m.H.play('hole'), true);
 });

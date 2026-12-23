@@ -147,4 +147,20 @@ test('render3d: the close-up holds the tower compression and turns the GLB head 
   assert.ok(/clamp\(\(r\.since \|\| 0\) \/ 1\.2, 0, 1\)/.test(src), 'moves in over 1.2 s by the clock');
 });
 
+test('render3d: the drone never dips or springs back when a crate lands', () => {
+  const { loadR3D } = require('./render3d-harness.cjs');
+  for (const dts of [[1 / 60], [1 / 120, 1 / 60, 1 / 20, 1 / 60, 1 / 30]]) { // steady and uneven frames
+    const R = loadR3D();
+    R.setSim({ stack: [], t: 0, view: { VW: 390, VH: 844, S: 1 }, hudTop: 14 });
+    R.hoverTrace(12, 240, dts).forEach((h, i) => {
+      if (!i) return; // the first leg also settles the start pose
+      const from = h[0], to = h[h.length - 1];
+      const low = Math.min(...h), high = Math.max(...h), late = h.slice(-60);
+      assert.ok(low > Math.min(from, to) - 12, (i + 1) + ' crates: dips to ' + low + ' between ' + from + ' and ' + to);
+      assert.ok(high < Math.max(from, to) + 12, (i + 1) + ' crates: overshoots to ' + high);
+      assert.ok(Math.max(...late) - Math.min(...late) < 1, (i + 1) + ' crates: still moving at rest');
+    });
+  }
+});
+
 console.log(pass + ' passed');

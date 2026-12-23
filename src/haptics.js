@@ -10,27 +10,33 @@
  */
 'use strict';
 (function (root) {
+  /* Lengths: many Android motors need 30 ms or more to be felt at all in a
+   * hand that is busy playing, so only a UI tap goes below that. */
   const PATTERNS = {
-    ui: [18],
-    drop: [22],
-    land: [28],
-    perfect: [22, 40, 38],
-    wobble: [30],
-    miss: [40, 40, 40],
-    hole: [28],
-    holeBig: [45, 35, 35],
-    bird: [30, 35, 25],
-    perch: [18],
-    checkpoint: [25],
-    success: [35, 45, 60],
-    error: [55, 40, 55, 40, 75],
-    collapse: [70, 35, 70],
-    gameover: [55, 40, 55, 40, 75],
-    crack: [25],
-    blast: [70, 35, 70],
-    badge: [20, 50, 20],
-    fuse: [18, 30, 18],
+    ui: [25],
+    drop: [35],
+    land: [50],
+    perfect: [35, 45, 70],
+    wobble: [45],
+    miss: [50, 50, 50],
+    hole: [45],
+    holeBig: [65, 40, 50],
+    bird: [45, 40, 40],
+    perch: [30],
+    checkpoint: [40],
+    success: [50, 50, 90],
+    error: [80, 50, 80, 50, 110],
+    collapse: [100, 40, 100],
+    gameover: [80, 50, 80, 50, 110],
+    crack: [40],
+    blast: [120, 40, 100],
+    badge: [35, 50, 35],
+    fuse: [30, 35, 30],
+    test: [80, 60, 120],
   };
+  /* A new vibration replaces the one still playing. The big moments keep
+   * playing through the small ones (a bump, a crack, a tap). */
+  const STRONG = { perfect: 1, holeBig: 1, success: 1, error: 1, collapse: 1, gameover: 1, blast: 1, badge: 1, test: 1 };
 
   /* Minimum gap between pulses of the same kind, so a busy road never
    * turns into a continuous buzz. Other kinds never share this cooldown,
@@ -102,6 +108,7 @@
     lastAt: -1e12,
     lastAtByKind: Object.create(null),
     lastInput: null,
+    strongUntil: -1e12,
     plays: 0,
     skipped: 0,
     _engine: null,
@@ -126,6 +133,7 @@
     },
 
     cancel() {
+      this.strongUntil = -1e12;
       try { if (this._engine && this._engine.cancel) this._engine.cancel(); } catch (e) { /* ignore */ }
       if (!gestureReady()) return;
       try {
@@ -145,6 +153,8 @@
           this.skipped++;
           return false;
         }
+        if (!STRONG[kind] && t < this.strongUntil) { this.skipped++; return false; }
+        if (STRONG[kind]) this.strongUntil = t + input.reduce((a, b) => a + b, 0);
         this.lastKind = kind;
         this.lastAt = t;
         this.lastAtByKind[kind] = t;

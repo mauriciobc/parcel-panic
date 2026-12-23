@@ -99,6 +99,22 @@ function loadR3D() {
       return riderHead;
     },
     setSim(o) { SIM = o; },
+    /* drone hover height (tower top + gap), frame by frame, as crates land one by one */
+    hoverTrace(crates, frames, dts) {
+      if (!camera) camera = new THREE.PerspectiveCamera(50, W / H, 1, 5000);
+      SIM.stack = []; const out = [];
+      for (let n = 1; n <= crates; n++) {
+        SIM.stack.push({}); const leg = [];
+        for (let i = 0; i < frames; i++) {
+          updateDisp(dts[i % dts.length]);
+          const f = fitTower(DISP.F, 0, topTargetY());
+          DISP.STarget = f.S; DISP.gapT = f.gap;
+          leg.push(DISP.S + DISP.gap);
+        }
+        out.push(leg);
+      }
+      return out;
+    },
   };
   return {`;
   const at = r3.lastIndexOf('\n  return {');
