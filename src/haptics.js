@@ -19,6 +19,7 @@
     land: [50],
     perfect: [35, 45, 70],
     wobble: [45],
+    danger: [45],     // one crisp tick at the brink; the game re-arms below 0.6
     miss: [50, 50, 50],
     hole: [45],
     holeBig: [65, 40, 50],
@@ -43,7 +44,7 @@
    * turns into a continuous buzz. Other kinds never share this cooldown,
    * so a UI tap cannot swallow the drop or land that follows it. */
   const GAP_MS = {
-    ui: 40, drop: 45, land: 50, perfect: 50, wobble: 50, miss: 70,
+    ui: 40, drop: 45, land: 50, perfect: 50, wobble: 50, danger: 120, miss: 70,
     hole: 90, holeBig: 90, bird: 80, perch: 80, checkpoint: 50,
     crack: 60, blast: 80, badge: 80, fuse: 80, default: 45,
   };

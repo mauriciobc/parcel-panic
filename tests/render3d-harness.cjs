@@ -77,11 +77,14 @@ function loadR3D() {
       syncStack(1);
       return clumpShells.filter(s => s.visible);
     },
+    stackProbe() { return stackSlots.filter(s => s.g).map(s => ({ x: s.g.position.x, y: s.g.position.y, rot: s.g.rotation.z })); },
+    jointGaps() { return stackSlots.filter(s => s.g && s.g.userData.jointGap).map(s => ({ vis: s.g.userData.jointGap.visible, h: s.g.userData.jointGap.scale.y })); },
+    syncStack, updateDisp, tiltX, stackMapY, bendAt,
     sight(offset) {
       if (!droneG) buildDrone();
       DISP.carryX = PX + offset;
       syncTelegraph();
-      return { aimMarker, droneBeam, telePerf };
+      return { aimMarker, droneBeam, telePerf, teleGood };
     },
     DIST, MOODS, syncDistrict, districtAt,
     walkMaterial, syncRig, RIDER_SCARED, turnHead, syncCheckpoint,

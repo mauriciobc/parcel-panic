@@ -258,7 +258,8 @@ test('render3d tiltX gives the same x as the sim levelX (numeric)', () => {
   const body = src.slice(src.indexOf('function tiltX(i)'), src.indexOf('function clawX()', src.indexOf('function tiltX(i)')));
   const g = setup(9, 0);
   const PX = g.sandbox.VW !== undefined ? g.sandbox.VW / 2 - 14 : 176;
-  const tiltX = new Function('SIM', 'stackMapY', 'PH', body + '; return tiltX;')(g.G, g.sandbox.R3D.mapY, 50);
+  /* TERRAIN is the shared sim/render bend helper, so the extracted tiltX needs it too */
+  const tiltX = new Function('SIM', 'stackMapY', 'PH', 'TERRAIN', body + '; return tiltX;')(g.G, g.sandbox.R3D.mapY, 50, g.sandbox.TERRAIN);
   for (const a of [-0.25, -0.1, 0, 0.13, 0.28]) {
     g.G.angle = a;
     g.G.stack.forEach((c, k) => { c.offset = ((k * 7) % 13) - 6; });

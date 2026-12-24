@@ -468,9 +468,11 @@ function drawBunch2D(c, kx, ky) {
 }
 
 /* ============================== audio ============================== */
+const CREAK_FROM = 0.7; // share of the way to a fall where the tilt creak starts
 const AUDIO = {
-  ctx: null, master: null, limiter: null, sfxBus: null, musicBus: null, engineBus: null,
-  engineGain: null, engineOsc: null, muted: false, noiseBuf: null, voices: 0,
+  ctx: null, master: null, limiter: null, sfxBus: null, musicBus: null, musicFilter: null, engineBus: null,
+  engineGain: null, engineOsc: null, creakOsc: null, creakGain: null, creakFilter: null,
+  creakLfo: null, creakLfoG: null, muted: false, noiseBuf: null, voices: 0,
   init() {
     if (this.ctx) return;
     try {
@@ -488,7 +490,12 @@ const AUDIO = {
       this.limiter = comp;
       this.master.connect(comp); comp.connect(this.ctx.destination);
       this.sfxBus = this.ctx.createGain(); this.sfxBus.gain.value = SETTINGS.sfx; this.sfxBus.connect(this.master);
-      this.musicBus = this.ctx.createGain(); this.musicBus.gain.value = SETTINGS.music; this.musicBus.connect(this.master);
+      this.musicBus = this.ctx.createGain(); this.musicBus.gain.value = SETTINGS.music;
+      /* the danger muffle lives on the music path only: a lowpass that shuts
+       * down as the tower nears its fall angle and opens fast on recovery */
+      this.musicFilter = this.ctx.createBiquadFilter();
+      this.musicFilter.type = 'lowpass'; this.musicFilter.frequency.value = 14000;
+      this.musicBus.connect(this.musicFilter); this.musicFilter.connect(this.master);
       this.engineBus = this.ctx.createGain(); this.engineBus.gain.value = SETTINGS.sfx; this.engineBus.connect(this.master);
       // engine: saw + lowpass, gain driven per-frame
       const osc = this.ctx.createOscillator();
@@ -501,6 +508,19 @@ const AUDIO = {
       osc.connect(lp); lp.connect(g); g.connect(this.engineBus);
       osc.start(); lfo.start();
       this.engineOsc = osc; this.engineGain = g;
+      /* tilt creak (3.1): a stick-slip groan through a resonant bandpass, with
+       * a slow tremolo for the wood/cardboard strain. One persistent voice,
+       * glided ~12 times a second like the engine, starting at 50% danger. */
+      const co = this.ctx.createOscillator(); co.type = 'sawtooth'; co.frequency.value = 108;
+      const cf = this.ctx.createBiquadFilter(); cf.type = 'bandpass'; cf.frequency.value = 340; cf.Q.value = 6;
+      const cg = this.ctx.createGain(); cg.gain.value = 0;
+      const cl = this.ctx.createOscillator(); cl.type = 'triangle'; cl.frequency.value = 9;
+      const clg = this.ctx.createGain(); clg.gain.value = 0;
+      cl.connect(clg); clg.connect(cg.gain);
+      co.connect(cf); cf.connect(cg); cg.connect(this.sfxBus);
+      co.start(); cl.start();
+      this.creakOsc = co; this.creakFilter = cf; this.creakGain = cg;
+      this.creakLfo = cl; this.creakLfoG = clg;
       // echo bus for sparkle sounds
       const dl = this.ctx.createDelay(1); dl.delayTime.value = 0.16;
       const fb = this.ctx.createGain(); fb.gain.value = 0.3;
@@ -583,6 +603,40 @@ const AUDIO = {
     g.setTargetAtTime(target, t, 0.1);
     this.engineOsc.frequency.setTargetAtTime(freq, t, 0.1);
   },
+  /* danger 0..1+ = |angle| / fallAngle(top); the creak begins at 0.7 and
+   * rises in both pitch and volume until the crate slips at 1.0. From 0.5 it
+   * played 13-38% of a run in a bot sweep; from 0.7 it plays 3-19%, so it
+   * stays a warning instead of a background drone. */
+  creak(danger, running) {
+    if (!this.ctx || !this.creakGain) return;
+    const t = this.ctx.currentTime;
+    const from = CREAK_FROM;
+    const d = running && danger > from ? clamp((danger - from) / (1 - from), 0, 1) : 0;
+    const gain = d > 0 ? 0.018 + 0.115 * d * d : 0;
+    const freq = 108 + 210 * d, filt = 340 + 1150 * d;
+    const e = this.creakLast || (this.creakLast = { t: -1, g: -1, f: -1 });
+    if (t - e.t < 0.08 && Math.abs(gain - e.g) < 0.003 && Math.abs(freq - e.f) < 2) return;
+    e.t = t; e.g = gain; e.f = freq;
+    /* tau 0.04 s on release: the creak is gone within ~0.2 s of recovery */
+    this.creakGain.gain.setTargetAtTime(gain, t, d > 0 ? 0.05 : 0.04);
+    this.creakOsc.frequency.setTargetAtTime(freq, t, 0.05);
+    this.creakFilter.frequency.setTargetAtTime(filt, t, 0.05);
+    this.creakLfo.frequency.setTargetAtTime(8 + 10 * d, t, 0.06);
+    this.creakLfoG.gain.setTargetAtTime(gain * 0.22, t, 0.05);
+  },
+  /* muffle the music as danger rises; tau 0.045 s on release clears it well
+   * inside the half-second recovery window */
+  muffle(danger, running) {
+    if (!this.ctx || !this.musicFilter) return;
+    const t = this.ctx.currentTime;
+    const m = running ? clamp((danger - 0.5) / 0.5, 0, 1) : 0;
+    const hz = 14000 - 13100 * m;
+    const e = this.muffleLast || (this.muffleLast = { t: -1, hz: -1 });
+    if (t - e.t < 0.06 && Math.abs(hz - e.hz) < 60) return;
+    e.t = t; e.hz = hz;
+    this.musicFilter.frequency.setTargetAtTime(hz, t, m > (e.m || 0) ? 0.06 : 0.045);
+    e.m = m;
+  },
   click() { this.tone('square', 900, 700, 0.06, 0.25); },
   whoosh() { this.noise(0.18, 0.12, 900); },
   land(quality) { // 1 = perfect, 0 = sloppy
@@ -655,9 +709,14 @@ const MUSIC = {
   tick(intensity, running) {
     if (!this.started || !AUDIO.ctx) return;
     const t = AUDIO.ctx.currentTime;
-    const target = running ? 0.3 + 0.12 * intensity : 0.08;
+    const muff = clamp((G.danger - 0.5) / 0.5, 0, 1);
+    const target = running ? (0.3 + 0.12 * intensity) * (1 - 0.28 * muff) : 0.08;
     if (t - this.gainT > 0.1 || Math.abs(target - this.gainV) > 0.01) {
-      this.gain.gain.setTargetAtTime(target, t, 0.5);
+      /* outside danger keep the slow intensity glide; while muffled, dip and
+       * recover fast so the music clears within half a second */
+      const tau = (muff > 0 || (this.muff || 0) > 0 || Math.abs(this.gain.gain.value - target) > 0.005) ? 0.06 : 0.5;
+      this.gain.gain.setTargetAtTime(target, t, tau);
+      this.muff = muff;
       this.gainT = t; this.gainV = target;
     }
     if (AUDIO.ctx.state !== 'running') { this.nextT = t + 0.2; return; }
@@ -1008,7 +1067,7 @@ function springK(a, n, lean) {
   return a < 0.27 ? kc : a < 0.30 ? Math.min(0.45, kc) : 0;
 }
 function fallAngle(it) {
-  return it.type === 'balloon' ? THFALL * 0.85 : THFALL;
+  return TERRAIN.fallAngle(it && it.type, THFALL);
 }
 
 const G = {
@@ -1040,7 +1099,9 @@ const G = {
   hudTop: 14,              // design px where the top HUD starts (updated by resize)
   view: { VW: 390, VH: 844, S: 1, DPR: 1 }, // live design viewport for the renderer
   fallAngle: THFALL,
-  perfectRadius, goodRadius: GOOD_ACC * PARCEL_W / 2, supportRadius: PARCEL_W * 0.55,
+  danger: 0,               // |angle| / fallAngle(top): presentation only, never feeds physics
+  dangerArmed: true,       // one warning tick per approach to the brink
+  perfectRadius, goodRadius: GOOD_ACC * PARCEL_W / 2, supportRadius: PARCEL_W * 0.55, supportTol: PARCEL_W * 0.55,
   t: 0, fps: 60, milestone: 500,
   // v2: spectacle + escalation
   depth: 0, intensity: 0, zoomPunch: 0, drift: 0,
@@ -1076,13 +1137,14 @@ function popup(x, y, txt, col, size, raw, z, meta) {
   p.raw = !!raw; p.z = z === undefined ? 24 : z;
   p.tag = meta && meta.tag || '';
   p.n = meta && meta.n;
+  p.protect = !!(meta && meta.protect);
   G.lastPop = txt;
 }
 /* loss cues share one slot above the tower: a missed crate and a lost top
  * crate fire in the same breath, and two stacked labels block the trailer */
-function failPopup(x, y, txt, col, size) {
+function failPopup(x, y, txt, col, size, protect) {
   for (const p of POPS) if (p.on && p.tag === 'fail') p.on = false;
-  popup(x, y, txt, col, size, false, undefined, { tag: 'fail' });
+  popup(x, y, txt, col, size, false, undefined, { tag: 'fail', protect: !!protect });
 }
 
 /* Race and tutorial messages share the space below the bike. */
@@ -1267,6 +1329,8 @@ function resetRun() {
   G.stack = [{ type: 'standard', value: 10, offset: 0, frozen: false, squash: 0, bob: 0 }];
   G.debris.length = 0; G.camOff = 0; G.shakeT = 0; G.freezeClumps = 0; G.detachCd = 0;
   G.bumpKick = 0; G.bird = null; G.slope = 0;
+  G.danger = 0; G.dangerArmed = true;
+  AUDIO.creak(0, false); AUDIO.muffle(0, false);
   G.milestone = 500; G.refuseLeft = REFUSE_MAX; physAcc = 0;
   G.route = { stop: 0, rep: ROUTE.rep, legLen: 0, legLeft: 0, customer: '', phase: 'ride', t: 0,
     countI: 0, sum: 0, total: 0, failed: false, delivered: 0, carry: 0, carried: 0,
@@ -1329,6 +1393,8 @@ function gameOver(reason) {
   const prevBest = G.best;
   G.best = Math.max(prevBest, score);
   try { localStorage.setItem(STORE.best, String(G.best)); } catch (e) { /* private mode */ }
+  AUDIO.creak(0, false); AUDIO.muffle(0, false);
+  G.danger = 0; G.dangerArmed = true;
   AUDIO.gameover(); buzz('gameover');
   /* one cause line, one meta line — the four-clause run-on wrapped to two
    * centered lines exactly when the player needs to read what killed the run */
@@ -2047,14 +2113,34 @@ function levelDispH(i) {
   return (window.R3D && typeof R3D.mapY === 'function') ? R3D.mapY(h) : h;
 }
 /* screen x of the tower AXIS at level i as drawn, i.e. where a crate with
- * zero offset would sit (the whole tower rotates about the bed pivot, like
- * render3d syncStack). Aim, landing and marker use this. */
+ * zero offset would sit: the bed-pivot tilt plus the shared progressive bend
+ * (terrain.js:bend), identical to render3d syncStack/tiltX. Aim, landing,
+ * attach and the marker all use this, so drops stay honest. */
 function levelX(i) {
   let acc = 0;
   for (let k = 0; k < i && k < G.stack.length; k++) acc += G.stack[k].offset;
-  return VW / 2 - 14 + acc * Math.cos(G.angle) + levelDispH(i) * Math.sin(G.angle);
+  const top = G.stack[G.stack.length - 1];
+  const h = levelDispH(i);
+  const b = TERRAIN.bend(G.angle, G.omega, G.swingPhase, h, SETTINGS.motion,
+    TERRAIN.fallAngle(top && top.type, THFALL), levelDispH(G.stack.length));
+  return VW / 2 - 14 + (acc + b.x) * Math.cos(G.angle) + h * Math.sin(G.angle);
 }
 function aimX() { return levelX(G.stack.length); } // where the next crate must land
+/* horizontal slip of the top crate's hinge at the current danger (0 below
+ * 0.55 danger, linear to ~20 px at 0.88): it narrows the support tolerance so
+ * the telegraphed hinge is a real drop decision, not only a picture */
+function topSlip() {
+  const n = G.stack.length;
+  if (!n) return 0;
+  const top = G.stack[n - 1];
+  const th = levelDispH(n);
+  const b = TERRAIN.bend(G.angle, G.omega, G.swingPhase, th, SETTINGS.motion,
+    TERRAIN.fallAngle(top && top.type, THFALL), th);
+  return b.slipX || 0;
+}
+function supportTol() {
+  return Math.max(8, G.supportRadius - Math.abs(topSlip()));
+}
 /* screen x of crate i itself as drawn (axis + its own offset) */
 function crateX(i) { return levelX(i) + (G.stack[i] ? G.stack[i].offset : 0) * Math.cos(G.angle); }
 
@@ -2251,7 +2337,7 @@ function detachTop(reason) {
     // tipped off (lit or not): it goes off on the street; one thrown by a blast does not
     if (reason !== 'blast') {
       d.bomb = true;
-      failPopup(x, y - 26, tr('pop.lookOut'), '#ff8a6a', 18);
+      failPopup(x, y - 26, tr('pop.lookOut'), '#ff8a6a', 18, true);
     }
   } else if (top.type === 'balloon') {
     d.kind = 'float'; d.vy = -170; d.vx = sway * 30;
@@ -2551,6 +2637,23 @@ function safeBalance(h) {
   G.omega += gTorq * clamp(f, -SAFE.cap, SAFE.cap) * Math.sin(G.angle) * h;
 }
 
+/* danger you can feel without the meter (3.1-3.3): one ratio against the top
+ * crate's fall angle drives the creak, the single warning tick and the music
+ * muffle. Purely presentational — it never touches angle, omega or the stack. */
+const DANGER = { tick: 0.72, rearm: 0.6 };
+function updateDanger() {
+  const active = G.running && !G.over && !G.paused && G.stack.length > 0;
+  const d = active ? Math.abs(tiltRatio()) : 0;
+  G.danger = d;
+  G.supportTol = supportTol(); // one shared support boundary for sim + telegraph
+  if (d >= DANGER.tick && G.dangerArmed) {
+    G.dangerArmed = false;
+    buzz('danger');
+  } else if (d < DANGER.rearm) G.dangerArmed = true;
+  AUDIO.creak(d, active);
+  AUDIO.muffle(d, active);
+}
+
 function update(dt) {
   if (G.paused) { if (AUDIO.ctx) AUDIO.engine(0, false); return; }
   G.t += dt;
@@ -2669,6 +2772,7 @@ function update(dt) {
   updateRival(dt, G.stack.length);
   updateSkyLife(dt, G.depth);
   if (!MUSIC.started && AUDIO.ctx) MUSIC.start();
+  updateDanger();
   MUSIC.tick(G.intensity, G.running && !G.over);
 
   // debris
@@ -2690,7 +2794,7 @@ function update(dt) {
         /* support rule: a parcel whose center is past the edge of the one
          * below topples off instead of snapping onto the pile */
         const ax = aimX();
-        if (G.stack.length > 0 && Math.abs(d.x - ax) > G.supportRadius) {
+        if (G.stack.length > 0 && Math.abs(d.x - ax) > supportTol()) {
           const dir = Math.sign(d.x - ax) || 1;
           G.combo = 0; G.perfRun = 0;
           if (G.towerBadge) G.towerBadge.lost++;
@@ -2700,7 +2804,7 @@ function update(dt) {
           /* a missed explosive keeps falling and goes off on the street:
            * the blast knocks the top 2 crates off, the run goes on */
           const live = d.type === 'explosive' && !d.defused;
-          failPopup(d.x, ty - 26, live ? tr('pop.lookOut') : tr('pop.missed'), live ? '#ff8a6a' : '#ffb3ac', 18);
+          failPopup(d.x, ty - 26, live ? tr('pop.lookOut') : tr('pop.missed'), live ? '#ff8a6a' : '#ffb3ac', 18, live);
           d.kind = 'lost'; d.vx = dir * 130; d.vy = -90; d.vr = dir * rnd(2, 4);
           if (live) d.bomb = true;
         } else { attach(d); continue; }
@@ -2802,9 +2906,13 @@ function drawPopups() {
   // Resolve overlaps after projection: a tall tower compresses world space, not text.
   let floor = bannerYs(!!G.hint).feed - 18;
   const ceiling = REQ_Y + REQ_H + 5;
+  /* at the brink the miss/fail label would sit right over the bending stack:
+   * keep the tower clear while danger is above 0.6 */
+  const brink = G.running && !G.over && !G.paused && G.danger > 0.6;
   for (let i = 0; i < POPS.length; i++) {
     const p = POPS[(popIdx + POPS.length - 1 - i) % POPS.length];
     if (!p.on || p.hide) continue;
+    if (brink && p.tag === 'fail' && !p.protect) continue;
     const a = clamp(p.life / p.max, 0, 1);
     const age = p.max - p.life;
     const sc = age < 0.16 ? 0.5 + (age / 0.16) * 0.65 : 1.15 - Math.min(1, (age - 0.16) / 0.14) * 0.15;
@@ -3621,16 +3729,22 @@ function drawBanners() {
     cx2.restore();
     cx2.globalAlpha = 1;
   };
-  const B = bannerYs(!!G.hint);
   /* the choice buttons and the DELIVERED panel own their frames: the ARRIVING
    * feed would land on the buttons, a stale feed on the results panel */
   const ph = G.route && G.route.phase;
-  const feed = (ph === 'choose' || ph === 'done') ? null : G.feed;
+  /* at the brink (danger > 0.6) low-priority banners get out of the tower's
+   * way: no rival/checkpoint/level feeds or type hints over the stack. The TNT
+   * fuse pill and the lean lesson stay — they are the play, not chatter. */
+  const brink = G.running && !G.over && !G.paused && G.danger > 0.6;
+  const feed = (ph === 'choose' || ph === 'done' || brink) ? null : G.feed;
+  const urgent = G.hint && (G.hint.fuse || G.hint.lesson || G.hint.teach === 'birdtnt' || G.hint.teach === 'bird' || G.hint.teach === 'birdperch');
+  const hint = (brink && G.hint && !urgent) ? null : G.hint;
+  const B = bannerYs(!!hint);
   /* race / fail feeds stay a bit louder; teach hints quiet unless brand-new */
   const feedLoud = !!(feed && feed.highlight);
-  const hintLoud = !!(G.hint && G.hint.t > (G.hint.max || 3) - 0.8);
+  const hintLoud = !!(hint && hint.t > (hint.max || 3) - 0.8);
   banner(feed, B.feed, 16, feedLoud);
-  banner(G.hint, B.hint, 14, hintLoud);
+  banner(hint, B.hint, 14, hintLoud);
 }
 
 /* atmosphere tint + flash + vignette, above the world, under the HUD */
@@ -3800,8 +3914,10 @@ document.getElementById('overBadges').addEventListener('pointerdown', e => e.sto
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) pauseRide();
   if (!AUDIO.ctx) return;
-  if (document.hidden) AUDIO.ctx.suspend().catch(() => {});
-  else AUDIO.resume();
+  if (document.hidden) {
+    AUDIO.creak(0, false); AUDIO.muffle(0, false);
+    AUDIO.ctx.suspend().catch(() => {});
+  } else AUDIO.resume();
 });
 
 /* ------------------------- pause / help / settings ------------------------- */
@@ -3837,7 +3953,7 @@ function openMenu() {
   G.dropBuf = 0;
   menuOpen = true;
   if (G.running && !G.over) G.paused = true;
-  if (AUDIO.ctx) AUDIO.engine(0, false);
+  if (AUDIO.ctx) { AUDIO.engine(0, false); AUDIO.creak(0, false); AUDIO.muffle(0, false); }
   const t = document.getElementById('menuTitle');
   if (t) t.textContent = G.paused ? tr('menu.paused') : tr('menu.help');
   resumeBtn.textContent = G.paused ? tr('menu.resume') : tr('menu.back');
@@ -4035,6 +4151,7 @@ const api = {
       combo: G.combo,
       speed: +G.speed.toFixed(2),
       angle: +G.angle.toFixed(4),
+      danger: +G.danger.toFixed(3),
       stack: G.stack.map(s => ({ type: s.type, value: s.value, offset: +s.offset.toFixed(2), frozen: !!s.frozen, defused: !!s.defused, insulated: !!s.insulated, cracked: !!s.cracked, soaked: !!s.soaked, fuse: s.fuse > 0 ? +s.fuse.toFixed(2) : 0, airlift: !!s.airlift })),
       fuse: litTNT() ? +litTNT().fuse.toFixed(2) : null,
       soaked: G.stack.filter(s => s.soaked).length,

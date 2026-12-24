@@ -228,11 +228,17 @@ test('ice stays fitted when leaning, leaves gaps between groups and clears on de
   const opacity = blocks[0].userData.blk.material.opacity;
   assert.ok(h >= 100 && h < 110 && w > 50);
   sim.angle = 0.22; sim.t += 1;
-  for (const block of r.iceStack()) {
-    assert.strictEqual(block.rotation.z, -sim.angle);
-    assert.ok(Math.abs(block.scale.x - w) < 0.01 && Math.abs(block.scale.y - h) < 0.01);
-    assert.ok(Math.abs(block.position.x - block.position.y * Math.tan(sim.angle)) < 0.01);
+  const leaned = r.iceStack(), probe0 = r.stackProbe();
+  for (let bi = 0; bi < leaned.length; bi++) {
+    const block = leaned[bi];
+    const [lo, hi] = bi === 0 ? [0, 1] : [3, 4];
+    const meanRot = (probe0[lo].rot + probe0[hi].rot) / 2;
+    assert.ok(Math.abs(block.rotation.z - meanRot) < 1e-6, 'shell follows the crates it wraps');
   }
+  const lower = leaned[0];
+  assert.strictEqual(lower.rotation.z, -sim.angle);
+  assert.ok(Math.abs(lower.scale.x - w) < 0.01 && Math.abs(lower.scale.y - h) < 0.01);
+  assert.ok(Math.abs(lower.position.x - lower.position.y * Math.tan(sim.angle)) < 0.01);
   stack[2].frozen = true;
   assert.strictEqual(r.iceStack().length, 1);
   stack.length = 0;
@@ -240,10 +246,16 @@ test('ice stays fitted when leaning, leaves gaps between groups and clears on de
   sim.settings.motion = sim.settings.flash = true;
   stack.push(...[0, 1].map(() => item('icecream', { frozen: true, offset: 0, squash: 0 })));
   const [fresh] = r.iceStack();
-  assert.ok(fresh.scale.x > w && fresh.userData.blk.material.opacity > opacity);
+  const poppedX = fresh.scale.x;
+  assert.ok(poppedX > w && fresh.userData.blk.material.opacity > opacity);
+  /* under lean the shell follows the shared bend of the crates it wraps */
+  const probe = r.stackProbe();
+  const meanRot = (probe[0].rot + probe[1].rot) / 2;
+  assert.ok(Math.abs(fresh.rotation.z - meanRot) < 1e-6, 'shell bends with its crates');
+  assert.ok(Math.abs(fresh.rotation.z + sim.angle) > 0.005, 'not rigid at lean: ' + fresh.rotation.z);
   sim.t += 0.5;
   r.iceStack();
-  assert.strictEqual(fresh.scale.x, w);
+  assert.ok(fresh.scale.x < poppedX, 'the freeze pop settles');
   assert.strictEqual(fresh.userData.blk.material.opacity, opacity);
 });
 
