@@ -302,3 +302,23 @@ test('a small bump never cuts a big moment short, and works again once it ends',
   m.tick(300);
   assert.equal(m.H.play('hole'), true);
 });
+
+test('Android shows the touch-feedback note under START once per phone', () => {
+  const android = { userAgent: 'Mozilla/5.0 (Linux; Android 10; K) Chrome/159', language: 'en-US', languages: ['en-US'] };
+  const g = makeGame({ seed: 2, navigator: android });
+  assert.equal(g.els.hapticNote.hidden, false, 'shown on the title on Android');
+  assert.match(g.I18N.t('title.hapticNote'), /touch feedback/);
+  g.api.start();
+  assert.equal(g.els.hapticNote.hidden, true, 'starting a ride counts as seen');
+  assert.equal(g.store.get('parcelpanic.hapticNote'), '1');
+
+  const again = makeGame({ seed: 2, navigator: android, storage: { 'parcelpanic.hapticNote': '1' } });
+  assert.equal(again.els.hapticNote.hidden, true, 'it does not come back');
+
+  const ok = makeGame({ seed: 2, navigator: android });
+  ok.els.hapticNoteOk.dispatch('click', {});
+  assert.equal(ok.els.hapticNote.hidden, true, 'OK closes it');
+
+  const desktop = makeGame({ seed: 2 });
+  assert.equal(desktop.els.hapticNote.hidden, true, 'not on a non-Android browser');
+});

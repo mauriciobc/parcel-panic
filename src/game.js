@@ -159,7 +159,7 @@ const LEVELS = {
 const LEVEL_ORDER = ['bridge', 'fireworks', 'bank', 'ice'];
 function levelAt(stop) { return stop >= 4 && (stop - 4) % 3 === 0 ? LEVEL_ORDER[((stop - 4) / 3) % 4] : null; }
 /* localStorage keys (the game was called Tower Run before) */
-const STORE = { best: 'parcelpanic.best', seen: 'parcelpanic.seen', badges: 'parcelpanic.badges', settings: 'parcelpanic.settings' };
+const STORE = { best: 'parcelpanic.best', seen: 'parcelpanic.seen', badges: 'parcelpanic.badges', settings: 'parcelpanic.settings', hapticNote: 'parcelpanic.hapticNote' };
 /* user-facing accessibility, audio and motion preferences (persisted) */
 const SETTINGS = { shake: 1, flash: true, motion: true, haptics: true, master: 0.85, music: 0.75, sfx: 0.9, muted: false, lang: '' };
 function loadSettings() {
@@ -735,7 +735,7 @@ const MUSIC = {
      * them, keeping the beat, instead of starting them all at once (a burst
      * of late kicks, hats and bass is heard as a crackle) */
     if (this.nextT < t) {
-      this.stalls++;
+      if (t - this.nextT < 1) this.stalls++; // a longer gap is a pause, not a slow frame
       let skip = 64;
       while (this.nextT < t && skip-- > 0) { this.step = (this.step + 1) % 32; this.nextT += spb; this.dropped++; }
       if (this.nextT < t) this.nextT = t + 0.05;
@@ -1358,8 +1358,31 @@ function resetRival() {
     tenants: [{ ph: 0, col: '#f2b98c' }, { ph: 2.1, col: '#8fd07c' }, { ph: 4.2, col: '#7fc4ff' }],
   };
 }
+/* A web page cannot read or open the phone's touch-feedback setting, and many
+ * Android phones play no vibration at all without it, even when Chrome accepts
+ * the call. So the title says where it is, once per phone. */
+function hapticNoteEl() { return document.getElementById('hapticNote'); }
+function hapticNoteDone() {
+  const el = hapticNoteEl();
+  if (el) el.hidden = true;
+  try { localStorage.setItem(STORE.hapticNote, '1'); } catch (e) { /* private mode */ }
+}
+function initHapticNote() {
+  const el = hapticNoteEl();
+  if (!el) return;
+  let show = false;
+  try {
+    const nav = window.navigator || {};
+    show = SETTINGS.haptics && typeof nav.vibrate === 'function' && /Android/i.test(nav.userAgent || '') &&
+      localStorage.getItem(STORE.hapticNote) !== '1';
+  } catch (e) { show = false; }
+  el.hidden = !show;
+  const ok = document.getElementById('hapticNoteOk');
+  if (ok && ok.addEventListener) ok.addEventListener('click', () => { uiTap(); hapticNoteDone(); });
+}
 function startRun() {
   if (menuOpen) closeMenu();
+  { const el = hapticNoteEl(); if (el && !el.hidden) hapticNoteDone(); } // seen once: it does not come back
   keyLean = 0;
   cancelPointer();
   resetRun();
@@ -4212,6 +4235,7 @@ G.pool = POOL;
 G.world = { CARS, PEDS, MID_B, FAR_B, PLANE, BLIMP, SHOOTS, ASTS, UFO, STATION, SATS, clouds, birds };
 loadSettings();
 syncHapticsSetting();
+initHapticNote();
 AUDIO.muted = SETTINGS.muted;
 muteBtn.setAttribute('aria-pressed', String(AUDIO.muted));
 applySettingsUI();
