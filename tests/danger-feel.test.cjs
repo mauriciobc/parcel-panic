@@ -62,13 +62,15 @@ function pin(g, angle) {
 }
 const crate = t => ({ type: t || 'standard', value: 10, offset: 0, frozen: false, squash: 0, bob: 0 });
 
-test('3.1 tilt creak starts at 50% of the fall angle, rising in pitch and volume', () => {
+test('3.1 tilt creak starts at 70% of the fall angle, rising in pitch and volume', () => {
   const env = withAudio();
   const { g, rec, A } = env;
   g.api.start();
   stepA(env, 0.1, pin(g, 0.10));          // danger 0.33
-  assert.equal(A.creakGain.gain.value, 0, 'silent below 50%');
-  stepA(env, 0.3, pin(g, 0.16));          // danger 0.53
+  assert.equal(A.creakGain.gain.value, 0, 'silent at a third');
+  stepA(env, 0.3, pin(g, 0.20));          // danger 0.67
+  assert.ok(A.creakGain.gain.value < 0.001, 'still silent below 70%: ' + A.creakGain.gain.value);
+  stepA(env, 0.3, pin(g, 0.22));          // danger 0.73
   const low = { g: A.creakGain.gain.value, f: A.creakOsc.frequency.value, filt: A.creakFilter.frequency.value };
   assert.ok(low.g > 0.005 && low.g < 0.06, 'soft at the start: ' + low.g);
   stepA(env, 0.3, pin(g, 0.24));          // danger 0.80

@@ -468,6 +468,7 @@ function drawBunch2D(c, kx, ky) {
 }
 
 /* ============================== audio ============================== */
+const CREAK_FROM = 0.7; // share of the way to a fall where the tilt creak starts
 const AUDIO = {
   ctx: null, master: null, limiter: null, sfxBus: null, musicBus: null, musicFilter: null, engineBus: null,
   engineGain: null, engineOsc: null, creakOsc: null, creakGain: null, creakFilter: null,
@@ -602,12 +603,15 @@ const AUDIO = {
     g.setTargetAtTime(target, t, 0.1);
     this.engineOsc.frequency.setTargetAtTime(freq, t, 0.1);
   },
-  /* danger 0..1+ = |angle| / fallAngle(top); the creak begins at 0.5 and
-   * rises in both pitch and volume until the crate slips at 1.0 */
+  /* danger 0..1+ = |angle| / fallAngle(top); the creak begins at 0.7 and
+   * rises in both pitch and volume until the crate slips at 1.0. From 0.5 it
+   * played 13-38% of a run in a bot sweep; from 0.7 it plays 3-19%, so it
+   * stays a warning instead of a background drone. */
   creak(danger, running) {
     if (!this.ctx || !this.creakGain) return;
     const t = this.ctx.currentTime;
-    const d = running && danger > 0.5 ? clamp((danger - 0.5) / 0.5, 0, 1) : 0;
+    const from = CREAK_FROM;
+    const d = running && danger > from ? clamp((danger - from) / (1 - from), 0, 1) : 0;
     const gain = d > 0 ? 0.018 + 0.115 * d * d : 0;
     const freq = 108 + 210 * d, filt = 340 + 1150 * d;
     const e = this.creakLast || (this.creakLast = { t: -1, g: -1, f: -1 });

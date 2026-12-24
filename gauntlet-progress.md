@@ -1,7 +1,7 @@
 # Parcel Panic — Gauntlet Loop Progress
 
 **Loop prompt:** `gauntlet-loop.md`
-**Bar:** Tower Bloxx Deluxe (XBLA 2009) — footage and screenshots in `/home/mauriciobc/Documentos/Code/tower-runner/ref/deluxe/`, plus Symbian original (`ref/towerbloxx.jar`, `ref/frames/`) for the one-input stacking core.
+**Bar:** Tower Bloxx Deluxe (XBLA 2009) — footage and screenshots in `ref/deluxe/` (a local folder, kept outside this repo), plus Symbian original (`ref/towerbloxx.jar`, `ref/frames/`) for the one-input stacking core.
 **Measurable half:** `node tests/run.cjs` green; `improvement_plan.md` targets (first scare < 60 s, typical first run 3–5 min, 4/5 testers sense danger without the meter).
 **Concept contract:** `docs-brief.md` § CONCEPT CONTRACT (non-negotiable; checked before any verdict).
 
