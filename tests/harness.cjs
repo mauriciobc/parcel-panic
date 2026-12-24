@@ -25,7 +25,7 @@ const EXPORTS = [
   'resetRun', 'startRun', 'gameOver', 'api', 'THFALL', 'THHARD', 'PARCEL_W',
   'PARCEL_H', 'RACK_Y', 'POPS', 'POOL', 'spawnP', 'pointer', 'nextParcel', 'RIDER_MOOD', 'countStepAt', 'skipStop', 'AUDIO', 'MUSIC',
   'LEVELS', 'levelAt', 'hintFree', 'blastTop', 'burnout', 'pickType', 'PORTRAITS',
-  'LESSON', 'tierAt', 'tossRect', 'arrive', 'REQUEST_KINDS', 'SETTINGS', 'popup', 'failPopup', 'drawPopups', 'prepHazards', 'stepBalance', 'PHYS_DT', 'openMenu', 'closeMenu', 'syncSR', 'readSafeInsets', 'hudPx', 'hudFont', 'labelFont',
+  'LESSON', 'tierAt', 'tossRect', 'arrive', 'REQUEST_KINDS', 'SETTINGS', 'popup', 'failPopup', 'drawPopups', 'prepHazards', 'stepBalance', 'PHYS_DT', 'openMenu', 'closeMenu', 'syncSR', 'readSafeInsets', 'hudPx', 'hudFont', 'labelFont', 'DANGER', 'updateDanger', 'tiltRatio', 'topSlip', 'supportTol',
 ];
 
 function mulberry32(a) {

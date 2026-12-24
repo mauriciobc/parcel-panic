@@ -778,6 +778,12 @@ window.R3D = (function () {
     /* thin lid seam only (reads at near-level camera without wrapping every face) */
     const seam = at(box(k.lidW + 1.2, 1.1, 0.6, seamMatOf()), 0, k.lidY - C.lidH / 2 + 0.4, k.lidFront + 0.3);
     g.add(seam); g.userData.seam = seam;
+    /* per-joint strain cue (display-only): a dark gap shadow under upper
+     * crates that opens on the trailing side as the shared bend grows */
+    const jointGap = box(k.w * 0.86, 1, 0.6, mat('#1b1210', 't0.55'));
+    jointGap.position.set(0, -BOX_H / 2 - 0.6, k.front + 0.8);
+    jointGap.visible = false;
+    g.add(jointGap); g.userData.jointGap = jointGap;
     /* beige tape: over the lid, down the lid front and onto the body front */
     const tapeM = crateMat(C.tape);
     g.add(at(box(C.tapeW, 0.8, k.lidD + 0.6, tapeM), 0, k.top + 0.35, 0));
@@ -3373,6 +3379,7 @@ window.R3D = (function () {
   /* ------------------------ stack + straps ---------------------------- */
   function syncStack(dt) {
     const n = SIM.stack.length;
+    const topH = stackMapY((n + 0.5) * PH);
     const sm = 1 - Math.exp(-(dt || 0.016) * 11);
     let acc = 0;
     let flashAge = 0.35, flashSlot = null, flashItem = null;
@@ -3393,9 +3400,12 @@ window.R3D = (function () {
       slot.my += (mh - slot.my) * sm;
       if (slot.f === undefined) slot.f = localF(si);
       slot.f += (localF(si) - slot.f) * sm;
+      /* progressive bend: the same pure function game.js:levelX() uses, so
+       * the drawn crate centre matches the aim and the landing check */
+      const b = bendAt(mh, topH);
       const cb = Math.cos(SIM.angle), sb = Math.sin(SIM.angle);
-      const bx = acc * cb + slot.my * sb;
-      let by = slot.my * cb - acc * sb;
+      const bx = (acc + b.x) * cb + slot.my * sb;
+      let by = slot.my * cb - (acc + b.x) * sb;
       const g = slot.g;
       const sq = Math.min(0.6, item.squash);
       /* impact squash bulges the sides and sinks the crate onto its base */
@@ -3409,7 +3419,27 @@ window.R3D = (function () {
         if (age < flashAge) { flashAge = age; flashSlot = slot; flashItem = item; }
       }
       g.position.set(bx, by, 0);
-      g.rotation.z = -SIM.angle;
+      g.rotation.z = -(SIM.angle + b.rot);
+      /* per-joint seam/gap cue: the joint opens a dark wedge on the side the
+       * upper crate lifts away from, sized by the ACTUAL rotation delta between
+       * this crate and the one below it (so each joint opens with its own bend,
+       * the top hinge reads loudest). Purely display-only — crate centres, aim
+       * and landing are untouched. */
+      const jg = g.userData.jointGap;
+      if (jg) {
+        const prevMh = i >= 1 ? stackMapY((i - 0.5) * PH) : mh;
+        const delta = i >= 1 ? b.rot - bendAt(prevMh, topH).rot : 0;
+        const d = Math.abs(delta);
+        const show = i >= 1 && d > 0.004;
+        jg.visible = show;
+        if (show) {
+          const w = (PDIM[item.type] ? PDIM[item.type].w : 64) * 0.86;
+          const open = -Math.sign(delta); // upper crate lifts away on the opposite side
+          jg.scale.set(w, Math.max(0.8, w * Math.sin(d) * 0.9), 0.6);
+          jg.position.x = open * w * 0.26 * Math.min(1, d / 0.12);
+          jg.rotation.z = -delta * 0.6;
+        }
+      }
       const st = g.userData.state;
       if (st) {
         const high = i >= 8;
@@ -3435,10 +3465,11 @@ window.R3D = (function () {
         for (let k = 0; k <= lv && k < n; k++) acc += SIM.stack[k].offset;
         const h = lv === -1 ? 4 : Math.min(n - 1, lv + 0.5) * PH;
         const mh = stackMapY(h);
+        const b = bendAt(mh, topH);
         st.visible = true;
         st.scale.set(maxW + 2 + maxOff * 0.15, 1, 21);
-        st.position.set(acc * cb + mh * sb, STACK_BASE + mh * cb - acc * sb, 0);
-        st.rotation.z = -SIM.angle;
+        st.position.set((acc + b.x) * cb + mh * sb, STACK_BASE + mh * cb - (acc + b.x) * sb, 0);
+        st.rotation.z = -(SIM.angle + b.rot);
       };
       ring(strapA, -1);                       // cinched at the trailer bed
       if (n >= 3) ring(strapB, Math.min(n - 1, 4) - 0.5); else strapB.visible = false;
@@ -3454,7 +3485,7 @@ window.R3D = (function () {
       while (j + 1 < n && SIM.stack[j + 1].frozen) j++;
       const sh = clumpShell(si++), u = sh.userData;
       if (u.top !== SIM.stack[j]) { u.top = SIM.stack[j]; u.born = SIM.t; }
-      let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, hz = 0;
+      let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, hz = 0, rotSum = 0;
       for (let k = i; k <= j; k++) {
         const g = stackSlots[k].g, d = PDIM[SIM.stack[k].type];
         g.userData.frost.visible = false; // single-crate frost is for detached parcels
@@ -3463,6 +3494,7 @@ window.R3D = (function () {
         minX = Math.min(minX, x - hx); maxX = Math.max(maxX, x + hx);
         minY = Math.min(minY, y - hy); maxY = Math.max(maxY, y + hy);
         hz = Math.max(hz, (d.d / 2 + CRATE.lidOver) * g.scale.z);
+        rotSum += g.rotation.z;
       }
       const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
       const w = maxX - minX + 12, h = maxY - minY + 4;
@@ -3472,7 +3504,9 @@ window.R3D = (function () {
       u.blk.material.opacity = 0.13 + (SIM.settings.flash ? pop * 0.32 : 0);
       u.face.material.map = frostTexture(h / w);
       sh.scale.set(w * ps, h * ps, (hz * 2 + 6) * ps);
-      sh.rotation.z = -SIM.angle;
+      /* the shell hugs the flexing crates: its angle is the mean of the actual
+       * level rotations it wraps (shared bend + top hinge), never rigid */
+      sh.rotation.z = rotSum / (j - i + 1);
       sh.position.set(cx * c + cy * s, cy * c - cx * s, 0);
       i = j + 1;
     }
@@ -3488,11 +3522,15 @@ window.R3D = (function () {
     let acc = 0;
     for (let k = 0; k < n; k++) acc += SIM.stack[k].offset;
     const cos = Math.cos(SIM.angle);
-    const ty = STACK_BASE + stackMapY(n * PH) * cos - acc * Math.sin(SIM.angle) + 4;
-    const radius = SIM.perfectRadius(SIM.speed) * cos;
+    const bt = bendAt(stackMapY((n + 0.5) * PH), stackMapY((n + 0.5) * PH));
+    const ty = STACK_BASE + stackMapY(n * PH) * cos - (acc + bt.x) * Math.sin(SIM.angle) + 4;
+    /* one honest landing window: the same shrunk support tolerance the sim
+     * uses at the brink bounds the good/perf bars and the red miss cross */
+    const tol = Math.min(SIM.supportRadius, SIM.supportTol !== undefined ? SIM.supportTol : SIM.supportRadius);
+    const radius = Math.min(SIM.perfectRadius(SIM.speed), tol) * cos;
     const x = WX(DISP.carryX), error = Math.abs(x - ax);
     const centred = error < radius;
-    teleGood.scale.set(2 * SIM.goodRadius * cos, 5, 3); teleGood.position.set(ax, ty, 33);
+    teleGood.scale.set(2 * Math.min(SIM.goodRadius, tol) * cos, 5, 3); teleGood.position.set(ax, ty, 33);
     telePerf.scale.set(2 * radius, centred ? 8 : 6, 3); telePerf.position.set(ax, ty, 35);
     const tick = centred ? 11 : 7;
     tickA.scale.set(3, tick, 3); tickA.position.set(ax - radius, ty + 1, 37);
@@ -3501,7 +3539,7 @@ window.R3D = (function () {
     const h = Math.max(1, STACK_BASE + DISP.S + DISP.gap - 26 - ty);
     droneBeam.scale.set(centred ? 7 : 3, h, 2);
     droneBeam.position.set(x, ty + h / 2, 34);
-    const miss = error > SIM.supportRadius;
+    const miss = error > tol;
     droneBeam.material.color.setHex(centred ? 0x00ef92 : miss ? 0xff4137 : 0xffa51d);
     droneBeam.material.opacity = centred ? 0.92 : 0.75;
     aimMarker.position.set(x, ty + 16, 38);
@@ -3511,11 +3549,28 @@ window.R3D = (function () {
   }
 
   /* ------------------------------ drone ------------------------------- */
-  /* world x of level i's center as drawn by syncStack (same rotation) */
+  /* the shared progressive bend (terrain.js:bend), with the same inputs as
+   * game.js:levelX(): angle, omega, claw phase, displayed height, motion,
+   * the actual top crate's fall angle and the displayed tower top */
+  function topFall() {
+    const top = SIM.stack && SIM.stack[SIM.stack.length - 1];
+    return TERRAIN.fallAngle(top && top.type, SIM.fallAngle);
+  }
+  function bendAt(h, topH) {
+    return TERRAIN.bend(SIM.angle || 0, SIM.omega || 0, SIM.swingPhase || 0, h,
+      !SIM.settings || SIM.settings.motion !== false, topFall(), topH);
+  }
+  /* world x of level i's center as drawn by syncStack (same rotation + bend) */
   function tiltX(i) {
     let acc = 0;
     for (let k = 0; k < i && k < SIM.stack.length; k++) acc += SIM.stack[k].offset;
-    return acc * Math.cos(SIM.angle) + stackMapY((i + 0.5) * PH) * Math.sin(SIM.angle);
+    const mh = stackMapY((i + 0.5) * PH);
+    const th = stackMapY((SIM.stack.length + 0.5) * PH);
+    const top = SIM.stack && SIM.stack[SIM.stack.length - 1];
+    const fall = TERRAIN.fallAngle(top && top.type, SIM.fallAngle);
+    const b = TERRAIN.bend(SIM.angle || 0, SIM.omega || 0, SIM.swingPhase || 0, mh,
+      !SIM.settings || SIM.settings.motion !== false, fall, th);
+    return (acc + b.x) * Math.cos(SIM.angle) + mh * Math.sin(SIM.angle);
   }
   /* same amplitude as the sim claw (game.js clawX): the drawn crate is
    * exactly where the dropped crate starts its fall */
