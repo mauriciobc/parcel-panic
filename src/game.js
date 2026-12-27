@@ -594,7 +594,8 @@ const AUDIO = {
   engine(norm, running) {
     if (!this.ctx) return;
     const g = this.engineGain.gain, t = this.ctx.currentTime;
-    const target = running ? 0.028 + 0.05 * norm : 0, freq = 46 + 80 * norm;
+    const load = G.stack ? Math.min(G.stack.length, 24) / 24 : 0;
+    const target = running ? 0.028 + 0.05 * norm + load * 0.010 : 0, freq = 46 + 80 * norm - load * 5;
     /* called every frame: send a new glide only ~12 times a second or on a
      * real change, so the audio thread is not fed 120 automation events/s */
     const e = this.engineLast || (this.engineLast = { t: -1, g: -1, f: -1 });
@@ -640,8 +641,10 @@ const AUDIO = {
   click() { this.tone('square', 900, 700, 0.06, 0.25); },
   whoosh() { this.noise(0.18, 0.12, 900); },
   land(quality) { // 1 = perfect, 0 = sloppy
-    this.tone('sine', 120 - quality * 40, 55, 0.14, 0.5);
-    this.noise(0.07, 0.18, 500 + quality * 400);
+    const q = clamp(quality, 0, 1);
+    const j = rnd(0.96, 1.05); // each thud sits a hair off the last
+    this.tone('sine', (120 - q * 40) * j, 55 * j, 0.14, 0.42 + q * 0.14);
+    this.noise(0.07, 0.14 + q * 0.10, 500 + q * 400);
   },
   perfect(combo) {
     const lift = Math.pow(1.0595, Math.min(combo || 0, 10) * 2); // pitch climbs with the chain
@@ -876,6 +879,7 @@ function kickCap() {
 function hitHole(h) {
   G.bumpKick = h.big ? 1.5 : 1;
   buzz(h.big ? 'holeBig' : 'hole');
+  if (h.big) juiceHit(0.22, Math.random() < 0.5 ? -1 : 1, { noStop: true, noKick: true });
   if (!h.big) return;
   AUDIO.land(0.15);
   const x = VW / 2 - 14 - 41, y = 769 + G.camOff - 6;
@@ -1025,6 +1029,7 @@ function hitBird(b, n, u) {
     (0.10 + G.speed * 0.008) * (1 + Math.min(n, 20) * 0.02) * (1 + INSTAB.kick * u)) * b.dir;
   const room = clamp((0.24 - Math.abs(G.angle)) / 0.12, 0.25, 1);
   G.omega += kick * room;
+  juiceHit(clamp(0.28 + Math.abs(kick) * 0.25, 0.28, 0.62), b.dir);
   AUDIO.land(0.1); AUDIO.squawk(); buzz('bird');
   burst(x, y, 10, () => spawnP(x + rnd(-10, 10), y + rnd(-10, 10), rnd(-40, 90), rnd(-90, -10), rnd(0.9, 1.5), rnd(3, 5), Math.random() < 0.5 ? '#eef1f4' : '#9aa4b0', 60, 1, rnd(-4, 4)));
   if (it.type === 'fragile') crackCrate(it, crateX(i), y);
@@ -1088,7 +1093,8 @@ const G = {
   input: window.matchMedia?.('(pointer: coarse)').matches ? 'touch' : 'keys', // last real input: 'touch' | 'mouse' | 'keys'
   stack: [],             // {type,value,offset,frozen,squash,bob}
   debris: [],            // falling parcels
-  camOff: 0, shakeT: 0, shakeMag: 0,
+  camOff: 0, shakeT: 0, shakeMag: 0, shakeDir: 0,
+  hitStop: 0, landKick: 0,
   freezeClumps: 0, detachCd: 0,
   bumpKick: 0,
   bird: null,              // the bird crossing now (loop P4): { tc, level, dir, hit, crossed, frozen, perch, perched }
@@ -1114,6 +1120,14 @@ const G = {
 const POOL = [];
 for (let i = 0; i < 380; i++) POOL.push({ on: false, x: 0, y: 0, vx: 0, vy: 0, r: 0, vr: 0, life: 0, max: 1, size: 3, col: '#fff', grav: 0, shape: 0, z: 26 });
 let poolIdx = 0;
+/* TNT blasts: a short fireball the renderer plays at the crate that blew */
+const BOOMS = [];
+for (let i = 0; i < 4; i++) BOOMS.push({ on: false, x: 0, y: 0, t: 0, life: 0.62, seed: 0 });
+let boomIdx = 0;
+function spawnBoom(x, y) {
+  const b = BOOMS[boomIdx]; boomIdx = (boomIdx + 1) % BOOMS.length;
+  b.on = true; b.x = x; b.y = y; b.t = 0; b.life = vary(0.62, 0.06); b.seed = rnd(0, TAU);
+}
 function spawnP(x, y, vx, vy, life, size, col, grav, shape, vr, raw, z) {
   const p = POOL[poolIdx]; poolIdx = (poolIdx + 1) % POOL.length;
   p.on = true; p.x = x; p.y = y; p.vx = vx; p.vy = vy; p.life = life; p.max = life;
@@ -1145,6 +1159,33 @@ function popup(x, y, txt, col, size, raw, z, meta) {
 function failPopup(x, y, txt, col, size, protect) {
   for (const p of POPS) if (p.on && p.tag === 'fail') p.on = false;
   popup(x, y, txt, col, size, false, undefined, { tag: 'fail', protect: !!protect });
+}
+/* Presentation juice. Strength follows the impact; it never feeds angle,
+ * omega, aim, support or scoring. Timing, direction and size jitter a little
+ * so the same landing does not stamp the same frame twice. */
+function vary(v, spread) { return v * rnd(1 - spread, 1 + spread); }
+function juiceHit(strength, dir, opt) {
+  const s = clamp(strength, 0, 1);
+  const o = opt || {};
+  G.shakeT = Math.max(G.shakeT, vary(0.12 + s * 0.42, 0.08));
+  G.shakeMag = Math.max(G.shakeMag, vary(2.0 + s * 11.5, 0.10));
+  G.shakeDir = dir || 0;
+  if (!o.noKick) G.landKick = Math.max(G.landKick || 0, s);
+  if (!o.noStop && SETTINGS.motion) {
+    G.hitStop = Math.min(0.11, Math.max(G.hitStop || 0, vary(0.022 + s * 0.078, 0.10)));
+  }
+  if (SETTINGS.motion) G.zoomPunch = Math.max(G.zoomPunch, 0.016 + s * 0.050);
+}
+/* dust kicked sideways by the hit, amount and speed from the impact */
+function impactDust(x, y, dir, strength, col) {
+  const s = clamp(strength, 0.15, 1);
+  const n = 5 + Math.round(s * 10);
+  const side = dir || 1;
+  burst(x, y, n, () => spawnP(
+    x + side * rnd(2, 10 + s * 16), y + rnd(-4, 6),
+    side * rnd(28, 55 + s * 100), rnd(-36 - s * 50, -10),
+    vary(0.42 + s * 0.28, 0.12), rnd(2.2, 3.2 + s * 2.6), col || '#cbb89a', 220 + s * 80, 0, rnd(-5, 5)
+  ));
 }
 
 /* Race and tutorial messages share the space below the bike. */
@@ -1327,7 +1368,8 @@ function resetRun() {
   G.route = null;
   G.hold = nextParcel(); G.preview = nextParcel();
   G.stack = [{ type: 'standard', value: 10, offset: 0, frozen: false, squash: 0, bob: 0 }];
-  G.debris.length = 0; G.camOff = 0; G.shakeT = 0; G.freezeClumps = 0; G.detachCd = 0;
+  G.debris.length = 0; G.camOff = 0; G.shakeT = 0; G.shakeMag = 0; G.shakeDir = 0;
+  G.hitStop = 0; G.landKick = 0; G.freezeClumps = 0; G.detachCd = 0;
   G.bumpKick = 0; G.bird = null; G.slope = 0;
   G.danger = 0; G.dangerArmed = true;
   AUDIO.creak(0, false); AUDIO.muffle(0, false);
@@ -1346,6 +1388,7 @@ function resetRun() {
   G.flashT = 0; G.passFlash = 0; G.ringPulse = 0; G.scorePulse = 0;
   resetRival();
   for (const p of POOL) p.on = false;
+  for (const b of BOOMS) b.on = false;
   for (const p of POPS) p.on = false;
   hud.score = hud.speed = hud.stack = -1; hud.signKey = -3;
 }
@@ -2001,7 +2044,7 @@ function strikeBridge(r, dt) {
     const i = G.stack.length - 1, x = crateX(i), cy = y(i);
     if (!r.bridge.n) {
       popup(x, cy, tr('pop.bonk', { n: G.stack.length - max }), '#ff8a6a', 22);
-      G.shakeT = 0.35; G.shakeMag = 9;
+      juiceHit(0.72, -1);
       burst(x, cy, 12, () => spawnP(x + rnd(-24, 24), cy + rnd(-18, 18), rnd(-190, 40), rnd(-120, 30), rnd(0.4, 0.8), rnd(2.5, 5), '#d9a080', 260, 0, rnd(-6, 6)));
       AUDIO.land(0.1); buzz('collapse');
     }
@@ -2190,11 +2233,12 @@ function attach(d) {
     G.perfRun = (G.perfRun || 0) + 1; badgesOnPerfect(G.perfRun);
     item.offset *= 0.5; // auto-center assist
     pts = Math.round(item.value * COMBO.perfMul * prevMult);
-    popup(ax, ay - 34, tr('pop.perfect', { n: pts }), '#ffd447', 26, false, undefined, { tag: 'perfect', n: pts });
-    burst(ax, ay - 6, 12, () => spawnP(ax + rnd(-20, 20), ay + rnd(-14, 6), rnd(-130, 130), rnd(-190, -60), 0.6, rnd(2, 4), '#ffe98a', 120, 1, rnd(-8, 8)));
-    spawnP(ax, ay, 0, 0, 0.45, 22, '#ffe98a', 0, 3, 0); // shock ring
-    G.flashT = 0.14; G.flashCol = '#fff7d0';
-    G.zoomPunch = 0.04;
+    const heat = comboMult(G.combo);
+    popup(ax, ay - 34, tr('pop.perfect', { n: pts }), '#ffd447', 24 + heat * 2, false, undefined, { tag: 'perfect', n: pts });
+    burst(ax, ay - 6, 10 + heat * 3, () => spawnP(ax + rnd(-20 - heat * 2, 20 + heat * 2), ay + rnd(-14, 6), rnd(-130 - heat * 16, 130 + heat * 16), rnd(-190 - heat * 12, -60), vary(0.6, 0.1), rnd(2, 4), '#ffe98a', 120, 1, rnd(-8, 8)));
+    spawnP(ax, ay, 0, 0, vary(0.45, 0.08), 20 + heat * 3, '#ffe98a', 0, 3, 0); // shock ring
+    G.flashT = 0.12 + heat * 0.02; G.flashCol = '#fff7d0';
+    G.zoomPunch = Math.max(G.zoomPunch, 0.032 + heat * 0.008);
     AUDIO.perfect(G.combo); buzz('perfect');
   } else if (acc < GOOD_ACC) {
     // spec: points come from delivery; only perfect drops score on landing.
@@ -2217,7 +2261,10 @@ function attach(d) {
   }
   G.bonus += pts;
   if (pts > 0) G.scorePulse = 1;
-  G.shakeT = 0.16; G.shakeMag = 2 + acc * 6;
+  /* harder off-centre and faster hits land heavier; a perfect is a clean thud */
+  const impact = clamp(0.20 + acc * 0.55 + G.speed * 0.012, 0, 1) * (quality === 1 ? 0.78 : 1);
+  juiceHit(impact, Math.sign(off || 0));
+  impactDust(ax, ay + 18, Math.sign(off || (Math.random() < 0.5 ? -1 : 1)), impact);
   item.squash = 1; // squash anim from 1 down
   const newMult = comboMult(G.combo);
   if (newMult > prevMult) {
@@ -2330,7 +2377,8 @@ function detachTop(reason) {
   G.debris.push(d);
   G.combo = 0;
   G.omega = -Math.sign(G.angle || sway) * 0.4; // losing the top mass lets the stack swing back upright
-  G.shakeT = 0.3; G.shakeMag = 6;
+  juiceHit(clamp(0.42 + Math.abs(G.angle) * 0.6 + Math.abs(d.vx) * 0.0015, 0.42, 0.85), sway);
+  impactDust(x, y, sway, 0.55, '#d7c4a4');
   AUDIO.fall(); buzz('collapse');
 
   if (liveTNT(top)) {
@@ -2361,7 +2409,9 @@ function detachTop(reason) {
  * the top N crates fly off, the run continues (spec: base fix 2) */
 function blastFx(x, y) {
   AUDIO.boom(); buzz('blast');
-  G.shakeT = 0.5; G.shakeMag = 13;
+  juiceHit(1, Math.sign(x - VW / 2) || 1);
+  spawnBoom(x, y);
+  if (SETTINGS.flash) { G.flashT = Math.max(G.flashT, 0.12); G.flashCol = '#ffb070'; }
   burst(0, 0, 34, () => spawnP(x + rnd(-24, 24), y + rnd(-18, 6), rnd(-240, 240), rnd(-300, -20), rnd(0.5, 1.0), rnd(3, 6), ['#ff6a3e', '#ffd447', '#7a7a85', '#f04a3e'][(Math.random() * 4) | 0], 240, rnd(0, 1) | 0, rnd(-10, 10)));
   burst(0, 0, 10, () => spawnP(x, y, rnd(-70, 70), rnd(-50, 10), 1.1, rnd(8, 13), '#5a5a64', -40, 2, rnd(-3, 3)));
 }
@@ -2768,7 +2818,8 @@ function update(dt) {
     G.depth = lerp(G.depth, targetDepth, 1 - Math.exp(-1.5 * dt));
     if (window.__beauty) G.depth = Math.min(G.depth, 0.04);
   }
-  G.intensity = clamp(0.35 + norm * 0.45 + Math.min(G.combo, 6) * 0.07, 0, 1);
+  const fuseHeat = litTNT() ? 0.10 : 0;
+  G.intensity = clamp(0.35 + norm * 0.45 + Math.min(G.combo, 6) * 0.07 + G.danger * 0.14 + fuseHeat, 0, 1);
   updateRival(dt, G.stack.length);
   updateSkyLife(dt, G.depth);
   if (!MUSIC.started && AUDIO.ctx) MUSIC.start();
@@ -2784,8 +2835,23 @@ function update(dt) {
       if (d.y < -60) G.debris.splice(i, 1);
       continue;
     }
+    if (d.resting) {
+      d.restT -= dt;
+      d.vx *= Math.exp(-7 * dt);
+      d.vr *= Math.exp(-5 * dt);
+      d.x += d.vx * dt; d.rot += d.vr * dt;
+      d.y = groundY - 10;
+      if (d.restT <= 0) G.debris.splice(i, 1);
+      continue;
+    }
     d.vy += 1500 * dt;
     d.x += d.vx * dt; d.y += d.vy * dt; d.rot += d.vr * dt;
+    /* a falling crate sheds a short trail; speed of the trail follows the fall */
+    if (d.kind === 'falling' && SETTINGS.motion && ((G.t * 45) | 0) !== d.trailTick) {
+      d.trailTick = (G.t * 45) | 0;
+      const fall = clamp(Math.abs(d.vy) / 700, 0.3, 1);
+      spawnP(d.x + rnd(-4, 4), d.y + 10, rnd(-14, 14), rnd(10, 24 + fall * 30), vary(0.22 + fall * 0.12, 0.1), rnd(2.0, 2.6 + fall), '#fff4d2', 0, 0, 0);
+    }
     if (d.bomb) d.x = clamp(d.x, 24, VW - 24); // a missed live explosive always reaches the street
     else if (d.x < -90 || d.x > VW + 90) { G.debris.splice(i, 1); continue; }
     if (d.kind === 'falling') {
@@ -2799,7 +2865,8 @@ function update(dt) {
           G.combo = 0; G.perfRun = 0;
           if (G.towerBadge) G.towerBadge.lost++;
           G.omega += dir * 0.16;
-          G.shakeT = 0.22; G.shakeMag = 3;
+          juiceHit(0.34, dir);
+          impactDust(d.x, ty, dir, 0.4);
           AUDIO.fall(); buzz('miss');
           /* a missed explosive keeps falling and goes off on the street:
            * the blast knocks the top 2 crates off, the run goes on */
@@ -2826,8 +2893,29 @@ function update(dt) {
         burst(d.x, groundY - 8, 12, () => spawnP(d.x + rnd(-12, 12), groundY - 12, rnd(-160, 160), rnd(-220, -40), 0.6, rnd(2, 4), '#c9a0f5', 300, 0, rnd(-9, 9)));
         AUDIO.shatter();
       } else {
-        burst(d.x, groundY - 6, 6, () => spawnP(d.x + rnd(-14, 14), groundY - 10, rnd(-70, 70), rnd(-120, -30), 0.5, rnd(2, 4), '#b9a48a', 260, 0, 0));
-        AUDIO.land(0.1);
+        /* tumble: the crate keeps the speed it hit with, bounces, then settles */
+        const hit = Math.abs(d.vy);
+        const mass = d.type === 'balloon' ? 0.55 : d.type === 'safe' ? 1.25 : 1;
+        if (hit > 180 && (d.bounces || 0) < 2) {
+          d.y = groundY - 10;
+          d.vy = -hit * rnd(0.30, 0.40) / mass;
+          d.vx *= rnd(0.52, 0.70);
+          d.vr = (d.vr || 0) * 0.5 + d.vx * 0.012;
+          d.bounces = (d.bounces || 0) + 1;
+          impactDust(d.x, groundY - 8, Math.sign(d.vx || 1), clamp(hit / 900, 0.25, 1));
+          AUDIO.land(clamp(hit / 1400, 0.05, 0.45));
+          continue;
+        }
+        const slam = clamp(hit / 800, 0.2, 1);
+        burst(d.x, groundY - 6, 5 + Math.round(slam * 7), () => spawnP(d.x + rnd(-14, 14), groundY - 10, rnd(-70 - slam * 40, 70 + slam * 40), rnd(-120 - slam * 50, -30), vary(0.55, 0.1), rnd(2.4, 3.4 + slam * 2), '#b9a48a', 260, 0, 0));
+        AUDIO.land(0.08 + slam * 0.12);
+        juiceHit(0.16 + slam * 0.18, Math.sign(d.vx || 1), { noStop: slam < 0.55 });
+        d.resting = true;
+        d.restT = vary(0.58, 0.10);
+        d.y = groundY - 10;
+        d.vy = 0;
+        d.vx *= 0.25;
+        continue;
       }
       G.debris.splice(i, 1);
     }
@@ -2841,8 +2929,10 @@ function update(dt) {
     p.x += p.vx * dt; p.y += p.vy * dt; p.vy += p.grav * dt; p.r += p.vr * dt;
   }
   for (const p of POPS) { if (p.on) { p.life -= dt; if (p.life <= 0) p.on = false; } }
+  for (const b of BOOMS) { if (!b.on) continue; b.t += dt; if (b.t >= b.life) b.on = false; }
 
   if (G.shakeT > 0) G.shakeT -= dt;
+  if (G.landKick) G.landKick = Math.max(0, G.landKick - dt * 5.5);
   G.zoomPunch *= Math.exp(-4.5 * dt);
   G.ringPulse = Math.max(0, G.ringPulse - dt * 3);
   G.scorePulse = Math.max(0, G.scorePulse - dt * 4);
@@ -4209,6 +4299,7 @@ try {
 loadSeen();
 loadBadges();
 G.pool = POOL;
+G.booms = BOOMS;
 G.world = { CARS, PEDS, MID_B, FAR_B, PLANE, BLIMP, SHOOTS, ASTS, UFO, STATION, SATS, clouds, birds };
 loadSettings();
 syncHapticsSetting();
@@ -4288,7 +4379,13 @@ function frame(now) {
   fpsEma = fpsEma * 0.95 + (1 / Math.max(rawDt, 1e-4)) * 0.05;
   G.fps = fpsEma;
 
-  update(dt);
+  /* hit-stop freezes the sim for a few dozen ms; render still draws the held frame */
+  let simDt = dt;
+  if ((G.hitStop || 0) > 0 && !G.paused) {
+    G.hitStop = Math.max(0, G.hitStop - dt);
+    if (SETTINGS.motion) simDt = 0;
+  }
+  update(simDt);
 
   // render: WebGL 3D world + 2D HUD overlay
   R3D.frame(dt);
