@@ -3314,6 +3314,10 @@ window.R3D = (function () {
         '  c += texture2D(tDiffuse, vUv + vec2(amount * 2.0, 0.0)) * 0.08;',
         '  c += texture2D(tDiffuse, vUv - vec2(amount * 2.0, 0.0)) * 0.08;',
         '  gl_FragColor = c;',
+        /* the render target holds linear colour (r152): convert to the screen's
+         * sRGB like every other material, or the blurred street shows darker
+         * than the sharp rig the moment the blur starts */
+        '  #include <encodings_fragment>',
         '}',
       ].join('\n'),
       depthTest: false, depthWrite: false,

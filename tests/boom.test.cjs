@@ -39,3 +39,10 @@ test('a fuse burnout starts the same fireball on the TNT crate', () => {
 });
 
 console.log(pass + ' passed');
+
+test('the speed blur converts its linear render target to screen colour', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'render3d.js'), 'utf8');
+  const blur = src.slice(src.indexOf('function ensureBlur()'), src.indexOf('function markSharp('));
+  assert.match(blur, /new THREE\.ShaderMaterial/, 'a ShaderMaterial, which gets linearToOutputTexel from three');
+  assert.match(blur, /gl_FragColor = c;[\s\S]*#include <encodings_fragment>/, 'blurred street is encoded like the sharp rig drawn over it');
+});
