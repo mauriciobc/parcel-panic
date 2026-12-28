@@ -1060,6 +1060,9 @@ window.R3D = (function () {
     rim = new THREE.DirectionalLight(0x88b4ff, 0.32);
     rim.position.set(-180, 260, -420);
     scene.add(rim);
+    /* the speed blur draws the street on layer 0 and the rig sharp on layer 1 */
+    hemi.layers.enableAll(); dirLight.layers.enableAll(); rim.layers.enableAll();
+    dirLight.shadow.camera.layers.enableAll();
 
     buildWorld();
     buildRig();
@@ -1068,6 +1071,7 @@ window.R3D = (function () {
     buildCheckpoint();
     buildBridge();
     buildParticles();
+    buildBooms();
     slopeG = new THREE.Group(); scene.add(slopeG);
     for (const o of [rigRoot, stackRoot, strapA, strapB, strapF, teleGood, telePerf, tickA, tickB, aimMarker, droneG, droneBeam, hazBird]) {
       if (o) { scene.remove(o); slopeG.add(o); }
@@ -3287,6 +3291,81 @@ window.R3D = (function () {
     renderer.setSize(W, H, false);
     camera.aspect = W / H;
     camera.updateProjectionMatrix();
+    if (blurRT) { blurRT.dispose(); blurRT = null; }
+  }
+
+  /* Speed blur: one cheap horizontal pass, skipped on low quality, beauty
+   * captures and when the player turned camera motion off. */
+  let blurRT = null, blurScene = null, blurCam = null, blurQuad = null;
+  let sceneCalls = 0, sceneTris = 0;
+  function ensureBlur() {
+    if (blurQuad) return;
+    blurCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    blurScene = new THREE.Scene();
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { tDiffuse: { value: null }, amount: { value: 0 } },
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader: [
+        'uniform sampler2D tDiffuse; uniform float amount; varying vec2 vUv;',
+        'void main(){',
+        '  vec4 c = texture2D(tDiffuse, vUv) * 0.40;',
+        '  c += texture2D(tDiffuse, vUv + vec2(amount, 0.0)) * 0.22;',
+        '  c += texture2D(tDiffuse, vUv - vec2(amount, 0.0)) * 0.22;',
+        '  c += texture2D(tDiffuse, vUv + vec2(amount * 2.0, 0.0)) * 0.08;',
+        '  c += texture2D(tDiffuse, vUv - vec2(amount * 2.0, 0.0)) * 0.08;',
+        '  gl_FragColor = c;',
+        /* the render target holds linear colour (r152): convert to the screen's
+         * sRGB like every other material, or the blurred street shows darker
+         * than the sharp rig the moment the blur starts */
+        '  #include <encodings_fragment>',
+        '}',
+      ].join('\n'),
+      depthTest: false, depthWrite: false,
+    });
+    blurQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
+    blurScene.add(blurQuad);
+  }
+  function markSharp(obj) { if (obj) obj.traverse(o => o.layers.set(1)); }
+  function present() {
+    const motion = !(SIM.settings && SIM.settings.motion === false);
+    /* blur the street from the speed the ride actually uses; the tower stays sharp */
+    const amount = (motion && !lowMode && !window.__beauty) ? clamp(((SIM.speed || 0) - 3.2) / 10.8, 0, 1) * 0.014 : 0;
+    camera.layers.enableAll();
+    if (amount < 0.0011 || typeof THREE.WebGLRenderTarget !== 'function') {
+      renderer.setRenderTarget(null);
+      renderer.render(scene, camera);
+      sceneCalls = renderer.info.render.calls;
+      sceneTris = renderer.info.render.triangles;
+      return;
+    }
+    markSharp(slopeG);
+    markSharp(particles);
+    for (let i = 0; i < debrisPool.length; i++) markSharp(debrisPool[i] && debrisPool[i].g);
+    for (let i = 0; i < boomPool.length; i++) markSharp(boomPool[i].g);
+    ensureBlur();
+    const bw = Math.max(1, Math.floor(W * DPR3)), bh = Math.max(1, Math.floor(H * DPR3));
+    if (!blurRT || blurRT.width !== bw || blurRT.height !== bh) {
+      if (blurRT) blurRT.dispose();
+      blurRT = new THREE.WebGLRenderTarget(bw, bh, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+    }
+    camera.layers.set(0);
+    renderer.setRenderTarget(blurRT);
+    renderer.render(scene, camera);
+    sceneCalls = renderer.info.render.calls;
+    sceneTris = renderer.info.render.triangles;
+    blurQuad.material.uniforms.tDiffuse.value = blurRT.texture;
+    blurQuad.material.uniforms.amount.value = amount;
+    renderer.setRenderTarget(null);
+    renderer.render(blurScene, blurCam);
+    const bg = scene.background, clear = renderer.autoClear;
+    scene.background = null;
+    renderer.autoClear = false;
+    renderer.clear(false, true, false);
+    camera.layers.set(1);
+    renderer.render(scene, camera);
+    scene.background = bg;
+    renderer.autoClear = clear;
+    camera.layers.enableAll();
   }
 
   /* ============================ per-frame ============================= */
@@ -3308,13 +3387,14 @@ window.R3D = (function () {
     syncCheckpoint();
     syncBridge();
     syncDebris();
+    syncBooms();
     syncParticles();
     syncTelegraph();
     syncHoles();
     syncHazBird();
     updateEnvironment(dt);
     updateCamera(dt);
-    renderer.render(scene, camera);
+    present();
     autoQuality();
     if (renderer.shadowMap.enabled) {
       shadowFrame = (shadowFrame + 1) & 1;
@@ -3356,23 +3436,26 @@ window.R3D = (function () {
     for (const w of trailerWheels) w.rotation.z -= dDist / 16;
     /* suspension bob + road rumble */
     const bob = Math.sin(t * 11) * 1.3 + Math.sin(t * 23) * 0.5;
-    bikeBody.position.y = bob - (SIM.bumpKick || 0) * 3 - holeDip;
+    const kick = SIM.landKick || 0;
+    const spd = clamp(((SIM.speed || 0) - 6) / 8, 0, 1);
+    bikeBody.position.y = bob - (SIM.bumpKick || 0) * 3 - holeDip - kick * 3.4;
     bikeBody.rotation.z = -(lean * 0.15 + leanIn * 0.12);
     /* front steer wobble (procedural wheels only — GLB bike is a single mesh) */
     if (wheels[1]) wheels[1].rotation.y = Math.sin(t * 5) * 0.06;
-    /* rider counterbalance */
+    /* rider counterbalance, plus a small follow of the tower's spin */
     const rx = customHero ? HERO.riderPos[0] : 58;
     const ry = customHero ? HERO.riderPos[1] : 66;
-    riderG.rotation.z = -(lean * 0.32 + leanIn * 0.38);
+    riderG.rotation.z = -(lean * 0.32 + leanIn * 0.38) - (SIM.omega || 0) * 0.045;
     riderG.position.x = rx - leanIn * 3;
-    riderG.position.y = ry;
+    riderG.position.y = ry - kick * 2.2;
+    if (riderMixer) riderMixer.timeScale = 0.94 + spd * 0.14;
     if (riderMixer) riderMixer.update(dt || 0.016);
     turnHead(dt || 0.016);
     if (rider && !rider.custom) poseRider(rider, riderMood(SIM, rider.mood), dt || 0.016, t);
     /* trailer tilts with the stack; suspension compresses a touch under load
      * (capped so the bed never drops below the stack base) */
     trailerG.rotation.z = -(lean * 0.42);
-    trailerG.position.y = -Math.min(1.5, n * 0.2) + Math.sin(t * 11) * 0.5 - (SIM.bumpKick || 0) * 2.5;
+    trailerG.position.y = -Math.min(1.5, n * 0.2) + Math.sin(t * 11) * 0.5 - (SIM.bumpKick || 0) * 2.5 - kick * 2.0;
     trailerDeck.rotation.z = 0;
   }
 
@@ -3749,9 +3832,67 @@ window.R3D = (function () {
       } else s.g.position.set(WX(d.x), dispW(GROUND + SIM.camOff - d.y), 24);
       rotSlope(s.g.position);              // crates come off the tower in the rig's frame
       s.g.rotation.z = -d.rot + rigFit.a;
+      /* loose crates tumble on the other axes too, from the spin they already have */
+      if (d.kind === 'lost') {
+        s.g.rotation.x = Math.sin(d.rot * 1.15) * 0.42;
+        s.g.rotation.y = d.rot * 0.22;
+      } else { s.g.rotation.x = 0; s.g.rotation.y = 0; }
       if (d.kind === 'float') {
         s.g.rotation.z += Math.sin(SIM.t * 5) * 0.15;
         s.g.position.y += 14;
+      }
+    }
+  }
+
+  /* TNT fireball: core, fire, smoke and a shock ring, pooled with the sim */
+  const boomPool = [];
+  function buildBooms() {
+    for (let i = 0; i < 4; i++) {
+      const g = new THREE.Group();
+      const mat = (col, add) => new THREE.MeshBasicMaterial({
+        color: col, transparent: true, opacity: 0, depthWrite: false,
+        blending: add ? THREE.AdditiveBlending : THREE.NormalBlending,
+      });
+      const smoke = new THREE.Mesh(sphGeo, mat(0x4a4550, false));
+      const fire = new THREE.Mesh(sphGeo, mat(0xff6a2a, false));
+      const core = new THREE.Mesh(sphGeo, mat(0xfff4c8, true));
+      const ring = new THREE.Mesh(torusGeo, mat(0xffe08a, true));
+      smoke.renderOrder = 1; fire.renderOrder = 2; ring.renderOrder = 3; core.renderOrder = 4;
+      smoke.position.z = -6; ring.position.z = 4; core.position.z = 6;
+      g.add(smoke, fire, ring, core);
+      g.visible = false;
+      scene.add(g);
+      boomPool.push({ g, core, fire, smoke, ring });
+    }
+  }
+  function syncBooms() {
+    const list = SIM.booms || [];
+    const motion = !(SIM.settings && SIM.settings.motion === false);
+    const flash = !(SIM.settings && SIM.settings.flash === false);
+    for (let i = 0; i < boomPool.length; i++) {
+      const slot = boomPool[i], b = list[i];
+      if (!b || !b.on) { slot.g.visible = false; continue; }
+      const u = clamp(b.t / Math.max(0.05, b.life), 0, 1);
+      const fade = 1 - u;
+      const pop = motion ? ease(clamp(u / 0.18, 0, 1)) : 0.7;
+      const lick = Math.sin(b.seed) * 5;
+      slot.g.visible = true;
+      V2.set(WX(b.x), dispW(GROUND + SIM.camOff - b.y), 32);
+      rotSlope(V2);
+      slot.g.position.copy(V2);
+      slot.g.rotation.z = rigFit.a;
+      slot.core.scale.setScalar(14 + pop * 22);
+      slot.core.material.opacity = (u < 0.22 ? 1 : fade * fade) * 0.95;
+      slot.fire.scale.setScalar((26 + pop * 48 + lick) * (1 - u * 0.22));
+      slot.fire.material.opacity = fade * 0.82;
+      slot.smoke.position.y = motion ? 6 + u * 46 : 12;
+      slot.smoke.scale.setScalar(22 + (motion ? u : 0.4) * 70);
+      slot.smoke.material.opacity = clamp((u - 0.08) / 0.16, 0, 1) * fade * 0.5;
+      slot.ring.visible = motion && flash;
+      if (slot.ring.visible) {
+        const ru = clamp(u / 0.42, 0, 1);
+        slot.ring.scale.setScalar(18 + ease(ru) * 118);
+        slot.ring.material.opacity = (1 - ru) * 0.9;
       }
     }
   }
@@ -4217,7 +4358,7 @@ window.R3D = (function () {
     const topH = STACK_BASE + dTop;
     const cy = clamp(172 + topH * 0.05, 172, 225);
     const lookY = cy + topH * 0.16 + 10 + pitchBias;
-    const lx = 43 + drift;
+    const lx = 43 + drift + (motion ? (SIM.angle || 0) * 14 : 0);
     let lo = 620, hi = DCAP;
     /* cache the binary solve when the framing inputs are effectively unchanged */
     const solveKey = [n, topX.toFixed(1), topExt.toFixed(1), lookY.toFixed(1), lx.toFixed(1), H, DS, rigFit.a.toFixed(3), rigFit.y.toFixed(1)].join('|');
@@ -4250,7 +4391,7 @@ window.R3D = (function () {
     if (SIM.shakeT > 0 && motion && shakeK > 0) {
       /* summed sines: same feel every frame rate, no per-frame static noise */
       const m = SIM.shakeMag * clamp(SIM.shakeT / 0.3, 0, 1) * 2.2 * shakeK;
-      V1.x += (Math.sin(SIM.t * 71.3) + 0.5 * Math.sin(SIM.t * 113.7)) * 0.6 * m;
+      V1.x += (Math.sin(SIM.t * 71.3) + 0.5 * Math.sin(SIM.t * 113.7)) * 0.6 * m + (SIM.shakeDir || 0) * m * 0.28;
       V1.y += (Math.sin(SIM.t * 83.1 + 1.3) + 0.5 * Math.sin(SIM.t * 127.9)) * 0.35 * m;
     }
     camera.position.lerp(V1, 1 - Math.exp(-9 * dt));
@@ -4283,7 +4424,10 @@ window.R3D = (function () {
      * tower framing is always measured at the normal FOV. */
     const fastT = motion ? clamp(((SIM.rampP || 0) - 0.8) / 0.1, 0, 1) : 0;
     fastFov = lerp(fastFov, fastT, 1 - Math.exp(-3 * (dt || 0.016)));
-    if (fastFov > 0.002) { camera.fov = punchFov + 3 * fastFov; camera.updateProjectionMatrix(); }
+    /* wider view as the bike speeds up, measured after the tower fit so aim framing stays put */
+    const speedWiden = motion ? clamp(((SIM.speed || 3.2) - 3.2) / 10.8, 0, 1) * 5.0 : 0;
+    const wantFov = punchFov + 3 * fastFov + speedWiden;
+    if (Math.abs(camera.fov - wantFov) > 0.01) { camera.fov = wantFov; camera.updateProjectionMatrix(); }
     stopCamera(dt || 0.016);
     // on a slope the camera turns half of it: the ramp reads, the screen does not tilt fully
     if (motion && Math.abs(slopeVis()) > 1e-4) camera.rotateZ(slopeVis() * 0.5);
@@ -4424,7 +4568,7 @@ window.R3D = (function () {
     return {
       ok: true, rev: THREE.REVISION,
       dpr: renderer.getPixelRatio(), lowMode, degraded, shadows: renderer.shadowMap.enabled,
-      calls: renderer.info.render.calls, tris: renderer.info.render.triangles,
+      calls: sceneCalls || renderer.info.render.calls, tris: sceneTris || renderer.info.render.triangles,
       fps: Math.round(SIM ? SIM.fps : 0),
       customHero,
       dbg: {
