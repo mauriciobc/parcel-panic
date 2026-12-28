@@ -916,17 +916,24 @@ window.R3D = (function () {
    * the balloons round when the stack compression squashes the level */
   function animBunch(g, covered, dt, bob) {
     const B = g.userData.bunch, tgt = covered ? 1 : 0;
+    /* near a fall the balloons pull the tower back (game.js BALLOON): the bunch
+     * rises and leans away from the fall, so the strings stretch tight */
+    const want = SIM.settings && SIM.settings.motion === false ? 0 : (SIM.balloonPush || 0);
+    B.pull = (B.pull || 0) + (want - (B.pull || 0)) * Math.min(1, dt * 9);
+    B.pullDir = SIM.angle > 0.002 ? -1 : SIM.angle < -0.002 ? 1 : (B.pullDir || -1);
     poseBunch(g, B.spread + (tgt - B.spread) * Math.min(1, dt * 7), bob);
     B.group.scale.y = 1 / Math.max(0.2, g.scale.y);
   }
   /* 0 = top pose, 1 = spread beside the tower; bob lifts the whole bunch */
+  const BUNCH_PULL = { x: 22, y: 18 };
   function poseBunch(g, spread, bob) {
     const B = g.userData.bunch;
     if (!B) return;
     B.spread = spread;
+    const px = (B.pull || 0) * BUNCH_PULL.x * (B.pullDir || -1), py = (B.pull || 0) * BUNCH_PULL.y;
     for (let i = 0; i < B.balls.length; i++) {
       const a = BUNCH_TOP[i], c = BUNCH_SPREAD[i];
-      const x = lerp(a[0], c[0] - B.group.position.x, spread), y = lerp(a[1], c[1], spread) + bob, z = lerp(a[2], c[2], spread);
+      const x = lerp(a[0], c[0] - B.group.position.x, spread) + px, y = lerp(a[1], c[1], spread) + bob + py, z = lerp(a[2], c[2], spread);
       const r = CRATE.balloonR[i];
       B.balls[i].position.set(x, y, z);
       // string from the knot to the balloon's tied neck (just under it)

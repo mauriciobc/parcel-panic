@@ -184,7 +184,7 @@ const TEACH = {
   /* 25 characters max: the pill must clear the multiplier ring */
   fragile:   { txt: 'FRAGILE: CRACKS EASILY', col: '#e3b7ff' },
   icecream:  { txt: 'ICE CREAM: DROP ON A PAIR', col: '#b5f2ff' },
-  balloon:   { txt: 'BALLOON: LIGHTENS TOWER', col: '#a8f0a0' },
+  balloon:   { txt: 'BALLOON: HOLDS TOWER UP', col: '#a8f0a0' },
   explosive: { txt: 'TNT: COVER THE LIT FUSE', col: '#ff9a7a' },
   safe:      { txt: 'SAFES: KEEP THEM LOW!', col: '#ffd447' },
   tall:      { txt: 'TALLER = WOBBLIER: WAIT', col: '#ffd447' }, // loop 6b: shown once, near 12 crates
@@ -663,6 +663,8 @@ const AUDIO = {
   insulate() { this.tone('sine', 900, 1500, 0.16, 0.14, 0, true); },
   inertFall() { this.tone('sine', 700, 120, 0.4, 0.16); this.noise(0.2, 0.22, 3000, 0.35); this.tone('triangle', 1600, 700, 0.12, 0.1, 0.38); },
   pop() { this.tone('sine', 500, 900, 0.08, 0.2); },
+  /* balloons start pulling the tower back: an airy rising whoosh */
+  lift(n) { this.noise(0.22, 0.07 + 0.02 * n, 2600); this.tone('sine', 380, 720 + 60 * n, 0.26, 0.10, 0.02, true); },
   squawk() { this.tone('sawtooth', 1300, 900, 0.09, 0.12); this.tone('sawtooth', 1500, 1000, 0.1, 0.1, 0.11); },
   tally(i, n) { // delivery count: pitch climbs up to two octaves by the last crate
     const f = 520 * Math.pow(1.0595, n > 1 ? (i / (n - 1)) * 24 : 0);
@@ -1100,6 +1102,7 @@ const G = {
   view: { VW: 390, VH: 844, S: 1, DPR: 1 }, // live design viewport for the renderer
   fallAngle: THFALL,
   danger: 0,               // |angle| / fallAngle(top): presentation only, never feeds physics
+  balloonPush: 0,          // 0..1 the balloons' pull back near a fall (presentation, from updateDanger)
   dangerArmed: true,       // one warning tick per approach to the brink
   perfectRadius, goodRadius: GOOD_ACC * PARCEL_W / 2, supportRadius: PARCEL_W * 0.55, supportTol: PARCEL_W * 0.55,
   t: 0, fps: 60, milestone: 500,
@@ -2549,13 +2552,26 @@ function prepHazards() {
   while (rr.passed.length && (rr.passed.length > 3 || pos - rr.passed[0].at > 40)) rr.passed.shift();
   updateBird(rr, n, u);
 }
+/* balloon crates hold the tower up (owner, Dec 28: "Both"): each one takes
+ * BALLOON.lift off the tipping pull all the time, and near a fall (from
+ * pushFrom of the top crate's fall angle, full at pushFull) every balloon in
+ * the tower, up to `max`, cancels `push` of what is left of the tipping
+ * pull. Three cancel under half of it, so the push never replaces the lean:
+ * it buys time at the brink. */
+const BALLOON = { lift: 0.10, liftMax: 0.5, push: 0.15, pushFrom: 0.6, pushFull: 0.9, max: 3 };
+/* 0..max: how hard the balloons pull back now, in balloons' worth */
+function balloonPush(balloons, absAngle) {
+  if (!balloons || !G.stack.length) return 0;
+  const d = absAngle / fallAngle(G.stack[G.stack.length - 1]);
+  return Math.min(balloons, BALLOON.max) * clamp((d - BALLOON.pushFrom) / (BALLOON.pushFull - BALLOON.pushFrom), 0, 1);
+}
 function stepBalance(h) {
   if (G.lesson.on) { stepLesson(h); return; }
   const n = G.stack.length, u = instability(n);
   // gravity torque, shifted by placement imbalance (bias): sloppy stacking tips the equilibrium
   let gTorq = 1.5 + Math.min(n, 10) * 0.07 + INSTAB.torque * u;
   const balloons = G.stack.reduce((a, s) => a + (s.type === 'balloon' ? 1 : 0), 0);
-  gTorq *= Math.max(0.5, 1 - 0.1 * balloons);
+  gTorq *= Math.max(1 - BALLOON.liftMax, 1 - BALLOON.lift * balloons);
   let mean = 0;
   const L = Math.min(4, n);
   for (let i = n - L; i < n; i++) mean += G.stack[i].offset;
@@ -2587,6 +2603,8 @@ function stepBalance(h) {
   }
   G.omega += (gTorq * (Math.sin(G.angle) - Math.sin(bias)) - leanT - damp * G.omega) * h;
   G.omega += -G.angle * k * h;
+  // near a fall each balloon cancels BALLOON.push of the tipping pull: a slower fall, never a hold
+  G.omega -= Math.sign(G.angle) * balloonPush(balloons, a) * BALLOON.push * gTorq * Math.abs(Math.sin(G.angle)) * h;
   const rr = G.route;
   if (rr.phase !== 'ride') {
     G.omega *= Math.exp(-6 * h); G.angle *= Math.exp(-3 * h);
@@ -2652,6 +2670,13 @@ function updateDanger() {
   } else if (d < DANGER.rearm) G.dangerArmed = true;
   AUDIO.creak(d, active);
   AUDIO.muffle(d, active);
+  /* the balloons' pull, 0..1, for the 3D bunch (strings go tight, the bunch
+   * leans away from the fall) and a soft whoosh once per approach */
+  const nb = active ? Math.min(BALLOON.max, G.stack.reduce((a, s) => a + (s.type === 'balloon' ? 1 : 0), 0)) : 0;
+  const pull = nb ? balloonPush(nb, Math.abs(G.angle)) / BALLOON.max : 0;
+  G.balloonPush = pull;
+  if (pull > 0 && G.balloonArmed !== false) { G.balloonArmed = false; AUDIO.lift(nb); }
+  else if (pull <= 0 && d < BALLOON.pushFrom - 0.1) G.balloonArmed = true;
 }
 
 function update(dt) {

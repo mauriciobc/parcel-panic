@@ -43,8 +43,10 @@
     from: 0.30, hScale: 190, angleK: 1.28, omegaK: 0.35, swayK: 0.12, cap: 0.62,
     tipFrom: 0.55, tipCap: 0.88, tipX: 20, tipRot: 0.22, tipBand: 100, tipRamp: 20,
   };
-  /* balloon tops fall at 85% of the base angle; the danger ratio must match */
-  function fallAngle(type, base) { return type === 'balloon' ? (base || 0.30) * 0.85 : (base || 0.30); }
+  /* every top crate falls at the same angle (a balloon on top used to fall at
+   * 85% of it; the owner dropped that on Dec 28: balloons hold the tower up).
+   * Kept as a function of the type so the sim and the renderer stay in step. */
+  function fallAngle(type, base) { return base || 0.30; }
   function bend(angle, omega, swingPhase, h, motion, fall, topH) {
     if (h <= 0) return { x: 0, rot: 0, strain: 0, slipX: 0, slipRot: 0 };
     const danger = Math.abs(angle) / (fall || 0.30);

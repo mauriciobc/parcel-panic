@@ -77,20 +77,17 @@ test('omega gives upper crates elastic lag/lead and the claw adds a load sway', 
     'swinging load moves the top: ' + (clawA.rot - clawB.rot));
 });
 
-test('the danger ratio uses the actual top fall angle (balloon 0.85 x THFALL)', () => {
+test('a balloon on top falls at the common angle, in the sim and in the render (owner, Dec 28)', () => {
   const g = makeGame({ seed: 5 });
   const T = g.sandbox.TERRAIN;
-  assert.equal(T.fallAngle('balloon', 0.30), 0.255);
+  assert.equal(T.fallAngle('balloon', 0.30), 0.30);
   assert.equal(T.fallAngle('standard', 0.30), 0.30);
   g.api.start();
   g.G.stack = Array.from({ length: 7 }, (_, i) => crate(i === 6 ? 'balloon' : 'standard'));
-  g.G.angle = 0.20; g.G.omega = 0; g.G.swingPhase = 0; g.G.swingPhase = 0;
-  assert.equal(g.T.fallAngle(g.G.stack.at(-1)), 0.255, 'sim fallAngle matches TERRAIN');
-  /* compare levelX against the explicit balloon-fall bend at h=350 */
-  const expected = g.T.VW / 2 - 14 + T.bend(0.20, 0, 0, 375, true, 0.255, 375).x * Math.cos(0.20) + 375 * Math.sin(0.20);
-  assert.ok(Math.abs(g.T.aimX() - expected) < 1e-6, 'aim uses balloon fall angle: ' + g.T.aimX() + ' vs ' + expected);
-  assert.ok(expected > g.T.VW / 2 - 14 + T.bend(0.20, 0, 0, 375, true, 0.30, 375).x * Math.cos(0.20) + 375 * Math.sin(0.20),
-    'balloon danger is higher than a standard crate at the same angle');
+  g.G.angle = 0.20; g.G.omega = 0; g.G.swingPhase = 0;
+  assert.equal(g.T.fallAngle(g.G.stack.at(-1)), 0.30, 'sim fallAngle matches TERRAIN');
+  const expected = g.T.VW / 2 - 14 + T.bend(0.20, 0, 0, 375, true, 0.30, 375).x * Math.cos(0.20) + 375 * Math.sin(0.20);
+  assert.ok(Math.abs(g.T.aimX() - expected) < 1e-6, 'aim uses the common fall angle: ' + g.T.aimX() + ' vs ' + expected);
   /* render topFall() reads the same actual top type */
   const r = loadR3D(); r.rig();
   r.setSim({ stack: g.G.stack, angle: 0.20, omega: 0, swingPhase: 0, t: 1,
@@ -100,8 +97,8 @@ test('the danger ratio uses the actual top fall angle (balloon 0.85 x THFALL)', 
   r.updateDisp(5);
   const h = r.stackMapY(7.5 * 50);
   const th = r.stackMapY(7.5 * 50);
-  const want = T.bend(0.20, 0, 0, h, true, 0.255, th).x * Math.cos(0.20) + h * Math.sin(0.20);
-  assert.ok(Math.abs(r.tiltX(7) - want) < 1e-6, 'render uses balloon fall angle too');
+  const want = T.bend(0.20, 0, 0, h, true, 0.30, th).x * Math.cos(0.20) + h * Math.sin(0.20);
+  assert.ok(Math.abs(r.tiltX(7) - want) < 1e-6, 'render uses the same fall angle');
 });
 
 test('sim levelX, render tiltX and the drawn crate centres agree with the shared bend', () => {

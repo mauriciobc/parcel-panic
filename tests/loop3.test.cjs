@@ -83,7 +83,7 @@ test('tilt: standard, ice cream and balloon crack past 90% of their fall angle a
   for (const t of ['standard', 'icecream', 'balloon', 'explosive']) {
     const g = setup(4);
     g.G.stack.push(crate(t));
-    const th = t === 'balloon' ? g.T.THFALL * 0.85 : g.T.THFALL;
+    const th = g.T.THFALL; // a balloon on top falls at the common angle too (owner, Dec 28)
     holdAngle(g, th * 0.85, 0.2);
     assert.ok(!g.G.stack[4].cracked, t + ' clean at 85%');
     holdAngle(g, th * 0.95, 0.2);
