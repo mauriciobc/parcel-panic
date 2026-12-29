@@ -405,14 +405,14 @@ test('22 drawHUD without R3D.portrait, and with it returning null: no throw, no 
 });
 
 /* ---------- 23. continue text ---------- */
-test('23 continueSub: stop 3 ends LOW BRIDGE: 12 MAX; stop 4 ends NEW REQ', () => {
+test('23 continueSub: stop 3 ends LOW BRIDGE: 12 MAX; stop 4 is the plain stake (the next ask shows above it, loop M1)', () => {
   const g = fresh(21);
   goStop(g, 3);
   g.G.stack = Array.from({ length: 5 }, () => crate(g, 'standard'));
   assert.ok(g.T.continueSub().endsWith('· LOW BRIDGE: 12 MAX'), g.T.continueSub());
   goStop(g, 4);
   g.G.stack = Array.from({ length: 5 }, () => crate(g, 'standard'));
-  assert.ok(g.T.continueSub().endsWith('· NEW REQ'), g.T.continueSub());
+  assert.ok(/^×[\d.]+ → \+\d+$/.test(g.T.continueSub()), g.T.continueSub());
 });
 
 /* ---------- 24. state() ---------- */

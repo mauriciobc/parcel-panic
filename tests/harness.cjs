@@ -24,7 +24,7 @@ const EXPORTS = [
   'TNT_FUSE', 'blastCount', 'litTNT', 'arrive', 'hitBird', 'G', 'TYPES', 'update', 'drop', 'attach', 'detachTop', 'clawX', 'stackTopX', 'aimX', 'levelX', 'crateX', 'refuse', 'groundBlast', 'SEEN', 'STORE', 'crateWorth', 'CRACK', 'fallAngle', 'syncSynergy', 'ROUTE', 'newLeg', 'newTower', 'failDelivery', 'heightMult', 'legSpeed', 'legSpeedAt', 'legBudget', 'legRideTime', 'rampFrac', 'planHoles', 'hitHole', 'planBirds', 'birdsFor', 'slopeAt', 'slopeSpeed', 'roadH', 'makeProfile', 'slopeMaxDeg', 'nextRamp', 'timeRamps', 'drawSlopeWarn', 'kickCap', 'birdWarnY', 'liveTNT', 'birdTarget', 'holeRate', 'bigHoleP', 'roadWarnY', 'typeWeight', 'hudLayout', 'countStep', 'resetRival', 'SIGN_Y', 'REQ_Y', 'drawHUD', 'makeRequest', 'requestStatus', 'requestLabel', 'requestText', 'reqMult', 'REQUEST', 'carryLabel', 'chooseDelivery', 'carryMult', 'chooseLayout', 'hud', 'canCarry', 'deliverPreview', 'continuePreview', 'showStackChip', 'deliveryWorth', 'VW', 'VH', 'S', 'GAUGE', 'bannerYs', 'deliverSub', 'continueSub', 'INSTAB', 'instability', 'freeToss', 'drawBanners', 'showFeed', 'showHint', 'drawRoute', 'teachTypes', 'reqBonus', 'TEACH', 'TALL_HINT_U', 'springK', 'placementTilt', 'COMBO', 'comboMult', 'comboProg', 'BADGES', 'BADGE', 'award', 'badgesOnDelivery', 'badgeListHTML', 'tierFor', 'gameOver', 'crackCrate', 'drawBadgeToast', 'badgeToastRect', 'badgeToastHidden', 'inBadgeList', 'resetRun', 'RACK_Y', 'PARCEL_H', 'PARCEL_W', 'aimX', 'drawParcelBody', 'CRATE2D', 'NEXT_PV', 'cx2',
   'resetRun', 'startRun', 'gameOver', 'api', 'THFALL', 'THHARD', 'PARCEL_W',
   'PARCEL_H', 'RACK_Y', 'POPS', 'POOL', 'spawnP', 'pointer', 'nextParcel', 'RIDER_MOOD', 'countStepAt', 'skipStop', 'AUDIO', 'MUSIC',
-  'LEVELS', 'levelAt', 'hintFree', 'blastTop', 'burnout', 'pickType', 'PORTRAITS',
+  'LEVELS', 'levelAt', 'planNext', 'nextPreview', 'buildRoad', 'hintFree', 'blastTop', 'burnout', 'pickType', 'PORTRAITS',
   'LESSON', 'tierAt', 'tossRect', 'arrive', 'REQUEST_KINDS', 'SETTINGS', 'popup', 'failPopup', 'drawPopups', 'prepHazards', 'stepBalance', 'PHYS_DT', 'openMenu', 'closeMenu', 'syncSR', 'readSafeInsets', 'hudPx', 'hudFont', 'labelFont', 'DANGER', 'updateDanger', 'tiltRatio', 'topSlip', 'supportTol',
 ];
 
@@ -204,6 +204,11 @@ function makeGame(opts) {
       for (let i = 0; i < n; i++) {
         clock += dt * 1000;
         T.update(dt);
+        // the game waits at the rider's phone for a tap (owner, Dec 29); tests
+        // that do not pick DELIVER or CONTINUE get the old 3 s auto-deliver,
+        // unless they ask to see the wait with makeGame({ waitAtChoice: true })
+        const rq = T.G.route;
+        if (!o.waitAtChoice && rq && rq.phase === 'choose' && rq.t >= T.ROUTE.chooseT && !T.G.over) T.chooseDelivery('deliver', true);
         if (onTick && onTick(i) === false) break;
       }
     },
@@ -237,7 +242,8 @@ function bot(g, skill, opts) {
   let lean = 0, aimErr = 0, lastParcel = null;
   return function tick() {
     if (!G.running || G.over) return;
-    // deliver or continue: carry o.carry stops, then deliver (default: wait, timer delivers)
+    // deliver or continue: carry o.carry stops, then deliver (default: g.step
+    // delivers after ROUTE.chooseT, the pause the old timer gave)
     const r = G.route;
     if (r && r.phase === 'choose' && o.carry !== undefined && r.t >= 0.3) {
       T.chooseDelivery(r.carry < o.carry && T.canCarry() ? 'continue' : 'deliver');

@@ -1,6 +1,6 @@
 /* Loop 5: deliver or continue. On arrival one tap delivers (bank the tower)
  * or continues (carry the whole tower to the next stop, ×1.5 per stop
- * carried past). A ~3 s timer keeps the rhythm; no tap = deliver. */
+ * carried past). The rider's phone waits for a tap (owner, Dec 29). */
 const assert = require('assert');
 const { makeGame } = require('./harness.cjs');
 let pass = 0;
@@ -11,8 +11,8 @@ function test(name, fn) {
 const VAL = { standard: 10, fragile: 20, icecream: 15, balloon: 30, explosive: 50 };
 function crate(type, extra) { return Object.assign({ type, value: VAL[type], offset: 0, frozen: false, squash: 0, bob: 0 }, extra || {}); }
 const calm = g => () => { g.G.noHoles = true; g.G.holeWarn = 0; };
-function setup(types) {
-  const g = makeGame({ seed: 5 }); g.api.start(); g.step(0.5);
+function setup(types, opts) {
+  const g = makeGame(Object.assign({ seed: 5 }, opts)); g.api.start(); g.step(0.5);
   // a request nobody meets, so these numbers test the count alone (loop 6 tests requests)
   g.sandbox.makeRequest = () => ({ kind: 'crates', n: 99 }); g.G.route.request = g.sandbox.makeRequest();
   if (types) g.G.stack = types.map(t => typeof t === 'string' ? crate(t) : t);
@@ -52,13 +52,19 @@ test('arriving with 3+ crates opens the choice with a 3 s timer; drops and tosse
   g.G.parcel = null; g.G.incoming = 9;
 });
 
-test('no tap: the timer delivers after about 3 s, scored like a plain delivery', () => {
-  const g = setup(FIVE);
+test("no tap: the rider's phone waits, the tower holds still, then DELIVER scores a plain delivery (owner, Dec 29)", () => {
+  const g = setup(FIVE, { waitAtChoice: true });
   toChoice(g);
-  g.step(2.8, calm(g));
-  assert.strictEqual(g.G.route.phase, 'choose', 'still waiting at 2.8 s');
-  g.step(0.4, calm(g));
-  assert.strictEqual(g.G.route.phase, 'count', 'timer chose deliver');
+  g.G.angle = 0.12; g.G.omega = 0.4;
+  g.step(20);
+  assert.strictEqual(g.G.route.phase, 'choose', 'still waiting after 20 s');
+  assert.strictEqual(g.G.angle, 0.12, 'paused: the tower does not move');
+  assert.strictEqual(g.G.stack.length, 5, 'nothing fell while reading');
+  const t = g.drawn();
+  assert.ok(t.includes('DELIVERY APP') && t.includes('TAP TO CHOOSE'), t.join('|'));
+  assert.ok(!t.some(x => /AUTO DELIVER/.test(x)), 'no countdown');
+  g.G.angle = 0; g.G.omega = 0;
+  assert.ok(g.T.chooseDelivery('deliver'));
   assert.strictEqual(deliverAndMeasure(g), 60);
   assert.strictEqual(g.G.route.delivered, 1);
 });
@@ -187,8 +193,6 @@ test('choice buttons fit the screen and clear the HUD from 320 to 520 px wide', 
       assert.ok(q.y >= 740, 'in the bottom band, under the bike and trailer, at ' + vw);
       for (const other of [gauge, sign]) assert.ok(!ov(q, other), 'overlap at ' + vw);
     }
-    const b = L.bar, d = L.deliver;
-    assert.ok(b.x >= d.x && b.x + b.w <= d.x + d.w && b.y >= d.y && b.y + b.h <= d.y + d.h, 'timer sits on DELIVER at ' + vw);
     assert.ok(!ov(L.deliver, L.cont), 'buttons apart at ' + vw);
     assert.ok(L.deliver.w >= 120 && L.deliver.h >= 56, 'big enough to hit at ' + vw);
   }
@@ -344,7 +348,8 @@ test('the HUD draws the stake on the buttons, hides STACK, and greys CONTINUE at
   toChoice(g);
   let st = g.api.state().route, t = g.drawn();
   assert.ok(t.includes('DELIVER +' + st.deliverValue), t.join('|'));
-  assert.ok(t.includes('×1.5 → +' + st.continueValue + ' · NEW REQ'), t.join('|'));
+  assert.ok(t.includes('×1.5 → +' + st.continueValue), t.join('|'));
+  assert.ok(t.includes('NEXT: ' + g.T.requestLabel(st.next.ask)), 'the next ask shows above CONTINUE (loop M1)');
   assert.ok(t.includes('8 CRATES'));
   assert.ok(!t.includes('STACK'), 'STACK chip hidden');
   g.step(0.3, calm(g)); g.T.chooseDelivery('continue');
