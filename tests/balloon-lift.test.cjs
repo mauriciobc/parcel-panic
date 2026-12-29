@@ -75,4 +75,50 @@ test('the pull shows: G.balloonPush follows the danger, and the 3D bunch leans a
   assert.ok(at().every((q, i) => Math.abs(q[0] - rest[i][0]) < 0.5), 'camera motion off: no pull animation');
 });
 
+/* three balloons in a row (owner, Dec 29): the big lift the crate queue sets up */
+function fallSpread(n) {
+  const g = makeGame({ seed: 3 }); g.G.noHoles = true; g.G.noSlopes = true; g.api.start();
+  g.G.stack = Array.from({ length: n }, (_, i) => crate(i === 2 || i === 4 || i === 6 ? 'balloon' : 'standard'));
+  g.G.angle = 0.19; g.G.omega = 0; g.G.detachCd = 0; g.G.leanIn = 0; g.G.leanHold = null;
+  let t = 0, fell = null;
+  g.step(6, () => { t += 1 / 60; if (fell === null && g.G.stack.length < n) fell = t; g.G.leanIn = 0; });
+  return fell;
+}
+test('three balloons in a row lift much more than three apart, and the tower still falls', () => {
+  const g = tower(10, 3), T = g.T;
+  assert.equal(T.balloonTrio(g.G.stack), true);
+  assert.equal(T.balloonTrio([crate('balloon'), crate('standard'), crate('balloon'), crate('balloon')]), false);
+  assert.equal(T.balloonLift(3, true), T.BALLOON.trioLift);
+  assert.ok(T.balloonLift(3, false) < T.BALLOON.trioLift);
+  const row = fallTime(14, 3), apart = fallSpread(14);
+  assert.ok(row !== null, 'a 14-crate tower with a trio still falls with no lean');
+  assert.ok(row > apart * 1.25, 'in a row: ' + row.toFixed(2) + ' s, apart: ' + apart.toFixed(2) + ' s');
+});
+test('the third balloon in a row pays the bonus once and lights the big lift', () => {
+  const g = tower(6, 0), T = g.T, G = g.G;
+  G.stack[4] = crate('balloon'); G.stack[5] = crate('balloon');
+  const trioPops = () => T.POPS.filter(q => q.on && /BIG LIFT \+60/.test(q.txt)).length;
+  G.combo = 0; let b0 = G.bonus;
+  T.attach({ type: 'balloon', value: 30, x: T.levelX(G.stack.length), y: 0 });
+  assert.equal(G.balloonTrio, true);
+  assert.equal(trioPops(), 1, 'BIG LIFT +60 shows');
+  const paid = G.bonus - b0;
+  T.attach({ type: 'balloon', value: 30, x: T.levelX(G.stack.length), y: 0 });
+  assert.equal(trioPops(), 1, 'a fourth balloon does not announce it again');
+  assert.equal(paid - (G.bonus - b0 - paid), T.BALLOON.trioBonus, 'the third paid 60 more than the fourth');
+  G.stack.splice(5, 3); T.updateDanger();
+  assert.equal(G.balloonTrio, false, 'the flag follows the stack');
+});
+test('a trio swells every bunch and floats it higher in 3D', () => {
+  const R = loadR3D();
+  const p = R.buildParcel('balloon'), B = p.userData.bunch;
+  R.setSim({ balloonPush: 0, balloonTrio: false, angle: 0, settings: { motion: true } });
+  for (let i = 0; i < 30; i++) R.animBunch(p, false, 1 / 30, 0);
+  const y0 = B.balls[0].position.y, s0 = B.group.scale.x;
+  R.setSim({ balloonPush: 0, balloonTrio: true, angle: 0, settings: { motion: true } });
+  for (let i = 0; i < 60; i++) R.animBunch(p, false, 1 / 30, 0);
+  assert.ok(B.balls[0].position.y > y0 + 8, 'higher');
+  assert.ok(B.group.scale.x > s0 * 1.15, 'bigger');
+});
+
 console.log(pass + ' passed');

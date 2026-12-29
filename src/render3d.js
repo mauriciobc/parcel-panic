@@ -921,16 +921,19 @@ window.R3D = (function () {
     const want = SIM.settings && SIM.settings.motion === false ? 0 : (SIM.balloonPush || 0);
     B.pull = (B.pull || 0) + (want - (B.pull || 0)) * Math.min(1, dt * 9);
     B.pullDir = SIM.angle > 0.002 ? -1 : SIM.angle < -0.002 ? 1 : (B.pullDir || -1);
+    // three balloon crates in a row (game.js balloonTrio): every bunch swells and floats higher
+    B.trio = (B.trio || 0) + ((SIM.balloonTrio ? 1 : 0) - (B.trio || 0)) * Math.min(1, dt * 5);
     poseBunch(g, B.spread + (tgt - B.spread) * Math.min(1, dt * 7), bob);
-    B.group.scale.y = 1 / Math.max(0.2, g.scale.y);
+    const k = 1 + BUNCH_TRIO.grow * B.trio;
+    B.group.scale.set(k, k / Math.max(0.2, g.scale.y), k);
   }
   /* 0 = top pose, 1 = spread beside the tower; bob lifts the whole bunch */
-  const BUNCH_PULL = { x: 22, y: 18 };
+  const BUNCH_PULL = { x: 22, y: 18 }, BUNCH_TRIO = { grow: 0.25, rise: 12 };
   function poseBunch(g, spread, bob) {
     const B = g.userData.bunch;
     if (!B) return;
     B.spread = spread;
-    const px = (B.pull || 0) * BUNCH_PULL.x * (B.pullDir || -1), py = (B.pull || 0) * BUNCH_PULL.y;
+    const px = (B.pull || 0) * BUNCH_PULL.x * (B.pullDir || -1), py = (B.pull || 0) * BUNCH_PULL.y + (B.trio || 0) * BUNCH_TRIO.rise;
     for (let i = 0; i < B.balls.length; i++) {
       const a = BUNCH_TOP[i], c = BUNCH_SPREAD[i];
       const x = lerp(a[0], c[0] - B.group.position.x, spread) + px, y = lerp(a[1], c[1], spread) + bob + py, z = lerp(a[2], c[2], spread);

@@ -67,7 +67,7 @@ test('kinds unlock with the stops; the same kind never comes twice in a row', ()
   }
 });
 
-test('numbers follow your last tower: crates +15% +2 (10 to 40), fragile 13% (2 to 6), ice cream 20% (3 to 8); MAX 2 CRACKED', () => {
+test('numbers follow your last tower: crates +15% +2 (10 to 40), fragile 13% (2 to 6), ice cream 25% (3 to 8, owner Dec 29: the crate queue now hands them all); MAX 2 CRACKED', () => {
   const g = setup();
   g.G.route.delivered = 10; // tier follows the stop
   const n = (kind, stop) => {
@@ -80,7 +80,7 @@ test('numbers follow your last tower: crates +15% +2 (10 to 40), fragile 13% (2 
   g.G.route.lastTower = 60; assert.strictEqual(n('crates', 3), 40, 'never over 40');
   const at = (kind, towers) => towers.map(t => { g.G.route.lastTower = t; return n(kind, 4); });
   assert.deepStrictEqual(at('fragile', [0, 15, 23, 31, 38, 60]), [2, 2, 3, 4, 5, 6]);
-  assert.deepStrictEqual(at('icecream', [0, 15, 23, 31, 38, 60]), [3, 3, 5, 6, 8, 8]);
+  assert.deepStrictEqual(at('icecream', [0, 15, 23, 31, 38, 60]), [3, 4, 6, 8, 8, 8]);
   // a carried tower is a head start: the ask is the carried crates plus 60% of a normal tower (loop 7a)
   g.G.route.lastTower = 10; g.G.stack = Array(20).fill(0).map(() => crate('standard'));
   assert.strictEqual(n('crates', 3), 14, 'not carrying: the leftover crates do not set the bar');
