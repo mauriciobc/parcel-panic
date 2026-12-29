@@ -263,7 +263,7 @@ test('PR22 arcade strings exist in both locales and the language switcher lives 
   const I18N = loadI18n('en');
   const keys = [
     'hud.stop', 'over.newBest', 'menu.tabRules', 'menu.tabSettings', 'aria.tabs',
-    'set.feel', 'set.audio', 'choice.auto',
+    'set.feel', 'set.audio', 'app.title', 'app.nextOrder', 'app.pick',
     'rules.deliverKey', 'rules.controlsKey', 'rules.cargoKey', 'rules.hazardsKey', 'rules.keysKey',
     'rules.deliver', 'rules.controls', 'rules.cargo', 'rules.hazards', 'rules.keys',
   ];
@@ -272,13 +272,13 @@ test('PR22 arcade strings exist in both locales and the language switcher lives 
     assert.ok(I18N.dicts['pt-BR'][k], 'pt-BR ' + k);
   }
   assert.equal(I18N.t('hud.stop', { n: 3 }), 'STOP 3');
-  assert.equal(I18N.t('choice.auto', { n: 2 }), 'AUTO DELIVER 2…');
+  assert.equal(I18N.t('app.title'), 'DELIVERY APP');
   I18N.setLang('pt-BR');
   assert.equal(I18N.t('hud.stop', { n: 3 }), 'PARADA 3');
   assert.equal(I18N.t('over.newBest'), 'RECORDE!');
   assert.equal(I18N.t('menu.tabRules'), 'REGRAS');
   assert.equal(I18N.t('menu.tabSettings'), 'AJUSTES');
-  assert.equal(I18N.t('choice.auto', { n: 2 }), 'ENTREGA EM 2…');
+  assert.equal(I18N.t('app.title'), 'APP DE ENTREGAS');
   assert.equal(I18N.t('set.feel'), 'JOGO');
   assert.equal(I18N.t('set.audio'), 'ÁUDIO');
 

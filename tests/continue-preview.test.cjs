@@ -34,7 +34,7 @@ test('at the choice the next stop is planned: its ask and its road', () => {
   assert.ok(n.ask && n.ask.kind, 'an ask for a carried tower');
   assert.ok(n.road.legLen > 0 && Array.isArray(n.road.holes) && Array.isArray(n.road.birds));
   const st = g.api.state().route;
-  assert.strictEqual(JSON.stringify(st.next), JSON.stringify({ ask: n.ask, holes: n.road.holes.length, birds: n.road.birds.length }));
+  assert.strictEqual(JSON.stringify(st.next), JSON.stringify({ ask: n.ask, holes: n.road.holes.length, birds: n.road.birds.length, customer: n.customer, level: n.level }));
   assert.strictEqual(r.stop, n.stop - 1, 'planning leaves the stop as it was');
 });
 
@@ -86,14 +86,16 @@ test('a failed delivery on the road leaves no stale plan behind', () => {
   assert.strictEqual(g.G.route.phase, 'ride');
 });
 
-test('the chip above CONTINUE reads the ask and the road; none at max carry', () => {
+test('the phone reads the next customer, the ask and the road; at max carry it says to deliver', () => {
   const g = setup(Array(8).fill('standard'), 7, 4);
   toChoice(g);
   const n = g.G.route.next, t = g.drawn();
   assert.ok(t.includes('NEXT: ' + g.T.requestLabel(n.ask)), t.join('|'));
   assert.ok(t.includes('POTHOLES ' + n.road.holes.length + ' · BIRDS ' + n.road.birds.length), t.join('|'));
   g.G.route.carry = g.T.ROUTE.carryMax;
-  assert.ok(!g.drawn().some(x => /^NEXT: /.test(x)), 'no chip when CONTINUE is greyed');
+  assert.ok(t.includes('#' + (g.G.route.stop + 1) + ' ' + n.customer), 'next customer on the phone');
+  const t2 = g.drawn();
+  assert.ok(!t2.some(x => /^NEXT: /.test(x)) && t2.includes('Carry limit reached: deliver this tower'), 'no next order at max carry');
 });
 
 console.log(pass + ' passed');

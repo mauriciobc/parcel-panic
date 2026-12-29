@@ -204,6 +204,11 @@ function makeGame(opts) {
       for (let i = 0; i < n; i++) {
         clock += dt * 1000;
         T.update(dt);
+        // the game waits at the rider's phone for a tap (owner, Dec 29); tests
+        // that do not pick DELIVER or CONTINUE get the old 3 s auto-deliver,
+        // unless they ask to see the wait with makeGame({ waitAtChoice: true })
+        const rq = T.G.route;
+        if (!o.waitAtChoice && rq && rq.phase === 'choose' && rq.t >= T.ROUTE.chooseT && !T.G.over) T.chooseDelivery('deliver', true);
         if (onTick && onTick(i) === false) break;
       }
     },
@@ -237,7 +242,8 @@ function bot(g, skill, opts) {
   let lean = 0, aimErr = 0, lastParcel = null;
   return function tick() {
     if (!G.running || G.over) return;
-    // deliver or continue: carry o.carry stops, then deliver (default: wait, timer delivers)
+    // deliver or continue: carry o.carry stops, then deliver (default: g.step
+    // delivers after ROUTE.chooseT, the pause the old timer gave)
     const r = G.route;
     if (r && r.phase === 'choose' && o.carry !== undefined && r.t >= 0.3) {
       T.chooseDelivery(r.carry < o.carry && T.canCarry() ? 'continue' : 'deliver');

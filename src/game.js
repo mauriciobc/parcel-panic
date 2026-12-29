@@ -1507,7 +1507,7 @@ const ROUTE = {
   closeT: 2.2,                   // s of the close-up on the smiling rider after a delivery (the total stays on screen)
   closeOut: 0.6,                 // s the camera takes to ease back out; no drop until it is mostly back
   skipAfter: 0.35,               // s into the count or close-up before a tap may skip it
-  chooseT: 3.0,                  // s to pick deliver or continue; no tap = deliver
+  chooseT: 3.0,                  // s the test bots take to pick (the game itself waits for a tap since Dec 29)
   chooseGrace: 0.25,             // s a fresh choice ignores taps (a late drop tap is not a pick)
   carryStep: 1.5,                // carry multiplier per stop the tower was carried past ...
   carryMax: 2,                   // ... up to 2 stops (×2.25): towers stop getting harder
@@ -1870,7 +1870,8 @@ function planNext(r) {
   }
   for (const k of KEYS) r[k] = keep[k];
   G.speed = v;
-  r.next = { stop: keep.stop + 1, road, ask };
+  let c; do { c = CUSTOMERS[(Math.random() * CUSTOMERS.length) | 0]; } while (c === r.customer && CUSTOMERS.length > 1);
+  r.next = { stop: keep.stop + 1, road, ask, customer: c, level: levelAt(keep.stop + 1) };
 }
 function canCarryAt(carry) { return carry < ROUTE.carryMax; }
 function newLeg() {
@@ -1888,7 +1889,8 @@ function newLeg() {
   if (plan && plan.stop === r.stop) Object.assign(r, plan.road, { legLeft: plan.road.legLen, aheadWarn: false, passed: [] });
   else buildRoad(r, level);
   G.bird = null;
-  let c; do { c = CUSTOMERS[(Math.random() * CUSTOMERS.length) | 0]; } while (c === r.customer && CUSTOMERS.length > 1);
+  let c = plan && plan.stop === r.stop ? plan.customer : null; // the customer the phone showed
+  if (!c) do { c = CUSTOMERS[(Math.random() * CUSTOMERS.length) | 0]; } while (c === r.customer && CUSTOMERS.length > 1);
   r.customer = c;
   r.request = plan && plan.stop === r.stop && plan.ask && r.carry > 0 ? { ...plan.ask } : // the ask CONTINUE showed
     !level ? makeRequest(r.stop, r.request && r.request.kind) :
@@ -1991,13 +1993,13 @@ function continuePreview() { // the same crates one stop later, before that stop
   return Math.round(s * heightMult(G.stack.length));
 }
 /* the two choice buttons (design px), in the bottom band under the bike; the
- * STACK chip hides while they show (DELIVER says the count). The timer runs
- * along the bottom of DELIVER: no tap = deliver. */
+ * STACK chip hides while they show (DELIVER says the count). They sit at
+ * the foot of the rider's phone, which waits for a tap (no timer since Dec 29). */
 function chooseLayout(vw, vh) {
   const gap = 12, w = Math.min(170, (vw - SAFE_L - SAFE_R - gap) / 2), h = 64, y = vh - SAFE_B - 92;
   const x0 = vw / 2 - w - gap / 2;
   const deliver = { x: x0, y, w, h };
-  return { deliver, cont: { x: x0 + w + gap, y, w, h }, bar: { x: x0 + 8, y: y + h - 11, w: w - 16, h: 6 } };
+  return { deliver, cont: { x: x0 + w + gap, y, w, h } };
 }
 /* while a carried tower rides on: how many crates carry a multiplier (only
  * those; crates stacked on this leg are worth face value) */
@@ -2080,8 +2082,7 @@ function updateRoute(dt) {
   } else if (r.phase === 'choose') {
     // spec: one tap delivers or carries the whole tower on; no tap = deliver
     const sec = Math.floor(r.t);
-    if (sec > r.tick && r.t < ROUTE.chooseT) { r.tick = sec; AUDIO.click(); }
-    if (r.t >= ROUTE.chooseT) chooseDelivery('deliver', true);
+    // the phone waits for your pick (owner, Dec 29: "Esperar o toque"): no timer
   } else if (r.phase === 'count') {
     // crates light up one by one, bottom to top, each with its value; the
     // pace quickens on tall towers and a tap (skip) counts the rest at once
@@ -2749,7 +2750,8 @@ function update(dt) {
   }
 
   // pendulum physics (fixed 120 Hz substeps so balance feel does not depend on frame rate)
-  if (G.running && !G.over) {
+  if (G.running && !G.over && G.route.phase === 'choose') physAcc = 0; // paused on the phone: the tower holds still
+  else if (G.running && !G.over) {
     prepHazards();
     physAcc += dt;
     let steps = 0;
@@ -3555,29 +3557,60 @@ function nextPreview() {
   const r = G.route, n = r && r.next;
   if (!n || n.stop !== r.stop + 1) return null;
   const road = n.road;
-  return { ask: n.ask, holes: road.holes.length, birds: road.birds.length };
+  return { ask: n.ask, holes: road.holes.length, birds: road.birds.length, customer: n.customer, level: n.level };
 }
-function drawNextChip(q) {
-  const p = nextPreview();
-  if (!p || !p.ask) return;
-  const h = 40, y = q.y - h - 8;
-  roundChip(q.x, y, q.w, h, 12, '#142742', '#ffe2b8', 1.5, 2);
+/* the rider's phone (owner, Dec 29): at a stop the game pauses on a delivery
+ * app that shows the next order: the customer, the ask a carried tower gets
+ * there and that stretch's potholes and birds. DELIVER and CONTINUE sit at
+ * its foot, and the game waits for a tap. */
+function phoneRect(L) {
+  const x = L.deliver.x - 14, w = L.cont.x + L.cont.w + 14 - x;
+  const bottom = L.deliver.y + L.deliver.h + 16;
+  const y = Math.max(SAFE_T + 190, L.deliver.y - 300);
+  return { x, y, w, h: bottom - y };
+}
+function drawPhone(L) {
+  const r = G.route, P = phoneRect(L), p = nextPreview();
   cx2.save();
-  cx2.textAlign = 'center';
-  cx2.fillStyle = '#ffe2b8';
-  cx2.font = labelFont(12.5, 11);
-  cx2.fillText(tr('choice.next', { req: requestLabel(p.ask) }), q.x + q.w / 2, y + 16, q.w - 12);
-  cx2.fillStyle = 'rgba(255,255,255,0.9)';
-  cx2.font = labelFont(11.5, 10.5);
-  cx2.fillText(tr('choice.road', { h: p.holes, b: p.birds }), q.x + q.w / 2, y + 32, q.w - 12);
+  cx2.fillStyle = 'rgba(4,10,20,0.45)'; cx2.fillRect(0, 0, VW, VH); // the street dims behind the phone
+  roundChip(P.x, P.y, P.w, P.h, 28, '#0d1726', '#081326', 3, 6);      // the device
+  const sx = P.x + 8, sy = P.y + 8, sw = P.w - 16, sh = P.h - 16;
+  cx2.fillStyle = '#f4f1ea'; rr(cx2, sx, sy, sw, sh, 22); cx2.fill();  // its screen
+  cx2.fillStyle = '#0d1726'; rr(cx2, P.x + P.w / 2 - 34, sy + 6, 68, 10, 5); cx2.fill(); // the notch
+  cx2.fillStyle = '#ffb347'; rr(cx2, sx + 10, sy + 22, sw - 20, 30, 10); cx2.fill();   // the app bar
+  cx2.textAlign = 'center'; cx2.textBaseline = 'middle';
+  cx2.fillStyle = '#3a1d00'; cx2.font = hudFont(15, 13);
+  cx2.fillText(tr('app.title'), P.x + P.w / 2, sy + 37, sw - 40);
+  const cx = P.x + P.w / 2, maxW = sw - 32;
+  let y = sy + 76;
+  if (p && p.ask && canCarry()) {
+    cx2.fillStyle = '#6b6b6b'; cx2.font = labelFont(12, 11);
+    cx2.fillText(tr('app.nextOrder'), cx, y, maxW); y += 26;
+    cx2.fillStyle = '#14202f'; cx2.font = hudFont(22, 18);
+    cx2.fillText('#' + (r.stop + 1) + ' ' + p.customer, cx, y, maxW); y += 32;
+    if (p.level) {
+      cx2.fillStyle = LEVELS[p.level].col; cx2.font = hudFont(15, 13);
+      cx2.fillText('★ ' + tr('level.' + p.level + '.name'), cx, y, maxW); y += 26;
+    }
+    cx2.fillStyle = '#a3570f'; cx2.font = hudFont(19, 16);
+    cx2.fillText(tr('choice.next', { req: requestLabel(p.ask) }), cx, y, maxW); y += 28;
+    cx2.fillStyle = '#3c4654'; cx2.font = labelFont(14, 12);
+    cx2.fillText(tr('choice.road', { h: p.holes, b: p.birds }), cx, y, maxW); y += 24;
+    cx2.fillStyle = '#6b6b6b'; cx2.font = labelFont(12, 11);
+    cx2.fillText(tr('app.ifCarry'), cx, y, maxW);
+  } else {
+    cx2.fillStyle = '#14202f'; cx2.font = hudFont(18, 15);
+    cx2.fillText(tr('app.maxCarry'), cx, y + 40, maxW);
+  }
+  cx2.fillStyle = '#6b6b6b'; cx2.font = labelFont(12, 11);
+  cx2.fillText(tr('app.pick'), cx, L.deliver.y - 16, maxW);
   cx2.restore();
 }
 function drawChoice() {
   const r = G.route;
   if (!r || r.phase !== 'choose' || G.over) return;
   const L = chooseLayout(VW, VH);
-  const left = clamp(1 - r.t / ROUTE.chooseT, 0, 1);
-  const urgent = left <= 0.34; // last second: the bar tints so no tap = DELIVER is visible
+  drawPhone(L);
   const btn = (q, fill, edge, l1, l2) => {
     roundChip(q.x, q.y, q.w, q.h, 16, fill, edge, 3, 5);
     cx2.textAlign = 'center';
@@ -3592,20 +3625,9 @@ function drawChoice() {
     cx2.fillStyle = 'rgba(255,255,255,0.95)'; cx2.fillText(l2, q.x + q.w / 2, q.y + 41, q.w - 12);
     cx2.restore();
   };
-  btn(L.deliver, '#1a7a52', urgent ? '#ffd447' : '#a9f5cf', tr('choice.deliver', { n: deliverPreview() }), deliverSub());
-  if (canCarry()) { btn(L.cont, '#a3570f', '#ffe2b8', tr('choice.continue'), continueSub()); drawNextChip(L.cont); }
+  btn(L.deliver, '#1a7a52', '#a9f5cf', tr('choice.deliver', { n: deliverPreview() }), deliverSub());
+  if (canCarry()) btn(L.cont, '#a3570f', '#ffe2b8', tr('choice.continue'), continueSub());
   else btn(L.cont, '#4b5568', 'rgba(255,255,255,0.35)', tr('choice.maxCarry'), tr('choice.reached', { m: tmult(carryMult(r.carry)) }));
-  cx2.fillStyle = 'rgba(4,12,24,0.55)'; rr(cx2, L.bar.x, L.bar.y, L.bar.w, L.bar.h, 3); cx2.fill();
-  cx2.fillStyle = urgent ? '#ffd447' : '#a9f5cf'; rr(cx2, L.bar.x, L.bar.y, L.bar.w * left, L.bar.h, 3); cx2.fill();
-  /* name the countdown: no tap in 3 s delivers, and the rule now says so too */
-  const secs = Math.max(1, Math.ceil(ROUTE.chooseT - r.t));
-  const label = tr('choice.auto', { n: secs });
-  cx2.font = hudFont(11.5, 13);
-  const lw = textW(label), lh = hudPx(11.5, 13) + 5;
-  const lx = L.deliver.x + L.deliver.w / 2, ly = L.deliver.y + L.deliver.h + 2 + lh / 2;
-  roundChip(lx - lw / 2 - 8, ly - lh / 2, lw + 16, lh, 8, '#142742', urgent ? '#ffd447' : 'rgba(233,255,241,0.45)', 1.5, 1);
-  cx2.fillStyle = urgent ? '#ffd447' : '#e9fff1';
-  cx2.fillText(label, lx, ly, lw);
 }
 
 function drawMultRing(x, y, R) {
