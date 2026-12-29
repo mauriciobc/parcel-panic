@@ -184,7 +184,7 @@ const TEACH = {
   /* 25 characters max: the pill must clear the multiplier ring */
   fragile:   { txt: 'FRAGILE: CRACKS EASILY', col: '#e3b7ff' },
   icecream:  { txt: 'ICE CREAM: DROP ON A PAIR', col: '#b5f2ff' },
-  balloon:   { txt: 'BALLOON: LIGHTENS TOWER', col: '#a8f0a0' },
+  balloon:   { txt: 'BALLOON: HOLDS TOWER UP', col: '#a8f0a0' },
   explosive: { txt: 'TNT: COVER THE LIT FUSE', col: '#ff9a7a' },
   safe:      { txt: 'SAFES: KEEP THEM LOW!', col: '#ffd447' },
   tall:      { txt: 'TALLER = WOBBLIER: WAIT', col: '#ffd447' }, // loop 6b: shown once, near 12 crates
@@ -663,6 +663,8 @@ const AUDIO = {
   insulate() { this.tone('sine', 900, 1500, 0.16, 0.14, 0, true); },
   inertFall() { this.tone('sine', 700, 120, 0.4, 0.16); this.noise(0.2, 0.22, 3000, 0.35); this.tone('triangle', 1600, 700, 0.12, 0.1, 0.38); },
   pop() { this.tone('sine', 500, 900, 0.08, 0.2); },
+  /* balloons start pulling the tower back: an airy rising whoosh */
+  lift(n) { this.noise(0.22, 0.07 + 0.02 * n, 2600); this.tone('sine', 380, 720 + 60 * n, 0.26, 0.10, 0.02, true); },
   squawk() { this.tone('sawtooth', 1300, 900, 0.09, 0.12); this.tone('sawtooth', 1500, 1000, 0.1, 0.1, 0.11); },
   tally(i, n) { // delivery count: pitch climbs up to two octaves by the last crate
     const f = 520 * Math.pow(1.0595, n > 1 ? (i / (n - 1)) * 24 : 0);
@@ -1100,6 +1102,8 @@ const G = {
   view: { VW: 390, VH: 844, S: 1, DPR: 1 }, // live design viewport for the renderer
   fallAngle: THFALL,
   danger: 0,               // |angle| / fallAngle(top): presentation only, never feeds physics
+  balloonPush: 0,          // 0..1 the balloons' pull back near a fall (presentation, from updateDanger)
+  balloonTrio: false,      // three balloon crates in a row: the big lift (stepBalance, render3d)
   dangerArmed: true,       // one warning tick per approach to the brink
   perfectRadius, goodRadius: GOOD_ACC * PARCEL_W / 2, supportRadius: PARCEL_W * 0.55, supportTol: PARCEL_W * 0.55,
   t: 0, fps: 60, milestone: 500,
@@ -1414,8 +1418,131 @@ function show(el) { el.classList.remove('hidden'); }
 function hide(el) { el.classList.add('hidden'); }
 
 /* ============================ parcels ============================== */
+/* the crate queue (owner, Dec 29): each stop plans its crates instead of
+ * rolling every one. The goal's crates (exactly what it needs: two spares made
+ * the asks too easy for the balance gate) come in the first QUEUE.goalBy of the stop (the plan's length comes from your pace on the last stop). One or two combo runs (three balloons, ice cream
+ * on ice cream, ice cream next to a TNT or a fragile crate) come at random
+ * moments, back to back or split by one other crate that you can refuse, so
+ * the next-crate preview lets you set the bonus up. The rest come from a
+ * shuffled bag of the stop's mix, never two TNT in a row. One crate short of
+ * the goal, you get that crate as the last one before the stop. */
+const QUEUE = { spare: 0, goalBy: 0.6, bag: 10, runFrom: 0.12, runTo: 0.92, splitP: 0.4, runs2P: 0.5, gap0: 2.6, lastBy: 1.9, slow: 1.25 };
+const COMBOS = {
+  balloons: { seq: ['balloon', 'balloon', 'balloon'], ok: q => typeOn('balloon') && q !== 'noBalloon' },
+  fuse:     { seq: ['icecream', 'icecream'], ok: () => typeOn('icecream') },
+  defuse:   { seq: ['explosive', 'icecream'], ok: q => typeOn('explosive') && typeOn('icecream') && q !== 'noTNT' },
+  insulate: { seq: ['fragile', 'icecream'], ok: () => typeOn('fragile') && typeOn('icecream') },
+};
+function stopMix() {
+  const mix = LEVELS[G.route?.level]?.mix;
+  const out = {};
+  for (const k of mix ? Object.keys(mix) : TYPE_KEYS) out[k] = mix ? mix[k] : typeWeight(k);
+  return out;
+}
+function typeOn(k) { return (stopMix()[k] || 0) > 0; }
+/* the type the stop's goal counts, and how many more it needs */
+function goalType(req) {
+  return !req ? null : req.kind === 'icecream' ? 'icecream' : req.kind === 'fragile' ? 'fragile' : req.kind === 'tnt' ? 'explosive' : null;
+}
+function goalMissing() {
+  const r = G.route, t = goalType(r && r.request);
+  if (!t) return 0;
+  const st = requestStatus(r.request);
+  const coming = ['parcel', 'hold', 'preview'].reduce((a, k) => a + (G[k] && G[k].type === t ? 1 : 0), 0);
+  return Math.max(0, st.need - st.have - coming);
+}
+/* a shuffled bag that holds the stop's mix, refilled when empty */
+function bagDraw(r, not) {
+  for (let tries = 0; tries < 3; tries++) {
+    if (!r.bag || !r.bag.length) {
+      const mix = stopMix(), keys = Object.keys(mix).filter(k => mix[k] > 0);
+      const sum = keys.reduce((a, k) => a + mix[k], 0) || 1;
+      const want = keys.map(k => ({ k, n: QUEUE.bag * mix[k] / sum }));
+      const bag = [];
+      for (const w of want) for (let i = 0; i < Math.floor(w.n); i++) bag.push(w.k);
+      want.sort((a, b) => (b.n % 1) - (a.n % 1));
+      for (let i = 0; bag.length < QUEUE.bag && i < want.length; i++) bag.push(want[i].k);
+      for (let i = bag.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [bag[i], bag[j]] = [bag[j], bag[i]]; }
+      r.bag = bag;
+    }
+    const i = r.bag.findIndex(k => !not || !not.includes(k));
+    if (i >= 0) return r.bag.splice(i, 1)[0];
+    r.bag = null; // only forbidden types left: start a fresh bag
+  }
+  return 'standard';
+}
+/* the stop's plan: slot i is the i-th crate handed out on this stop (null:
+ * from the bag when its turn comes). Built when the stop's goal is known. */
+function planQueue(r) {
+  // the player's pace: crates handed out per second of riding on the last stop
+  if (r.rideT > 10 && r.handed > 2) G.qGap = lerp(G.qGap || QUEUE.gap0, r.rideT / r.handed, G.qGap ? 0.5 : 1);
+  r.rideT = 0; r.handed = 0;
+  // towers grow, so crates come slower late in a stop: plan for a slower pace
+  const gap = (G.qGap || QUEUE.gap0) * QUEUE.slow;
+  const L = Math.max(8, Math.ceil(legRideTime(r.legLen, 0) / gap));
+  const plan = new Array(L).fill(null), run = new Array(L).fill(false);
+  r.bag = null;
+  const q = r.request && r.request.kind;
+  const kinds = Object.keys(COMBOS).filter(k => COMBOS[k].ok(q));
+  const nRuns = kinds.length ? 1 + (Math.random() < QUEUE.runs2P ? 1 : 0) : 0;
+  let last = null;
+  for (let n = 0; n < nRuns; n++) {
+    let pool = kinds.filter(k => k !== last);
+    if (!pool.length) pool = kinds;
+    const kind = pool[(Math.random() * pool.length) | 0]; last = kind;
+    const seq = COMBOS[kind].seq.slice();
+    if (Math.random() < QUEUE.splitP) { // split by one crate you refuse (or stack, and lose the combo)
+      const at = 1 + ((Math.random() * (seq.length - 1)) | 0);
+      seq.splice(at, 0, bagDraw(r, [...new Set(seq), q === 'noBalloon' ? 'balloon' : null, q === 'noTNT' ? 'explosive' : null].filter(Boolean)));
+    }
+    const lo = Math.floor(L * QUEUE.runFrom), hi = Math.floor(L * QUEUE.runTo) - seq.length;
+    for (let tries = 0; tries < 30 && hi >= lo; tries++) {
+      const s0 = lo + ((Math.random() * (hi - lo + 1)) | 0);
+      // a free stretch with a free slot on each side, so two runs never touch
+      let free = true;
+      for (let i = s0 - 1; i <= s0 + seq.length; i++) if (i >= 0 && i < L && run[i]) free = false;
+      if (!free) continue;
+      seq.forEach((t, i) => { plan[s0 + i] = t; run[s0 + i] = true; });
+      break;
+    }
+  }
+  const gt = goalType(r.request);
+  if (gt && typeOn(gt)) {
+    const by = Math.max(1, Math.floor(L * QUEUE.goalBy));
+    const st = requestStatus(r.request);
+    let want = Math.max(0, st.need - st.have) + QUEUE.spare;
+    for (let i = 0; i < by; i++) if (plan[i] === gt) want--;
+    const open = [], later = [];
+    for (let i = 0; i < L; i++) if (plan[i] === null) (i < by ? open : later).push(i);
+    for (let i = open.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [open[i], open[j]] = [open[j], open[i]]; }
+    open.push(...later); // a short stop full of combos: the rest as early as it fits
+    for (let i = 0; i < want && i < open.length; i++) plan[open[i]] = gt;
+  }
+  r.plan = plan; r.planRun = run; r.qi = 0; r.qLast = null;
+}
+function rideLeft() {
+  const r = G.route;
+  return r && r.phase === 'ride' ? r.legLeft / Math.max(4, G.speed || 0) : 0;
+}
+function queueType() {
+  const r = G.route;
+  if (!r || !r.plan) return pickType();
+  const i = r.qi++;
+  let t = i < r.plan.length ? r.plan[i] : null;
+  const inRun = i < r.plan.length && r.planRun[i];
+  // one crate short of the goal: the last crate before the stop is that one
+  // (owner, Dec 29). Only one: filling a bigger gap made ice cream asks free.
+  const gt = goalType(r.request);
+  if (gt && typeOn(gt) && goalMissing() === 1 && rideLeft() < QUEUE.lastBy * (G.qGap || QUEUE.gap0)) t = gt;
+  // the goal's crates come from the plan, so the bag skips them on a goal stop
+  const not = [gt && typeOn(gt) ? gt : null, r.qLast === 'explosive' ? 'explosive' : null].filter(Boolean);
+  if (!t) t = bagDraw(r, not.length ? not : null);
+  else if (t === 'explosive' && r.qLast === 'explosive' && !inRun) t = bagDraw(r, ['explosive', ...not]);
+  r.qLast = t;
+  return t;
+}
 function nextParcel() {
-  const type = pickType();
+  const type = queueType();
   return { type, value: TYPES[type].value };
 }
 function defuseReady() {
@@ -1546,7 +1673,7 @@ const ROUTE = {
 };
 /* customer requests (spec): each stop asks one simple thing; meeting it is
  * ×1.5 on that delivery. Kinds unlock and numbers grow with the stop. */
-const REQUEST = { bonus: 1.5, bonusNo: 2, carryGrow: 0.6, carryMin: 10, iceShare: 0.2, fragileShare: 0.13, iceMin: 3, firstTower: 7, beatBy: 2, cratesGrow: 0.15, cratesMin: 10, cratesMax: 40, intactFirst: 2, intactMax: 6, iceMax: 8, maxCracked: 2 };
+const REQUEST = { bonus: 1.5, bonusNo: 2, carryGrow: 0.6, carryMin: 10, iceShare: 0.25, fragileShare: 0.13, iceMin: 3, firstTower: 7, beatBy: 2, cratesGrow: 0.15, cratesMin: 10, cratesMax: 40, intactFirst: 2, intactMax: 6, iceMax: 8, maxCracked: 2 };
 /* a "no X" customer pays ×2 (giving up balloons or TNT costs points and
  * balance, so ×1.5 did not pay; ×2.5 until loop 7a shrank the landing combo)
  * and lets you toss every X for free */
@@ -1862,6 +1989,7 @@ function newLeg() {
   r.customer = c;
   r.request = !level ? makeRequest(r.stop, r.request && r.request.kind) :
     level.ask.kind === 'crates' ? { kind: 'crates', n: cratesAsk() } : { ...level.ask };
+  planQueue(r);
   // crates already handed out came from the old mix
   if (level || was) for (const k of ['parcel', 'hold', 'preview']) if (G[k]) G[k] = nextParcel();
   G.legLeaned = false; // NO HANDS judges each leg on its own
@@ -2019,6 +2147,7 @@ function strikeBridge(r, dt) {
 function updateRoute(dt) {
   const r = G.route;
   r.t += dt; r.since = (r.since || 0) + dt;   // since: time in this phase (r.t is reused by the count)
+  if (r.phase === 'ride') r.rideT = (r.rideT || 0) + dt; // the crate queue's pace
   r.reqPulse = Math.max(0, (r.reqPulse || 0) - dt / 1.2);
   if (r.phase === 'ride') {
     r.legLeft -= G.speed * dt;
@@ -2157,6 +2286,14 @@ function attach(d) {
   const di = G.debris.indexOf(d);
   if (di >= 0) G.debris.splice(di, 1);
 
+  // three balloons in a row: the big lift, announced once as it forms
+  const trio = balloonTrio();
+  if (trio && !G.balloonTrio && item.type === 'balloon') {
+    popup(ax, ay - 66, tr('pop.trio', { n: BALLOON.trioBonus }), '#c8f5a0', 22);
+    G.bonus += BALLOON.trioBonus;
+    AUDIO.lift(4); buzz('fuse');
+  }
+  G.balloonTrio = trio;
   // fusion: ice cream freezes the same-type run beneath it (up to 3) + itself
   if (item.type === 'icecream' && n > 0) {
     const run = [];
@@ -2549,13 +2686,37 @@ function prepHazards() {
   while (rr.passed.length && (rr.passed.length > 3 || pos - rr.passed[0].at > 40)) rr.passed.shift();
   updateBird(rr, n, u);
 }
+/* balloon crates hold the tower up (owner, Dec 28: "Both"): each one takes
+ * BALLOON.lift off the tipping pull all the time, and near a fall (from
+ * pushFrom of the top crate's fall angle, full at pushFull) every balloon in
+ * the tower, up to `max`, cancels `push` of what is left of the tipping
+ * pull. Three cancel under half of it, so the push never replaces the lean:
+ * it buys time at the brink. */
+const BALLOON = { lift: 0.10, liftMax: 0.5, push: 0.15, pushFrom: 0.6, pushFull: 0.9, max: 3, trioLift: 0.40, trioBonus: 60 };
+/* three balloon crates in a row (owner, Dec 29: the bonus the crate queue
+ * sets up): together they take trioLift off the tipping pull, instead of
+ * lift each, so the tower clearly sways slower while they hold */
+function balloonTrio(stack) {
+  const st = stack || G.stack;
+  for (let i = 0; i + 2 < st.length; i++) if (st[i].type === 'balloon' && st[i + 1].type === 'balloon' && st[i + 2].type === 'balloon') return true;
+  return false;
+}
+function balloonLift(balloons, trio) {
+  return Math.min(BALLOON.liftMax, Math.max(trio ? BALLOON.trioLift : 0, BALLOON.lift * balloons));
+}
+/* 0..max: how hard the balloons pull back now, in balloons' worth */
+function balloonPush(balloons, absAngle) {
+  if (!balloons || !G.stack.length) return 0;
+  const d = absAngle / fallAngle(G.stack[G.stack.length - 1]);
+  return Math.min(balloons, BALLOON.max) * clamp((d - BALLOON.pushFrom) / (BALLOON.pushFull - BALLOON.pushFrom), 0, 1);
+}
 function stepBalance(h) {
   if (G.lesson.on) { stepLesson(h); return; }
   const n = G.stack.length, u = instability(n);
   // gravity torque, shifted by placement imbalance (bias): sloppy stacking tips the equilibrium
   let gTorq = 1.5 + Math.min(n, 10) * 0.07 + INSTAB.torque * u;
   const balloons = G.stack.reduce((a, s) => a + (s.type === 'balloon' ? 1 : 0), 0);
-  gTorq *= Math.max(0.5, 1 - 0.1 * balloons);
+  gTorq *= 1 - balloonLift(balloons, G.balloonTrio);
   let mean = 0;
   const L = Math.min(4, n);
   for (let i = n - L; i < n; i++) mean += G.stack[i].offset;
@@ -2587,6 +2748,8 @@ function stepBalance(h) {
   }
   G.omega += (gTorq * (Math.sin(G.angle) - Math.sin(bias)) - leanT - damp * G.omega) * h;
   G.omega += -G.angle * k * h;
+  // near a fall each balloon cancels BALLOON.push of the tipping pull: a slower fall, never a hold
+  G.omega -= Math.sign(G.angle) * balloonPush(balloons, a) * BALLOON.push * gTorq * Math.abs(Math.sin(G.angle)) * h;
   const rr = G.route;
   if (rr.phase !== 'ride') {
     G.omega *= Math.exp(-6 * h); G.angle *= Math.exp(-3 * h);
@@ -2652,6 +2815,14 @@ function updateDanger() {
   } else if (d < DANGER.rearm) G.dangerArmed = true;
   AUDIO.creak(d, active);
   AUDIO.muffle(d, active);
+  /* the balloons' pull, 0..1, for the 3D bunch (strings go tight, the bunch
+   * leans away from the fall) and a soft whoosh once per approach */
+  G.balloonTrio = balloonTrio();
+  const nb = active ? Math.min(BALLOON.max, G.stack.reduce((a, s) => a + (s.type === 'balloon' ? 1 : 0), 0)) : 0;
+  const pull = nb ? balloonPush(nb, Math.abs(G.angle)) / BALLOON.max : 0;
+  G.balloonPush = pull;
+  if (pull > 0 && G.balloonArmed !== false) { G.balloonArmed = false; AUDIO.lift(nb); }
+  else if (pull <= 0 && d < BALLOON.pushFrom - 0.1) G.balloonArmed = true;
 }
 
 function update(dt) {
@@ -2694,7 +2865,11 @@ function update(dt) {
       // carrying
     } else if (G.incoming > 0) {
       G.incoming -= dt / 0.35;
-      if (G.incoming <= 0) { G.incoming = 0; G.parcel = G.hold; G.hold = null; AUDIO.pop(); }
+      if (G.incoming <= 0) {
+        G.incoming = 0; G.parcel = G.hold; G.hold = null; AUDIO.pop();
+        // the player's pace between crates, for the queue's plan and its last crate
+        if (G.route && G.route.phase === 'ride') G.route.handed = (G.route.handed || 0) + 1;
+      }
     } else {
       G.reload -= dt;
       if (G.reload <= 0) {

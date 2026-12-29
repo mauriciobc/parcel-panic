@@ -246,6 +246,9 @@ test('a leg started mid-ride (failed delivery on the road) is as long as one fro
 
 test('a failed delivery on the road does not brake the bike: the new leg keeps its pace', () => {
   const g = makeGame({ seed: 6 }); g.api.start();
+  // flat road: an uphill ramp early in the new leg slows the bike by design
+  // (loop P5), and which leg draws one depends on the random draws before it
+  g.G.noSlopes = true;
   const T = g.T, calm = () => { g.G.noHoles = true; g.G.holeWarn = 0; g.G.angle = 0; g.G.omega = 0; };
   for (const stop of [4, 12]) {
     g.G.route.stop = stop; g.G.speed = 0; T.newLeg();           // stop 5 / 13, at full speed
