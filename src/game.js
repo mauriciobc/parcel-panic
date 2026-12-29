@@ -1331,7 +1331,7 @@ function resetRun() {
   G.bumpKick = 0; G.bird = null; G.slope = 0;
   G.danger = 0; G.dangerArmed = true;
   AUDIO.creak(0, false); AUDIO.muffle(0, false);
-  G.milestone = 500; G.refuseLeft = REFUSE_MAX; physAcc = 0;
+  G.milestone = 500; G.refuseLeft = REFUSE_MAX; physAcc = 0; G.jettisons = 0;
   G.route = { stop: 0, rep: ROUTE.rep, legLen: 0, legLeft: 0, customer: '', phase: 'ride', t: 0,
     countI: 0, sum: 0, total: 0, failed: false, delivered: 0, carry: 0, carried: 0,
     request: null, requestsMet: 0, metStreak: 0, lastMet: false, reqPulse: 0, lastTower: 0, holes: [], passed: [], birds: [], prof: [],
@@ -1485,6 +1485,49 @@ function refuse() {
   G.parcel = null;
   G.reload = 0.45;
   AUDIO.whoosh();
+  return true;
+}
+
+/* jettison (loop M3, Game Mechanic Mixer card 223 Stage separation): a flick
+ * up throws the top crate off the tower to save it. It costs a toss like a
+ * refuse (free for a banned type), only on the ride, only with 2+ crates. Its
+ * value is gone with it; a live TNT goes off on the street, clear of the tower. */
+const JETTISON = { min: 2, vx: 520, vy: -560, kick: 0.4 };
+function jettison() {
+  if (!G.running || G.over) return false;
+  if (!G.route || G.route.phase !== 'ride') return false;
+  const n = G.stack.length;
+  if (n === 0) return false;
+  const x = crateX(n - 1), y = RACK_Y + G.camOff - (n - 0.5) * PARCEL_H;
+  if (n < JETTISON.min) {
+    popup(x, y - 30, tr('pop.dumpOne'), '#ffb3ac', 17);
+    AUDIO.click(); buzz('miss');
+    return false;
+  }
+  const top = G.stack.at(-1), free = freeToss(top.type);
+  if (G.refuseLeft <= 0 && !free) {
+    popup(x, y - 30, tr('pop.noToss'), '#ffb3ac', 17);
+    AUDIO.click(); buzz('miss');
+    return false;
+  }
+  if (!free) G.refuseLeft--;
+  G.stack.pop();
+  if (G.towerBadge) G.towerBadge.lost++;
+  G.combo = 0;
+  const side = Math.sign(G.angle || G.omega || (x < VW / 2 ? -1 : 1)) || 1; // thrown off the way it leans
+  const d = {
+    x, y, vx: side * JETTISON.vx, vy: JETTISON.vy, rot: G.angle, vr: side * 8,
+    type: top.type, value: top.value, kind: 'lost', tossed: true, frozen: top.frozen,
+    defused: top.defused, insulated: top.insulated, cracked: top.cracked, soaked: top.soaked,
+  };
+  if (liveTNT(top)) { d.bomb = true; d.clear = true; d.tossed = false; } // goes off on the street, harmless
+  else if (top.type === 'balloon') { d.kind = 'float'; d.vy = -220; d.vx = side * 90; }
+  G.debris.push(d);
+  G.omega = -side * JETTISON.kick; // throwing the top off the way it leans pushes the rest back upright (as a tip-off does)
+  syncSynergy();
+  popup(x, y - 30, free ? tr('pop.dumpFree') : G.refuseLeft > 0 ? tr('pop.dumpLeft', { n: G.refuseLeft }) : tr('pop.dumpLast'), '#cfe3ff', 19);
+  AUDIO.whoosh(); buzz('drop');
+  G.jettisons = (G.jettisons || 0) + 1;
   return true;
 }
 
@@ -2812,6 +2855,12 @@ function update(dt) {
     }
     if (d.y > groundY - 10) {
       if (d.tossed) { G.debris.splice(i, 1); continue; }
+      if (d.bomb && d.clear) { // a jettisoned TNT: noise and smoke, the tower is out of reach
+        blastFx(d.x, groundY - 10);
+        popup(d.x, groundY - 70, tr('pop.clearBlast'), '#ffd447', 19);
+        G.debris.splice(i, 1);
+        continue;
+      }
       if (d.bomb) {
         groundBlast(d.x, groundY - 10);
         G.debris.splice(i, 1);
@@ -3827,7 +3876,7 @@ cv.addEventListener('pointermove', e => {
   const p = canvasPoint(e), x = p.x, y = p.y;
   const dx = x - pointer.x0, dy = y - pointer.y0;
   pointer.x = x; pointer.y = y;
-  if (!pointer.dragged && dy > GESTURE.tapSlop && dy > Math.abs(dx) * GESTURE.swipeRatio) { dragLean = 0; return; } // a downward swipe never leans
+  if (!pointer.dragged && Math.abs(dy) > GESTURE.tapSlop && Math.abs(dy) > Math.abs(dx) * GESTURE.swipeRatio) { dragLean = 0; return; } // a swipe up or down never leans
   if (Math.abs(dx) > GESTURE.dragX) pointer.dragged = true;
   if (pointer.dragged) {
     dragLean = clamp(Math.sign(dx) * Math.max(0, Math.abs(dx) - GESTURE.dragX) / 75, -1, 1);
@@ -3853,6 +3902,7 @@ function pointerEnd(e) {
     if (keyLean === 0 && G.leanHold === null) G.leanIn = 0;
   }
   if (dy > GESTURE.swipeDy && dy > Math.abs(dx) * GESTURE.swipeRatio && dt < GESTURE.swipeMs) { G.leanIn = 0; dragLean = 0; refuse(); return; }
+  if (-dy > GESTURE.swipeDy && -dy > Math.abs(dx) * GESTURE.swipeRatio && dt < GESTURE.swipeMs) { G.leanIn = 0; dragLean = 0; jettison(); return; } // flick up: throw the top crate off
   if (Math.abs(dy) > GESTURE.tapSlop) return; // a short flick is not a tap: never drop by accident
   const toss = tossRect();
   if (toss && inRect(toss, pointer.x0, pointer.y0)) refuse(); // a button: a slow press counts too
@@ -3886,6 +3936,7 @@ window.addEventListener('keydown', e => {
   else if (e.code === 'ArrowLeft') keyLean = -1;
   else if (e.code === 'ArrowRight') keyLean = 1;
   else if (e.code === 'ArrowDown') { e.preventDefault(); if (G.running) refuse(); }
+  else if (e.code === 'ArrowUp') { e.preventDefault(); if (G.running) jettison(); }
   else if (e.code === 'KeyM') AUDIO.setMuted(!AUDIO.muted);
   else if (e.code === 'KeyR' && G.over && !restartLocked()) startRun();
 });
@@ -4126,6 +4177,7 @@ const api = {
   reset() { firstGesture(); startRun(); },
   drop() { drop(); },
   refuse() { return refuse(); },
+  jettison() { return jettison(); },
   choose(kind) { return chooseDelivery(kind === 'continue' ? 'continue' : 'deliver'); },
   // lean(v): the given lean holds steadily until lean(0) clears it.
   // Real pointer/keyboard lean is untouched (keyboard > drag > hold > decay).
