@@ -344,7 +344,8 @@ test('the HUD draws the stake on the buttons, hides STACK, and greys CONTINUE at
   toChoice(g);
   let st = g.api.state().route, t = g.drawn();
   assert.ok(t.includes('DELIVER +' + st.deliverValue), t.join('|'));
-  assert.ok(t.includes('×1.5 → +' + st.continueValue + ' · NEW REQ'), t.join('|'));
+  assert.ok(t.includes('×1.5 → +' + st.continueValue), t.join('|'));
+  assert.ok(t.includes('NEXT: ' + g.T.requestLabel(st.next.ask)), 'the next ask shows above CONTINUE (loop M1)');
   assert.ok(t.includes('8 CRATES'));
   assert.ok(!t.includes('STACK'), 'STACK chip hidden');
   g.step(0.3, calm(g)); g.T.chooseDelivery('continue');

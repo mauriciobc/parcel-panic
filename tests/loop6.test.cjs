@@ -235,13 +235,14 @@ test('the banners and PASS! are drawn where the layout says', () => {
   assert.ok(pass, 'PASS! drawn'); assert.strictEqual(pass.y, g.T.GAUGE.y - 14);
 });
 
-test('the buttons say what their numbers include: DELIVER marks a met request, CONTINUE warns of a new one', () => {
+test('the buttons say what their numbers include: DELIVER marks a met request, CONTINUE shows the next one (loop M1)', () => {
   const g = setup(FIVE, { kind: 'crates', n: 5 });
   toChoice(g);
   let t = g.drawn(), st = g.api.state().route;
   assert.ok(t.includes('5 CRATES · REQ ✓'), t.join('|'));
-  assert.ok(t.includes('×1.5 → +' + st.continueValue + ' · NEW REQ'), t.join('|'));
-  // CONTINUE leaves the next request out: same crates × 1.5, no request bonus
+  assert.ok(t.includes('×1.5 → +' + st.continueValue), t.join('|'));
+  assert.ok(t.includes('NEXT: ' + g.T.requestLabel(st.next.ask)), t.join('|'));
+  // CONTINUE's number leaves the next request out: same crates × 1.5, no request bonus
   assert.strictEqual(st.continueValue, 4 * 15 + 30);
   assert.strictEqual(st.deliverValue, 90, 'DELIVER has the request ×1.5 in it');
   g.G.route.request = { kind: 'crates', n: 9 };

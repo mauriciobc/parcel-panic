@@ -1814,17 +1814,9 @@ function carryMult(k) { return Math.pow(ROUTE.carryStep, k); }
 function heightMult(n) {
   return 1 + Math.min(ROUTE.heightMax, Math.max(0, n - ROUTE.heightFrom) * ROUTE.heightStep);
 }
-function newLeg() {
-  const r = G.route;
-  const was = r.level;
-  r.stop++;
-  r.level = levelAt(r.stop); r.nextLevel = levelAt(r.stop + 1); r.bridge = null; r.card = false;
-  const level = LEVELS[r.level];
-  // +50 m per stop, but no longer than this stop's time budget allows,
-  // counting the pull-away and the speed ramp (whole 10 m)
-  // timed from a standstill: a leg's length depends on the stop alone, so a
-  // leg started mid-ride (a failed delivery on the road) or at the run start
-  // is never longer than one that pulls away from a stop
+/* a leg's road from its stop: length, relief, potholes and birds (also
+ * planned one stop ahead, so CONTINUE can show what is coming) */
+function buildRoad(r, level) {
   const cap = ROUTE.firstLeg + (r.stop - 1) * ROUTE.legStep, budget = legBudget(r.stop);
   // the relief comes first: the leg's length is timed with its ramps
   r.prof = G.noSlopes ? [] : !level ? makeProfile(cap, r.stop) :
@@ -1857,10 +1849,49 @@ function newLeg() {
     r.birds = G.noHoles ? [] : level.birds.map(f => ({ t: f * ride, perch: false }));
     r.holes = r.holes.filter(h => !r.birds.some(b => Math.abs(h.t - b.t) < ROUTE.birdHoleGap));
   }
+}
+/* at the choice (loop M1, owner Dec 29): draw the next stop's road and the
+ * ask a carried tower would get there, so CONTINUE shows them before you bet.
+ * The road is the same either way (both leave from a standstill); DELIVER
+ * starts a fresh tower, whose ask is drawn as before when it leaves. */
+function planNext(r) {
+  const keep = {}, KEYS = ['stop', 'level', 'prof', 'legLen', 'rampFrom', 'legLeft', 'aheadWarn', 'holes', 'birds', 'passed', 'carry', 'carried'];
+  for (const k of KEYS) keep[k] = r[k];
+  const v = G.speed; G.speed = 0;
+  r.stop = keep.stop + 1; r.level = levelAt(r.stop);
+  const level = LEVELS[r.level];
+  buildRoad(r, level);
+  const road = { legLen: r.legLen, prof: r.prof, rampFrom: r.rampFrom, holes: r.holes, birds: r.birds };
+  let ask = null;
+  if (canCarryAt(keep.carry)) {
+    r.carry = keep.carry + 1; r.carried = keep.carried + 1;
+    ask = !level ? makeRequest(r.stop, r.request && r.request.kind) :
+      level.ask.kind === 'crates' ? { kind: 'crates', n: cratesAsk() } : { ...level.ask };
+  }
+  for (const k of KEYS) r[k] = keep[k];
+  G.speed = v;
+  r.next = { stop: keep.stop + 1, road, ask };
+}
+function canCarryAt(carry) { return carry < ROUTE.carryMax; }
+function newLeg() {
+  const r = G.route;
+  const was = r.level;
+  r.stop++;
+  r.level = levelAt(r.stop); r.nextLevel = levelAt(r.stop + 1); r.bridge = null; r.card = false;
+  const level = LEVELS[r.level];
+  // +50 m per stop, but no longer than this stop's time budget allows,
+  // counting the pull-away and the speed ramp (whole 10 m)
+  // timed from a standstill: a leg's length depends on the stop alone, so a
+  // leg started mid-ride (a failed delivery on the road) or at the run start
+  // is never longer than one that pulls away from a stop
+  const plan = r.next; r.next = null; // the road and the CONTINUE ask drawn at the last stop (loop M1)
+  if (plan && plan.stop === r.stop) Object.assign(r, plan.road, { legLeft: plan.road.legLen, aheadWarn: false, passed: [] });
+  else buildRoad(r, level);
   G.bird = null;
   let c; do { c = CUSTOMERS[(Math.random() * CUSTOMERS.length) | 0]; } while (c === r.customer && CUSTOMERS.length > 1);
   r.customer = c;
-  r.request = !level ? makeRequest(r.stop, r.request && r.request.kind) :
+  r.request = plan && plan.stop === r.stop && plan.ask && r.carry > 0 ? { ...plan.ask } : // the ask CONTINUE showed
+    !level ? makeRequest(r.stop, r.request && r.request.kind) :
     level.ask.kind === 'crates' ? { kind: 'crates', n: cratesAsk() } : { ...level.ask };
   // crates already handed out came from the old mix
   if (level || was) for (const k of ['parcel', 'hold', 'preview']) if (G[k]) G[k] = nextParcel();
@@ -1955,7 +1986,7 @@ function deliverPreview() {
   let s = 0; for (const it of G.stack) s += Math.round(deliveryWorth(it));
   return Math.round(s * heightMult(G.stack.length) * reqMult());
 }
-function continuePreview() { // the same crates one stop later, before that stop's request (not known yet)
+function continuePreview() { // the same crates one stop later, before that stop's request (shown above the button, not counted)
   let s = 0; for (const it of G.stack) s += Math.round(crateWorth(it) * carryMult((it.carry || 0) + 1));
   return Math.round(s * heightMult(G.stack.length));
 }
@@ -2043,6 +2074,7 @@ function updateRoute(dt) {
     if (r.t >= ROUTE.brakeT && !G.debris.some(d => d.kind === 'falling' || d.bomb) && !(bridge && G.stack.length > r.request.n)) {
       if (G.stack.length < ROUTE.minCrates) { failDelivery(tr('fail.few')); return; }
       r.phase = 'choose'; r.t = 0; r.tick = 0;
+      planNext(r);
       AUDIO.click();
     }
   } else if (r.phase === 'choose') {
@@ -3516,6 +3548,30 @@ function continueSub() {
   if (levelAt(G.route.stop + 1) === 'bridge') return tr('choice.bridgeSub', { m, n: LEVELS.bridge.ask.n });
   return tr('choice.continueSub', { m, n: continuePreview() });
 }
+/* above CONTINUE (loop M1): the ask a carried tower gets at the next stop and
+ * what the road holds, so carrying is a bet you can see. The STACK chip that
+ * shares this band hides during the choice. */
+function nextPreview() {
+  const r = G.route, n = r && r.next;
+  if (!n || n.stop !== r.stop + 1) return null;
+  const road = n.road;
+  return { ask: n.ask, holes: road.holes.length, birds: road.birds.length };
+}
+function drawNextChip(q) {
+  const p = nextPreview();
+  if (!p || !p.ask) return;
+  const h = 40, y = q.y - h - 8;
+  roundChip(q.x, y, q.w, h, 12, '#142742', '#ffe2b8', 1.5, 2);
+  cx2.save();
+  cx2.textAlign = 'center';
+  cx2.fillStyle = '#ffe2b8';
+  cx2.font = labelFont(12.5, 11);
+  cx2.fillText(tr('choice.next', { req: requestLabel(p.ask) }), q.x + q.w / 2, y + 16, q.w - 12);
+  cx2.fillStyle = 'rgba(255,255,255,0.9)';
+  cx2.font = labelFont(11.5, 10.5);
+  cx2.fillText(tr('choice.road', { h: p.holes, b: p.birds }), q.x + q.w / 2, y + 32, q.w - 12);
+  cx2.restore();
+}
 function drawChoice() {
   const r = G.route;
   if (!r || r.phase !== 'choose' || G.over) return;
@@ -3537,7 +3593,7 @@ function drawChoice() {
     cx2.restore();
   };
   btn(L.deliver, '#1a7a52', urgent ? '#ffd447' : '#a9f5cf', tr('choice.deliver', { n: deliverPreview() }), deliverSub());
-  if (canCarry()) btn(L.cont, '#a3570f', '#ffe2b8', tr('choice.continue'), continueSub());
+  if (canCarry()) { btn(L.cont, '#a3570f', '#ffe2b8', tr('choice.continue'), continueSub()); drawNextChip(L.cont); }
   else btn(L.cont, '#4b5568', 'rgba(255,255,255,0.35)', tr('choice.maxCarry'), tr('choice.reached', { m: tmult(carryMult(r.carry)) }));
   cx2.fillStyle = 'rgba(4,12,24,0.55)'; rr(cx2, L.bar.x, L.bar.y, L.bar.w, L.bar.h, 3); cx2.fill();
   cx2.fillStyle = urgent ? '#ffd447' : '#a9f5cf'; rr(cx2, L.bar.x, L.bar.y, L.bar.w * left, L.bar.h, 3); cx2.fill();
@@ -3983,7 +4039,7 @@ function syncSR(force) {
   // same instruction would be read again at every change
   const note = G.srNote && G.t - G.srNote.t < 3 ? G.srNote.txt : G.lesson.on && G.lesson.state !== 'timeout' ? lessonSay() : '';
   const phaseTxt = phase === 'ride' ? tr('sr.ride', { m: Math.ceil(G.route.legLeft), stop: G.route.stop }) :
-     phase === 'choose' ? tr('sr.choose', { stop: G.route.stop }) :
+     phase === 'choose' ? tr('sr.choose', { stop: G.route.stop }) + (nextPreview()?.ask && canCarry() ? ' ' + tr('sr.chooseNext', { req: requestLabel(nextPreview().ask) }) : '') :
      phase === 'count' || phase === 'done' ? tr('sr.delivering', { stop: G.route.stop }) : tr('sr.arriving', { stop: G.route.stop });
   const txt = note || tr('sr.score', { score: Math.floor(G.scoreF + G.bonus), n: G.stack.length, phase: phaseTxt, danger: danger ? tr('sr.danger') : '' });
   if (force || txt !== srKey) { srKey = txt; if (srStatus) srStatus.textContent = txt; }
@@ -4167,6 +4223,7 @@ const api = {
         requestsMet: G.route.requestsMet, metStreak: G.route.metStreak, lastMet: G.route.lastMet,
         canCarry: canCarry(), deliverValue: G.route.phase === 'choose' ? deliverPreview() : null,
         continueValue: G.route.phase === 'choose' && canCarry() ? continuePreview() : null,
+        next: G.route.phase === 'choose' && canCarry() ? nextPreview() : null,
         chooseLeft: G.route.phase === 'choose' ? +Math.max(0, ROUTE.chooseT - G.route.t).toFixed(2) : null } : null,
       aimX: +aimX().toFixed(1),
       stackX: Math.round(stackTopX(G.stack.length - 1)),
