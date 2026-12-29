@@ -118,10 +118,13 @@ test('3.2 one danger tick at 0.72, no continuous buzz, re-arm below 0.6', () => 
   assert.equal(g.vibes.length, vibes0 + 1, 'never buzzes continuously');
   g.step(0.1, pin(g, 0.19));              // 0.633: still above re-arm
   assert.equal(g.vibes.length, vibes0 + 1);
-  g.step(0.1, pin(g, 0.12));              // 0.40: re-arm
+  g.step(0.1, pin(g, 0.12));              // 0.40: re-arm (and back from 0.87: a CLOSE CALL, loop M2, buzzes once)
+  assert.equal(g.vibes.length, vibes0 + 2, 'the CLOSE CALL buzz, not a danger tick');
+  assert.equal(H.lastKind, 'perfect');
   g.advanceClock(1000);
   g.step(0.1, pin(g, 0.23));              // crosses again
-  assert.equal(g.vibes.length, vibes0 + 2, 'one fresh tick on the next approach');
+  assert.equal(g.vibes.length, vibes0 + 3, 'one fresh tick on the next approach');
+  assert.equal(H.lastKind, 'danger');
   assert.equal(g.T.DANGER.tick, 0.72);
   assert.equal(g.T.DANGER.rearm, 0.6);
   g.els.setHaptics.dispatch('change', { target: { checked: false } });

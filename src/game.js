@@ -660,6 +660,12 @@ const AUDIO = {
   freezeSfx() { this.tone('triangle', 1200, 1600, 0.12, 0.15, 0, true); this.tone('triangle', 1600, 2100, 0.14, 0.13, 0.06, true); },
   defuse() { this.tone('triangle', 1500, 700, 0.25, 0.2, 0, true); this.noise(0.15, 0.12, 4200, 0.05); },
   rearm() { this.tone('square', 240, 240, 0.09, 0.22); this.tone('square', 190, 190, 0.12, 0.22, 0.12); },
+  closeCall(n) { // relief: a falling breath, then a bright pair that climbs with the streak
+    this.noise(0.16, 0.08, 1800);
+    const f = 620 + 120 * (n || 1);
+    this.tone('square', f, f, 0.08, 0.18, 0.06, true);
+    this.tone('square', f * 1.335, f * 1.335, 0.14, 0.18, 0.14, true);
+  },
   insulate() { this.tone('sine', 900, 1500, 0.16, 0.14, 0, true); },
   inertFall() { this.tone('sine', 700, 120, 0.4, 0.16); this.noise(0.2, 0.22, 3000, 0.35); this.tone('triangle', 1600, 700, 0.12, 0.1, 0.38); },
   pop() { this.tone('sine', 500, 900, 0.08, 0.2); },
@@ -1101,6 +1107,7 @@ const G = {
   fallAngle: THFALL,
   danger: 0,               // |angle| / fallAngle(top): presentation only, never feeds physics
   dangerArmed: true,       // one warning tick per approach to the brink
+  closeArmed: false, closeN: 0, closeStreak: 0, closeCalls: 0, // CLOSE CALL (loop M2)
   perfectRadius, goodRadius: GOOD_ACC * PARCEL_W / 2, supportRadius: PARCEL_W * 0.55, supportTol: PARCEL_W * 0.55,
   t: 0, fps: 60, milestone: 500,
   // v2: spectacle + escalation
@@ -1329,7 +1336,7 @@ function resetRun() {
   G.stack = [{ type: 'standard', value: 10, offset: 0, frozen: false, squash: 0, bob: 0 }];
   G.debris.length = 0; G.camOff = 0; G.shakeT = 0; G.freezeClumps = 0; G.detachCd = 0;
   G.bumpKick = 0; G.bird = null; G.slope = 0;
-  G.danger = 0; G.dangerArmed = true;
+  G.danger = 0; G.dangerArmed = true; G.closeArmed = false; G.closeStreak = 0; G.closeCalls = 0;
   AUDIO.creak(0, false); AUDIO.muffle(0, false);
   G.milestone = 500; G.refuseLeft = REFUSE_MAX; physAcc = 0;
   G.route = { stop: 0, rep: ROUTE.rep, legLen: 0, legLeft: 0, customer: '', phase: 'ride', t: 0,
@@ -1869,6 +1876,7 @@ function newLeg() {
   r.reqPulse = 1; // the chip pops so the new ask is noticed
   r.phase = 'ride'; r.t = 0; r.countI = 0; r.sum = 0; r.total = 0;
   G.refuseLeft = REFUSE_MAX; // tosses are per leg
+  G.closeStreak = 0; G.closeArmed = false; // CLOSE CALL streaks are per stretch
 }
 /* when the bike reaches each ramp's start (s from the leg start), ridden ahead
  * with the same pull-away, speed ramp and relief for the slope countdown */
@@ -2320,6 +2328,7 @@ function detachTop(reason) {
   const top = G.stack.pop();
   if (G.towerBadge) G.towerBadge.lost++;
   G.perfRun = 0;
+  G.closeArmed = false; G.closeStreak = 0; // a fall ends the CLOSE CALL streak
   const y = RACK_Y + G.camOff - (n - 0.5) * PARCEL_H;
   const sway = Math.sign(G.omega || G.angle || 1);
   const d = {
@@ -2641,10 +2650,16 @@ function safeBalance(h) {
  * crate's fall angle drives the creak, the single warning tick and the music
  * muffle. Purely presentational — it never touches angle, omega or the stack. */
 const DANGER = { tick: 0.72, rearm: 0.6 };
+/* CLOSE CALL (loop M2, owner Dec 29; card 104 Near-miss streak): bring the
+ * tower back from past `from` of the fall angle to under `back` with no crate
+ * lost and it pays `step`, then 2x and 3x `step` for the next ones on the same
+ * stretch, at most `max` steps. A fall or a new stretch resets the streak. */
+const CLOSE = { from: 0.85, back: 0.5, step: 25, max: 3 };
 function updateDanger() {
   const active = G.running && !G.over && !G.paused && G.stack.length > 0;
   const d = active ? Math.abs(tiltRatio()) : 0;
   G.danger = d;
+  closeCall(d, active);
   G.supportTol = supportTol(); // one shared support boundary for sim + telegraph
   if (d >= DANGER.tick && G.dangerArmed) {
     G.dangerArmed = false;
@@ -2652,6 +2667,22 @@ function updateDanger() {
   } else if (d < DANGER.rearm) G.dangerArmed = true;
   AUDIO.creak(d, active);
   AUDIO.muffle(d, active);
+}
+function closeCall(d, active) {
+  const ride = active && G.route && G.route.phase === 'ride';
+  if (!ride) { G.closeArmed = false; return; }
+  if (!G.closeArmed && d >= CLOSE.from) { G.closeArmed = true; G.closeN = G.stack.length; return; }
+  if (!G.closeArmed) return;
+  if (G.stack.length < G.closeN) { G.closeArmed = false; G.closeStreak = 0; return; } // it fell after all
+  if (d < CLOSE.back) {
+    G.closeArmed = false;
+    G.closeStreak = Math.min(CLOSE.max, (G.closeStreak || 0) + 1);
+    const pts = CLOSE.step * G.closeStreak, n = G.stack.length;
+    G.bonus += pts;
+    G.closeCalls = (G.closeCalls || 0) + 1;
+    popup(crateX(Math.max(0, n - 1)), RACK_Y + G.camOff - n * PARCEL_H - 46, tr('pop.closeCall', { n: pts }), '#ffd447', 22);
+    AUDIO.closeCall(G.closeStreak); buzz('perfect');
+  }
 }
 
 function update(dt) {

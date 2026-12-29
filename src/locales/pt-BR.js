@@ -136,6 +136,7 @@ I18N.register('pt-BR', {
   'pop.reqMiss': 'PEDIDO FALHOU',
   'pop.fused': 'FUNDIU +30',
   'pop.frozen': 'GELOU +30',
+  'pop.closeCall': 'QUASE! +{n}',
   'pop.perfect': 'PERFEITO +{n}',
   'pop.perfectMile': 'PERFEITO +{n} · MARCO',
   'pop.good': 'BOM · {n}',
