@@ -136,6 +136,7 @@ I18N.register('en', {
   'pop.reqMiss': 'REQUEST MISSED',
   'pop.fused': 'FUSED +30',
   'pop.frozen': 'FROZEN +30',
+  'pop.closeCall': 'CLOSE CALL! +{n}',
   'pop.perfect': 'PERFECT +{n}',
   'pop.perfectMile': 'PERFECT +{n} · MILESTONE',
   'pop.good': 'GOOD · {n}',
