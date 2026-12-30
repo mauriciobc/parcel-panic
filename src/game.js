@@ -1329,7 +1329,7 @@ function resetRun() {
   G.scoreF = 0; G.bonus = 0; G.combo = 0;
   G.swingPhase = rnd(0, TAU); G.parcel = null; G.reload = 0.2; G.incoming = 1;
   G.route = null;
-  G.hold = nextParcel(); G.preview = nextParcel(); G.preview2 = nextParcel(); G.reserve = null; G.reserveSwaps = 0;
+  G.hold = nextParcel(); G.preview = nextParcel(); G.preview2 = nextParcel(); G.reserve = null; G.reserveSwaps = 0; G.reserveSpent = 0;
   G.stack = [{ type: 'standard', value: 10, offset: 0, frozen: false, squash: 0, bob: 0 }];
   G.debris.length = 0; G.camOff = 0; G.shakeT = 0; G.freezeClumps = 0; G.detachCd = 0;
   G.bumpKick = 0; G.bird = null; G.slope = 0;
@@ -1547,28 +1547,31 @@ function nextParcel() {
 }
 /* the reserve (loop M4, Game Mechanic Mixer cards 189 Reserve piece + 312
  * Next piece preview): tap the HOLD tile to put the claw's crate away and take
- * the kept one. One swap per crate: the crate that comes out of the reserve
- * can't go straight back. It keeps its crate from stop to stop. */
+ * the kept one. As many swaps as you like, 20 points each (owner, Dec 30; the
+ * score must cover it). It keeps its crate from stop to stop. */
+const RESERVE = { cost: 20 };
 function reserveRect() {
   if (!G.route || G.route.phase !== 'ride') return null;
   return { x: VW - SAFE_R - 108 - 8 - 62, y: VH - SAFE_B - 58, w: 62, h: 44 }; // beside TOSS, on the bottom row
 }
 function canSwap() {
-  return !!(G.running && !G.over && G.route && G.route.phase === 'ride' && G.parcel && G.incoming <= 0 && !G.parcel.fromReserve);
+  return !!(G.running && !G.over && G.route && G.route.phase === 'ride' && G.parcel && G.incoming <= 0 && G.scoreF + G.bonus >= RESERVE.cost);
 }
 function swapReserve() {
   if (!G.running || G.over || !G.route || G.route.phase !== 'ride') return false;
   if (!G.parcel || G.incoming > 0) return false;
   const q = reserveRect(), x = q ? q.x + q.w / 2 : VW - 40, y = q ? q.y - 8 : VH - 140;
-  if (G.parcel.fromReserve) {
-    popup(x, y, tr('pop.holdOnce'), '#ffb3ac', 16);
+  if (G.scoreF + G.bonus < RESERVE.cost) {
+    popup(x, y, tr('pop.holdBroke', { n: RESERVE.cost }), '#ffb3ac', 16);
     AUDIO.click(); buzz('miss');
     return false;
   }
+  G.bonus -= RESERVE.cost; G.reserveSpent = (G.reserveSpent || 0) + RESERVE.cost;
+  popup(x, y, tr('pop.holdCost', { n: RESERVE.cost }), '#cfe3ff', 17);
   const out = G.reserve, put = { type: G.parcel.type, value: G.parcel.value };
   G.reserve = put;
   if (out) {
-    G.parcel = { type: out.type, value: out.value, fromReserve: true };
+    G.parcel = { type: out.type, value: out.value };
   } else {
     G.parcel = null; G.reload = 0.25; // an empty reserve: the next crate comes a little sooner than after a toss
   }
@@ -2147,7 +2150,7 @@ function drawReserve() {
   cx2.textAlign = 'center';
   cx2.font = labelFont(11.5, 11);
   cx2.fillStyle = live ? '#bff3ff' : '#9fb6d8';
-  cx2.fillText(tr('hud.reserve'), q.x + q.w / 2, q.y + 12, 54);
+  cx2.fillText(tr('hud.reserve', { n: RESERVE.cost }), q.x + q.w / 2, q.y + 12, 54);
   if (G.reserve) {
     const P = NEXT_PV.hold, bal = G.reserve.type === 'balloon';
     cx2.translate(q.x + P.x, q.y + P.y + (bal ? 4 : 0));
