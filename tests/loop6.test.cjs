@@ -54,9 +54,9 @@ test('kinds unlock with the stops; the same kind never comes twice in a row', ()
     }
   }
   assert.deepStrictEqual([...seen[1]], ['crates']);
-  assert.deepStrictEqual([...seen[2]].sort(), ['crates', 'fragile', 'icecream', 'noBalloon']);
-  assert.ok(seen[3].has('noTNT') && !seen[3].has('fewCracks'));
-  assert.strictEqual(seen[4].size, 6, 'all six kinds from stop 4');
+  assert.deepStrictEqual([...seen[2]].sort(), ['balloonPair', 'crates', 'fragile', 'iceTop', 'icecream', 'noBalloon']);
+  assert.ok(seen[3].has('noTNT') && seen[3].has('fragileUnderTnt') && !seen[3].has('fewCracks'));
+  assert.strictEqual(seen[4].size, 9, 'all nine kinds from stop 4 (three order asks since loop M6)');
   // and on the real route: each new leg asks something other than the last one
   let prev = g.G.route.request.kind;
   for (let i = 0; i < 30; i++) {
@@ -261,15 +261,15 @@ test('a new request pops the chip, at every new leg, and the pop fades', () => {
 
 test('a carried tower never gets a "no X" ask it already breaks', () => {
   const cr = () => crate('standard', { cracked: true });
-  const g = setup([cr(), cr(), cr(), 'balloon', 'explosive', 'standard']); // 3 cracks: past MAX 2
+  const g = setup([cr(), cr(), cr(), 'balloon', 'fragile', 'explosive', 'standard']); // 3 cracks: past MAX 2
   g.G.route.delivered = 10; // tier follows the stop
   for (let i = 0; i < 300; i++) {
     const k = g.T.makeRequest(6, null).kind;
-    assert.ok(!['noBalloon', 'noTNT', 'fewCracks'].includes(k), k);
+    assert.ok(!['noBalloon', 'noTNT', 'fewCracks', 'fragileUnderTnt'].includes(k), k);
   }
   g.G.stack = ['standard', 'standard'].map(t => crate(t));
   const kinds = new Set(); for (let i = 0; i < 300; i++) kinds.add(g.T.makeRequest(6, null).kind);
-  assert.strictEqual(kinds.size, 6, 'a clean tower can get any kind');
+  assert.strictEqual(kinds.size, 9, 'a clean tower can get any kind');
 });
 
 test('NO TNT means no TNT crate at all: a cracked (dud) or defused TNT still breaks it', () => {
