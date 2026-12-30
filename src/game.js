@@ -1700,7 +1700,7 @@ const ROUTE = {
 };
 /* customer requests (spec): each stop asks one simple thing; meeting it is
  * ×1.5 on that delivery. Kinds unlock and numbers grow with the stop. */
-const REQUEST = { bonus: 1.5, bonusNo: 2, carryGrow: 0.6, carryMin: 10, iceShare: 0.25, fragileShare: 0.13, iceMin: 3, firstTower: 7, beatBy: 2, cratesGrow: 0.15, cratesMin: 10, cratesMax: 40, intactFirst: 2, intactMax: 6, iceMax: 8, maxCracked: 2 };
+const REQUEST = { bonus: 1.5, bonusNo: 2, carryGrow: 0.6, carryMin: 10, iceShare: 0.25, fragileShare: 0.13, iceMin: 4, iceExtra: 1, firstTower: 7, beatBy: 2, cratesGrow: 0.15, cratesMin: 10, cratesMax: 40, intactFirst: 2, intactMax: 6, iceMax: 9, maxCracked: 2 };
 /* a "no X" customer pays ×2 (giving up balloons or TNT costs points and
  * balance, so ×1.5 did not pay; ×2.5 until loop 7a shrank the landing combo)
  * and lets you toss every X for free */
@@ -1737,7 +1737,7 @@ function makeRequest(stop, last) {
   const base = askBase();
   const n = kind === 'crates' ? cratesAsk()
     : kind === 'fragile' ? clamp(Math.round(base * REQUEST.fragileShare), REQUEST.intactFirst, REQUEST.intactMax)
-    : kind === 'icecream' ? clamp(Math.round(base * REQUEST.iceShare), REQUEST.iceMin, REQUEST.iceMax) // ice cream rarely cracks
+    : kind === 'icecream' ? clamp(Math.round(base * REQUEST.iceShare) + REQUEST.iceExtra, REQUEST.iceMin, REQUEST.iceMax) // ice cream rarely cracks; one more since the queue hands them all (owner, Dec 30)
     : kind === 'fewCracks' ? REQUEST.maxCracked : 0;
   return { kind, n };
 }
