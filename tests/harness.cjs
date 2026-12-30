@@ -27,6 +27,7 @@ const EXPORTS = [
   'LEVELS', 'levelAt', 'hintFree', 'blastTop', 'burnout', 'pickType', 'PORTRAITS',
   'LESSON', 'tierAt', 'tossRect', 'arrive', 'REQUEST_KINDS', 'SETTINGS', 'popup', 'failPopup', 'drawPopups', 'prepHazards', 'stepBalance', 'PHYS_DT', 'openMenu', 'closeMenu', 'syncSR', 'readSafeInsets', 'hudPx', 'hudFont', 'labelFont', 'DANGER', 'updateDanger', 'tiltRatio', 'topSlip', 'supportTol',
   'BALLOON', 'balloonPush', 'balloonTrio', 'balloonLift', 'QUEUE', 'COMBOS', 'planQueue', 'queueType', 'goalMissing', 'goalType', 'bagDraw', 'stopMix', 'rideLeft',
+  'NEIGHBOUR', 'cradled', 'balloonCount', 'steadyFuse', 'kindTrio', 'pickCombo',
 ];
 
 function mulberry32(a) {

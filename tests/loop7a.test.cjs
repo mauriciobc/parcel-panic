@@ -91,7 +91,7 @@ test('on a carried leg every ask grows on top of the carried tower', () => {
   g.G.route.carry = 1;
   // base 18 + 0.6 × 20 = 30 → 30 × 1.15 = 34.5 → 35 + 2
   assert.strictEqual(n('crates', 3), 37);
-  assert.strictEqual(n('icecream', 4), 8, '30 × 25%');
+  assert.strictEqual(n('icecream', 4), 9, '30 × 25% + 1 (owner, Dec 30)');
   assert.strictEqual(n('fragile', 4), 4, '30 × 13%');
   // a carried tower near the 40 cap still has to grow by at least 10
   g.G.route.lastTower = 30; g.G.stack = Array.from({ length: 36 }, () => crate());
