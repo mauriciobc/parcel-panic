@@ -995,7 +995,7 @@ function updateFuse(dt) {
     it.fuse -= dt;
     if (it.fuse <= 1e-6) burnout();
     else if (Math.ceil(it.fuse) < sec) AUDIO.click();
-  } else if (riding && liveTNT(it) && G.detachCd <= 0 && Math.abs(tiltRatio()) > TNT_FUSE.lightAt) {
+  } else if (riding && liveTNT(it) && !steadyFuse() && G.detachCd <= 0 && Math.abs(tiltRatio()) > TNT_FUSE.lightAt) {
     it.tip = (it.tip || 0) + dt;
     if (it.tip >= TNT_FUSE.dwell - 1e-6) lightFuse(it);
   } else if (it) it.tip = 0;
@@ -1426,13 +1426,24 @@ function hide(el) { el.classList.add('hidden'); }
  * the next-crate preview lets you set the bonus up. The rest come from a
  * shuffled bag of the stop's mix, never two TNT in a row. One crate short of
  * the goal, you get that crate as the last one before the stop. */
-const QUEUE = { spare: 0, goalBy: 0.6, bag: 10, runFrom: 0.12, runTo: 0.92, splitP: 0.4, runs2P: 0.5, gap0: 2.6, lastBy: 1.9, slow: 1.25 };
+const QUEUE = { spare: 0, goalBy: 0.6, bag: 10, runFrom: 0.12, runTo: 0.92, splitP: 0.4, runs2P: 0.5, gap0: 2.6, lastBy: 1.9, slow: 1.25, nbFrom: 0.15, nbTo: 0.7 };
+// w: how often a run of this kind is picked (balloons the likeliest); nb: a neighbour run (loop M5): one per stop on top of the others, never split
 const COMBOS = {
-  balloons: { seq: ['balloon', 'balloon', 'balloon'], ok: q => typeOn('balloon') && q !== 'noBalloon' },
-  fuse:     { seq: ['icecream', 'icecream'], ok: () => typeOn('icecream') },
-  defuse:   { seq: ['explosive', 'icecream'], ok: q => typeOn('explosive') && typeOn('icecream') && q !== 'noTNT' },
-  insulate: { seq: ['fragile', 'icecream'], ok: () => typeOn('fragile') && typeOn('icecream') },
+  balloons: { w: 2, seq: ['balloon', 'balloon', 'balloon'], ok: q => typeOn('balloon') && q !== 'noBalloon' },
+  fuse:     { w: 1, seq: ['icecream', 'icecream'], ok: () => typeOn('icecream') },
+  defuse:   { w: 1, seq: ['explosive', 'icecream'], ok: q => typeOn('explosive') && typeOn('icecream') && q !== 'noTNT' },
+  insulate: { w: 1, seq: ['fragile', 'icecream'], ok: () => typeOn('fragile') && typeOn('icecream') },
+  cradle:   { w: 1, nb: true, seq: ['balloon', 'fragile', 'balloon'], ok: q => typeOn('balloon') && typeOn('fragile') && q !== 'noBalloon' },
+  steady:   { w: 1, nb: true, seq: ['balloon', 'explosive'], ok: q => typeOn('balloon') && typeOn('explosive') && q !== 'noBalloon' && q !== 'noTNT' },
+  fragile3: { w: 1, nb: true, seq: ['fragile', 'fragile', 'fragile'], ok: () => typeOn('fragile') },
+  tnt3:     { w: 1, nb: true, seq: ['explosive', 'explosive', 'explosive'], ok: q => typeOn('explosive') && q !== 'noTNT' },
 };
+function pickCombo(pool) {
+  const sum = pool.reduce((a, k) => a + (COMBOS[k].w || 1), 0);
+  let x = Math.random() * sum;
+  for (const k of pool) { x -= COMBOS[k].w || 1; if (x < 0) return k; }
+  return pool[pool.length - 1];
+}
 function stopMix() {
   const mix = LEVELS[G.route?.level]?.mix;
   const out = {};
@@ -1483,28 +1494,35 @@ function planQueue(r) {
   const plan = new Array(L).fill(null), run = new Array(L).fill(false);
   r.bag = null;
   const q = r.request && r.request.kind;
-  const kinds = Object.keys(COMBOS).filter(k => COMBOS[k].ok(q));
+  const kinds = Object.keys(COMBOS).filter(k => COMBOS[k].ok(q) && !COMBOS[k].nb);
+  // a neighbour run never brings the goal's own type: it would meet the ask for free
+  const nbKinds = Object.keys(COMBOS).filter(k => COMBOS[k].ok(q) && COMBOS[k].nb && !COMBOS[k].seq.includes(goalType(r.request)));
+  // a run of `seq` somewhere in [from, to) of the stop, on empty slots, never touching another run
+  const place = (seq, from, to) => {
+    const lo = Math.floor(L * from), hi = Math.floor(L * to) - seq.length;
+    for (let tries = 0; tries < 30 && hi >= lo; tries++) {
+      const s0 = lo + ((Math.random() * (hi - lo + 1)) | 0);
+      let free = true;
+      for (let i = s0 - 1; i <= s0 + seq.length; i++) if (i >= 0 && i < L && run[i]) free = false;
+      for (let i = s0; i < s0 + seq.length; i++) if (plan[i] !== null) free = false;
+      if (!free) continue;
+      seq.forEach((t, i) => { plan[s0 + i] = t; run[s0 + i] = true; });
+      return true;
+    }
+    return false;
+  };
   const nRuns = kinds.length ? 1 + (Math.random() < QUEUE.runs2P ? 1 : 0) : 0;
   let last = null;
   for (let n = 0; n < nRuns; n++) {
     let pool = kinds.filter(k => k !== last);
     if (!pool.length) pool = kinds;
-    const kind = pool[(Math.random() * pool.length) | 0]; last = kind;
+    const kind = pickCombo(pool); last = kind;
     const seq = COMBOS[kind].seq.slice();
     if (Math.random() < QUEUE.splitP) { // split by one crate you refuse (or stack, and lose the combo)
       const at = 1 + ((Math.random() * (seq.length - 1)) | 0);
       seq.splice(at, 0, bagDraw(r, [...new Set(seq), q === 'noBalloon' ? 'balloon' : null, q === 'noTNT' ? 'explosive' : null].filter(Boolean)));
     }
-    const lo = Math.floor(L * QUEUE.runFrom), hi = Math.floor(L * QUEUE.runTo) - seq.length;
-    for (let tries = 0; tries < 30 && hi >= lo; tries++) {
-      const s0 = lo + ((Math.random() * (hi - lo + 1)) | 0);
-      // a free stretch with a free slot on each side, so two runs never touch
-      let free = true;
-      for (let i = s0 - 1; i <= s0 + seq.length; i++) if (i >= 0 && i < L && run[i]) free = false;
-      if (!free) continue;
-      seq.forEach((t, i) => { plan[s0 + i] = t; run[s0 + i] = true; });
-      break;
-    }
+    place(seq, QUEUE.runFrom, QUEUE.runTo);
   }
   const gt = goalType(r.request);
   if (gt && typeOn(gt)) {
@@ -1517,6 +1535,15 @@ function planQueue(r) {
     for (let i = open.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [open[i], open[j]] = [open[j], open[i]]; }
     open.push(...later); // a short stop full of combos: the rest as early as it fits
     for (let i = 0; i < want && i < open.length; i++) plan[open[i]] = gt;
+  }
+  // then one neighbour run (loop M5), whole, on the slots left, where a stop's
+  // crates are still coming (a run late in the plan often never comes)
+  const nbN = nbKinds.length ? 1 : 0;
+  for (let n = 0, prev = null; n < nbN; n++) {
+    let pool = nbKinds.filter(k => k !== prev);
+    if (!pool.length) pool = nbKinds;
+    const kind = pickCombo(pool); prev = kind;
+    place(COMBOS[kind].seq.slice(), QUEUE.nbFrom, QUEUE.nbTo);
   }
   r.plan = plan; r.planRun = run; r.qi = 0; r.qLast = null;
 }
@@ -2273,6 +2300,29 @@ function supportTol() {
 /* screen x of crate i itself as drawn (axis + its own offset) */
 function crateX(i) { return levelX(i) + (G.stack[i] ? G.stack[i].offset : 0) * Math.cos(G.angle); }
 
+/* what the new crate made with its neighbours, said once as it forms */
+function neighbourPops(item, ax, ay) {
+  const s = G.stack, n = s.length;
+  // the crate just placed closes a cradle around the fragile below it
+  if (item.type === 'balloon' && n >= 3 && cradled(n - 2) && !s[n - 2].cradled) {
+    s[n - 2].cradled = true;
+    popup(ax, ay - 40, tr('pop.cradle'), '#e3b7ff', 20);
+    AUDIO.lift(2);
+    G.cradles = (G.cradles || 0) + 1;
+  }
+  if (liveTNT(item) && steadyFuse()) {
+    popup(ax, ay - 40, tr('pop.steadyFuse'), '#c8f5a0', 19);
+    G.steadies = (G.steadies || 0) + 1;
+  }
+  const k = kindTrio();
+  if (k) {
+    const b = NEIGHBOUR.kind[k];
+    G.bonus += b;
+    popup(ax, ay - 66, tr('pop.kindTrio', { n: b }), '#ffd447', 22);
+    AUDIO.perfect(3); buzz('perfect');
+    G.kindTrios = (G.kindTrios || 0) + 1;
+  }
+}
 function attach(d) {
   const n = G.stack.length;
   // aim at the new level as drawn: the tilt shifts the visible top
@@ -2294,6 +2344,7 @@ function attach(d) {
     AUDIO.lift(4); buzz('fuse');
   }
   G.balloonTrio = trio;
+  neighbourPops(item, ax, ay);
   // fusion: ice cream freezes the same-type run beneath it (up to 3) + itself
   if (item.type === 'icecream' && n > 0) {
     const run = [];
@@ -2710,12 +2761,48 @@ function balloonPush(balloons, absAngle) {
   const d = absAngle / fallAngle(G.stack[G.stack.length - 1]);
   return Math.min(balloons, BALLOON.max) * clamp((d - BALLOON.pushFrom) / (BALLOON.pushFull - BALLOON.pushFrom), 0, 1);
 }
+/* neighbours (loop M5, Game Mechanic Mixer cards 077 Inventory positioning +
+ * 078 Symbol interactions + 081 Heat without stacking): a crate changes with
+ * the crates it touches, and an effect counts once however many neighbours
+ * give it.
+ *   CRADLE: a fragile with a balloon right below and right above floats: it
+ *     pulls like one more balloon (once, not once per balloon) and, as before,
+ *     can't crack.
+ *   STEADY FUSE: a live TNT on top of the tower, sitting right on a balloon,
+ *     doesn't light when the tower tips (a bird still lights it).
+ *   THREE OF A KIND: three fragile or three TNT in a row pay a bonus as they
+ *     form, cracked or not (balloons keep BIG LIFT, ice cream keeps FUSED). */
+const NEIGHBOUR = { kind: { fragile: 45, explosive: 75 } };
+function cradled(i, st) {
+  const s = st || G.stack, it = s[i];
+  return !!(it && it.type === 'fragile' && s[i - 1]?.type === 'balloon' && s[i + 1]?.type === 'balloon');
+}
+/* balloons' worth for lift and pull: balloons plus cradled fragile crates */
+function balloonCount(st) {
+  const s = st || G.stack;
+  let n = 0;
+  for (let i = 0; i < s.length; i++) if (s[i].type === 'balloon' || cradled(i, s)) n++;
+  return n;
+}
+function steadyFuse(st) {
+  const s = st || G.stack, n = s.length;
+  return n >= 2 && liveTNT(s[n - 1]) && s[n - 2].type === 'balloon';
+}
+/* the type of a three-of-a-kind that the top crate just completed, or null */
+function kindTrio(st) {
+  const s = st || G.stack, n = s.length;
+  if (n < 3) return null;
+  const t = s[n - 1].type;
+  if (!NEIGHBOUR.kind[t] || s[n - 2].type !== t || s[n - 3].type !== t) return null;
+  if (n >= 4 && s[n - 4].type === t) return null; // a fourth in a row is not a new trio
+  return t;
+}
 function stepBalance(h) {
   if (G.lesson.on) { stepLesson(h); return; }
   const n = G.stack.length, u = instability(n);
   // gravity torque, shifted by placement imbalance (bias): sloppy stacking tips the equilibrium
   let gTorq = 1.5 + Math.min(n, 10) * 0.07 + INSTAB.torque * u;
-  const balloons = G.stack.reduce((a, s) => a + (s.type === 'balloon' ? 1 : 0), 0);
+  const balloons = balloonCount();
   gTorq *= 1 - balloonLift(balloons, G.balloonTrio);
   let mean = 0;
   const L = Math.min(4, n);
@@ -2818,7 +2905,7 @@ function updateDanger() {
   /* the balloons' pull, 0..1, for the 3D bunch (strings go tight, the bunch
    * leans away from the fall) and a soft whoosh once per approach */
   G.balloonTrio = balloonTrio();
-  const nb = active ? Math.min(BALLOON.max, G.stack.reduce((a, s) => a + (s.type === 'balloon' ? 1 : 0), 0)) : 0;
+  const nb = active ? Math.min(BALLOON.max, balloonCount()) : 0;
   const pull = nb ? balloonPush(nb, Math.abs(G.angle)) / BALLOON.max : 0;
   G.balloonPush = pull;
   if (pull > 0 && G.balloonArmed !== false) { G.balloonArmed = false; AUDIO.lift(nb); }

@@ -53,12 +53,13 @@ test('the bag skips the goal crate on a goal stop, and never hands two TNT in a 
   }
 });
 
+const g0 = () => stopWith({ kind: 'crates', n: 15 }, 1);
 test('combo runs: every kind shows up, back to back or split by one other crate', () => {
   const seen = {}; let split = 0, whole = 0;
-  for (let seed = 1; seed <= 60; seed++) {
+  for (let seed = 1; seed <= 150; seed++) {
     const g = stopWith({ kind: 'crates', n: 15 }, seed), r = g.G.route, C = g.T.COMBOS;
     const rs = runs(r);
-    assert.ok(rs.length >= 1 && rs.length <= 2, 'one or two runs: ' + rs.length);
+    assert.ok(rs.length >= 1 && rs.length <= 3, 'one to three runs (one or two, plus a neighbour run): ' + rs.length);
     for (const run of rs) {
       const kind = Object.keys(C).find(k => {
         const seq = C[k].seq;
@@ -75,7 +76,7 @@ test('combo runs: every kind shows up, back to back or split by one other crate'
       if (run.length > C[kind].seq.length) split++; else whole++;
     }
   }
-  assert.deepEqual(Object.keys(seen).sort(), ['balloons', 'defuse', 'fuse', 'insulate']);
+  assert.deepEqual(Object.keys(seen).sort(), Object.keys(g0().T.COMBOS).sort()); // loop M5 added the neighbour runs
   assert.ok(split > 10 && whole > 10, 'both shapes: ' + split + ' split, ' + whole + ' back to back');
 });
 
