@@ -1428,8 +1428,9 @@ function hide(el) { el.classList.add('hidden'); }
  * the goal, you get that crate as the last one before the stop. */
 const QUEUE = { spare: 0, goalBy: 0.6, bag: 10, runFrom: 0.12, runTo: 0.92, splitP: 0.4, runs2P: 0.5, gap0: 2.6, lastBy: 1.9, slow: 1.25, nbFrom: 0.15, nbTo: 0.7 };
 // w: how often a run of this kind is picked (balloons the likeliest); nb: a neighbour run (loop M5): one per stop on top of the others, never split
+const ORDER_Q = { iceLate: 2, lateFrom: 0.45, lateTo: 0.75, pairP: 0.5 };
 const COMBOS = {
-  balloons: { w: 2, seq: ['balloon', 'balloon', 'balloon'], ok: q => typeOn('balloon') && q !== 'noBalloon' },
+  balloons: { w: 2, seq: ['balloon', 'balloon', 'balloon'], ok: q => typeOn('balloon') && q !== 'noBalloon' && q !== 'balloonPair' },
   fuse:     { w: 1, seq: ['icecream', 'icecream'], ok: () => typeOn('icecream') },
   defuse:   { w: 1, seq: ['explosive', 'icecream'], ok: q => typeOn('explosive') && typeOn('icecream') && q !== 'noTNT' },
   insulate: { w: 1, seq: ['fragile', 'icecream'], ok: () => typeOn('fragile') && typeOn('icecream') },
@@ -1511,6 +1512,20 @@ function planQueue(r) {
     }
     return false;
   };
+  // an order ask (loop M6) is the stop's goal, so its crates are planned first:
+  // it gets the crates it reads, never already in order:
+  // ice cream late in the stop (stopping on one is yours to time), two balloons
+  // split by one crate (toss or hold it), a fragile with a TNT right after it
+  if (q === 'iceTop' && typeOn('icecream')) {
+    const free = [];
+    for (let i = Math.floor(L * ORDER_Q.lateFrom); i < Math.min(L, Math.ceil(L * ORDER_Q.lateTo)); i++) if (plan[i] === null && !run[i]) free.push(i);
+    for (let k = 0; k < ORDER_Q.iceLate && free.length; k++) plan[free.splice((Math.random() * free.length) | 0, 1)[0]] = 'icecream';
+  } else if (q === 'balloonPair' && typeOn('balloon') && Math.random() < ORDER_Q.pairP) { // not every stop: pairing them is the skill
+    const seq = ['balloon', bagDraw(r, ['balloon']), 'balloon'];
+    place(seq, QUEUE.nbFrom, QUEUE.nbTo) || place(seq, QUEUE.runFrom, QUEUE.runTo);
+  } else if (q === 'fragileUnderTnt' && typeOn('fragile') && typeOn('explosive')) {
+    place(['fragile', 'explosive'], QUEUE.nbFrom, QUEUE.nbTo) || place(['fragile', 'explosive'], QUEUE.runFrom, QUEUE.runTo);
+  }
   const nRuns = kinds.length ? 1 + (Math.random() < QUEUE.runs2P ? 1 : 0) : 0;
   let last = null;
   for (let n = 0; n < nRuns; n++) {
@@ -1713,7 +1728,10 @@ function freeToss(type) {
 const REQUEST_KINDS = [
   { kind: 'crates', from: 1 }, { kind: 'fragile', from: 2 }, { kind: 'noBalloon', from: 2 },
   { kind: 'icecream', from: 2 }, { kind: 'noTNT', from: 3 }, { kind: 'fewCracks', from: 4 },
+  // order asks (loop M6, pattern building): they read the order of the tower, not counts
+  { kind: 'iceTop', from: 2 }, { kind: 'balloonPair', from: 2 }, { kind: 'fragileUnderTnt', from: 3 },
 ];
+const ORDER_KINDS = ['iceTop', 'balloonPair', 'fragileUnderTnt'];
 /* the asks follow the player (towers depend on skill): base = your last delivered
  * uncarried tower, or the tower you are carrying now if that is taller.
  * A carried tower is a head start, not the target: on a carried leg the ask is the
@@ -1729,7 +1747,7 @@ function cratesAsk() {
 }
 function makeRequest(stop, last) {
   // a carried tower may already break a "no X" ask: never draw one that is lost before it starts
-  const broken = k => (k === 'noBalloon' || k === 'noTNT' || k === 'fewCracks') && !requestStatus({ kind: k, n: k === 'fewCracks' ? REQUEST.maxCracked : 0 }).met;
+  const broken = k => (k === 'noBalloon' || k === 'noTNT' || k === 'fewCracks' || k === 'fragileUnderTnt') && !requestStatus({ kind: k, n: k === 'fewCracks' ? REQUEST.maxCracked : 0 }).met;
   const tier = tierAt(stop);
   let pool = REQUEST_KINDS.filter(k => k.from <= tier && !broken(k.kind));
   if (pool.some(k => k.kind !== last)) pool = pool.filter(k => k.kind !== last); // no repeat, if there is a choice
@@ -1738,7 +1756,8 @@ function makeRequest(stop, last) {
   const n = kind === 'crates' ? cratesAsk()
     : kind === 'fragile' ? clamp(Math.round(base * REQUEST.fragileShare), REQUEST.intactFirst, REQUEST.intactMax)
     : kind === 'icecream' ? clamp(Math.round(base * REQUEST.iceShare) + REQUEST.iceExtra, REQUEST.iceMin, REQUEST.iceMax) // ice cream rarely cracks; one more since the queue hands them all (owner, Dec 30)
-    : kind === 'fewCracks' ? REQUEST.maxCracked : 0;
+    : kind === 'fewCracks' ? REQUEST.maxCracked
+    : kind === 'iceTop' ? 1 : kind === 'balloonPair' ? 2 : 0;
   return { kind, n };
 }
 function requestStatus(req) {
@@ -1754,10 +1773,21 @@ function requestStatus(req) {
     case 'maxCrates': have = st.length; break;
     case 'tnt': have = cnt(it => it.type === 'explosive' && !it.cracked); break;
     case 'fewCracks': have = cnt(it => it.cracked); break;
+    case 'iceTop': have = st.length && st.at(-1).type === 'icecream' && !st.at(-1).cracked ? 1 : 0; break;
+    case 'balloonPair': { // the longest run of balloons side by side, counted up to 2
+      let run = 0, best = 0;
+      for (const it of st) { run = it.type === 'balloon' ? run + 1 : 0; best = Math.max(best, run); }
+      have = Math.min(2, best); break;
+    }
+    case 'fragileUnderTnt': { // fragile crates with any TNT above them
+      let tntAbove = false; have = 0;
+      for (let i = st.length - 1; i >= 0; i--) { if (st[i].type === 'explosive') tntAbove = true; else if (st[i].type === 'fragile' && tntAbove) have++; }
+      break;
+    }
     default: have = 0;
   }
   // "none" kinds are limits: at most n (0 for NO BALLOONS / NO TNT)
-  const none = req.kind === 'noBalloon' || req.kind === 'noTNT' || req.kind === 'fewCracks' || req.kind === 'maxCrates';
+  const none = req.kind === 'noBalloon' || req.kind === 'noTNT' || req.kind === 'fewCracks' || req.kind === 'maxCrates' || req.kind === 'fragileUnderTnt';
   return { have, need: req.n, met: none ? have <= req.n : have >= req.n, none };
 }
 function requestLabel(req) {
@@ -1770,6 +1800,9 @@ function requestLabel(req) {
     case 'fewCracks': return tr('req.fewCracks', { n: req.n });
     case 'maxCrates': return tr('req.maxCrates', { n: req.n });
     case 'tnt': return tr('req.tnt', { n: req.n });
+    case 'iceTop': return tr('req.iceTop');
+    case 'balloonPair': return tr('req.balloonPair');
+    case 'fragileUnderTnt': return tr('req.fragileUnderTnt');
   }
   return '';
 }
@@ -1786,7 +1819,8 @@ function requestText() {
   }
   // limits: a broken one shows the count; NO BALLOONS / NO TNT remind you the toss is free;
   // MAX n CRACKED shows the cracks so far after a check (x/y would read as unfinished)
-  const prog = q.none ? (!q.met ? '✗ ' + q.have : q.need > 0 ? '✓ ' + q.have : tr('req.freeToss')) : (q.met ? '✓' : q.have + '/' + q.need);
+  const prog = ORDER_KINDS.includes(kind) ? (q.met ? '✓' : '✗') // an order ask: right now, yes or no
+    : q.none ? (!q.met ? '✗ ' + q.have : q.need > 0 ? '✓ ' + q.have : tr('req.freeToss')) : (q.met ? '✓' : q.have + '/' + q.need);
   return requestLabel(r.request) + ' · ' + prog;
 }
 function reqMult() { return G.route && G.route.request && requestStatus(G.route.request).met ? reqBonus(G.route.request) : 1; }
