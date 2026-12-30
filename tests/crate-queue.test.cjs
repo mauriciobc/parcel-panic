@@ -15,7 +15,7 @@ function stopWith(req, seed, level) {
   const r = g.G.route;
   r.stop = 7; r.delivered = 7; r.level = level || null; r.request = req; r.legLen = 500;
   g.G.stack = [{ type: 'standard', value: 10, offset: 0, frozen: false, squash: 0, bob: 0 }];
-  g.G.parcel = g.G.hold = g.G.preview = null;
+  g.G.parcel = g.G.hold = g.G.preview = g.G.preview2 = null;
   g.T.planQueue(r);
   return g;
 }

@@ -330,9 +330,12 @@ test('2D preview: outline, tape, label on the left, balloons only on the balloon
 test('NEXT tile: the preview fits the tile and the balloon bunch stays under the NEXT title', () => {
   const g = makeGame({ seed: 1 }), N = g.T.NEXT_PV;
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'game.js'), 'utf8');
-  assert.ok(/NEXT_PV\.balloon : NEXT_PV\.crate/.test(src) && /translate\(nxr \+ P\.x, nyr \+ P\.y\)/.test(src), 'HUD draws the preview at NEXT_PV');
-  for (const t of TYPES) {
-    const P = t === 'balloon' ? N.balloon : N.crate, { c, ops } = rec();
+  assert.ok(/NEXT_PV\.balloon : NEXT_PV\.crate/.test(src) && /translate\(nxr \+ \(two \? P\.x - 5 : P\.x\), nyr \+ \(two \? P\.y - 3 : P\.y\)\)/.test(src), 'HUD draws the preview at NEXT_PV');
+  // loop M4: with the crate after it in the corner, the next one is drawn 0.78x, 5 px left and 3 px up
+  const two = P => ({ x: P.x - 5, y: P.y - 3, s: P.s * 0.78 });
+  const then = () => N.then;
+  for (const t of TYPES) for (const P of [t === 'balloon' ? N.balloon : N.crate, two(t === 'balloon' ? N.balloon : N.crate), then(t)]) {
+    const { c, ops } = rec();
     g.T.drawParcelBody(c, t, false);
     const K = g.T.CRATE2D, H = 50, half = K[t].w / 2 + K.lidOver, dx = K[t].d * K.skew;   // oblique depth goes right
     assert.ok(P.y + P.s * H / 2 <= N.tile - 3, t + ' crate bottom inside the tile');

@@ -358,7 +358,7 @@ const CRATE2D = {
 };
 /* NEXT tile (62 x 62, title centred at y 10): where the preview crate sits; the
  * balloon crate is smaller and lower so its bunch stays under the title */
-const NEXT_PV = { tile: 62, titleY: 10, crate: { x: 29, y: 42, s: 0.62 }, balloon: { x: 28, y: 47, s: 0.48 } };
+const NEXT_PV = { tile: 62, titleY: 10, crate: { x: 29, y: 42, s: 0.62 }, balloon: { x: 28, y: 47, s: 0.48 }, then: { x: 46, y: 51, s: 0.27 }, hold: { x: 29, y: 30, s: 0.34 } };
 function quad(c, pts) { c.beginPath(); c.moveTo(pts[0], pts[1]); for (let i = 2; i < pts.length; i += 2) c.lineTo(pts[i], pts[i + 1]); c.closePath(); }
 function drawParcelBody(c, type, frozen, flags) {
   const K = CRATE2D, t = K[type] || K.standard, fx = flags || {};
@@ -1329,7 +1329,7 @@ function resetRun() {
   G.scoreF = 0; G.bonus = 0; G.combo = 0;
   G.swingPhase = rnd(0, TAU); G.parcel = null; G.reload = 0.2; G.incoming = 1;
   G.route = null;
-  G.hold = nextParcel(); G.preview = nextParcel();
+  G.hold = nextParcel(); G.preview = nextParcel(); G.preview2 = nextParcel(); G.reserve = null; G.reserveSwaps = 0; G.reserveSpent = 0;
   G.stack = [{ type: 'standard', value: 10, offset: 0, frozen: false, squash: 0, bob: 0 }];
   G.debris.length = 0; G.camOff = 0; G.shakeT = 0; G.freezeClumps = 0; G.detachCd = 0;
   G.bumpKick = 0; G.bird = null; G.slope = 0;
@@ -1426,7 +1426,7 @@ function hide(el) { el.classList.add('hidden'); }
  * the next-crate preview lets you set the bonus up. The rest come from a
  * shuffled bag of the stop's mix, never two TNT in a row. One crate short of
  * the goal, you get that crate as the last one before the stop. */
-const QUEUE = { spare: 0, goalBy: 0.6, bag: 10, runFrom: 0.12, runTo: 0.92, splitP: 0.4, runs2P: 0.5, gap0: 2.6, lastBy: 1.9, slow: 1.25 };
+const QUEUE = { spare: 0, goalBy: 0.6, bag: 10, runFrom: 0.12, runTo: 0.92, splitP: 0.4, runs2P: 0.5, gap0: 2.6, lastBy: 2.9, slow: 1.25 }; // lastBy: gaps before the stop; the queue draws 2 crates ahead of the claw (loop M4)
 const COMBOS = {
   balloons: { seq: ['balloon', 'balloon', 'balloon'], ok: q => typeOn('balloon') && q !== 'noBalloon' },
   fuse:     { seq: ['icecream', 'icecream'], ok: () => typeOn('icecream') },
@@ -1448,7 +1448,7 @@ function goalMissing() {
   const r = G.route, t = goalType(r && r.request);
   if (!t) return 0;
   const st = requestStatus(r.request);
-  const coming = ['parcel', 'hold', 'preview'].reduce((a, k) => a + (G[k] && G[k].type === t ? 1 : 0), 0);
+  const coming = ['parcel', 'hold', 'preview', 'preview2', 'reserve'].reduce((a, k) => a + (G[k] && G[k].type === t ? 1 : 0), 0);
   return Math.max(0, st.need - st.have - coming);
 }
 /* a shuffled bag that holds the stop's mix, refilled when empty */
@@ -1544,6 +1544,40 @@ function queueType() {
 function nextParcel() {
   const type = queueType();
   return { type, value: TYPES[type].value };
+}
+/* the reserve (loop M4, Game Mechanic Mixer cards 189 Reserve piece + 312
+ * Next piece preview): tap the HOLD tile to put the claw's crate away and take
+ * the kept one. As many swaps as you like, 20 points each (owner, Dec 30; the
+ * score must cover it). It keeps its crate from stop to stop. */
+const RESERVE = { cost: 20 };
+function reserveRect() {
+  if (!G.route || G.route.phase !== 'ride') return null;
+  return { x: VW - SAFE_R - 108 - 8 - 62, y: VH - SAFE_B - 58, w: 62, h: 44 }; // beside TOSS, on the bottom row
+}
+function canSwap() {
+  return !!(G.running && !G.over && G.route && G.route.phase === 'ride' && G.parcel && G.incoming <= 0 && G.scoreF + G.bonus >= RESERVE.cost);
+}
+function swapReserve() {
+  if (!G.running || G.over || !G.route || G.route.phase !== 'ride') return false;
+  if (!G.parcel || G.incoming > 0) return false;
+  const q = reserveRect(), x = q ? q.x + q.w / 2 : VW - 40, y = q ? q.y - 8 : VH - 140;
+  if (G.scoreF + G.bonus < RESERVE.cost) {
+    popup(x, y, tr('pop.holdBroke', { n: RESERVE.cost }), '#ffb3ac', 16);
+    AUDIO.click(); buzz('miss');
+    return false;
+  }
+  G.bonus -= RESERVE.cost; G.reserveSpent = (G.reserveSpent || 0) + RESERVE.cost;
+  popup(x, y, tr('pop.holdCost', { n: RESERVE.cost }), '#cfe3ff', 17);
+  const out = G.reserve, put = { type: G.parcel.type, value: G.parcel.value };
+  G.reserve = put;
+  if (out) {
+    G.parcel = { type: out.type, value: out.value };
+  } else {
+    G.parcel = null; G.reload = 0.25; // an empty reserve: the next crate comes a little sooner than after a toss
+  }
+  G.reserveSwaps = (G.reserveSwaps || 0) + 1;
+  AUDIO.pop(); buzz('ui');
+  return true;
 }
 function defuseReady() {
   return !!(G.stack.at(-1)?.frozen && G.parcel?.type === 'explosive' && G.incoming <= 0);
@@ -2106,6 +2140,29 @@ function carryLabel() {
   return n ? tr('hud.carried', { n, m: tmult(carryMult(top)) }) : null;
 }
 function showStackChip() { return !(G.route && G.route.phase === 'choose' && !G.over); }
+function drawReserve() {
+  const q = reserveRect();
+  if (!q) return;
+  const live = canSwap();
+  cx2.save();
+  cx2.globalAlpha = live || G.reserve ? 1 : 0.55;
+  roundChip(q.x, q.y, q.w, q.h, 14, '#142742', live ? '#7fe3ff' : '#5b7397', 3);
+  cx2.textAlign = 'center';
+  cx2.font = labelFont(11.5, 11);
+  cx2.fillStyle = live ? '#bff3ff' : '#9fb6d8';
+  cx2.fillText(tr('hud.reserve', { n: RESERVE.cost }), q.x + q.w / 2, q.y + 12, 54);
+  if (G.reserve) {
+    const P = NEXT_PV.hold, bal = G.reserve.type === 'balloon';
+    cx2.translate(q.x + P.x, q.y + P.y + (bal ? 4 : 0));
+    cx2.scale(bal ? P.s * 0.8 : P.s, bal ? P.s * 0.8 : P.s);
+    drawParcelBody(cx2, G.reserve.type, false);
+  } else {
+    cx2.font = labelFont(12.5, 11);
+    cx2.fillStyle = '#9fb6d8';
+    cx2.fillText(tr('hud.reserveTap'), q.x + q.w / 2, q.y + 31, 54);
+  }
+  cx2.restore();
+}
 function tossRect() {
   if (G.route.phase !== 'ride') return null;
   return { x: VW - SAFE_R - 108, y: VH - SAFE_B - 58, w: 108, h: 44 };
@@ -2866,7 +2923,7 @@ function update(dt) {
     } else if (G.incoming > 0) {
       G.incoming -= dt / 0.35;
       if (G.incoming <= 0) {
-        G.incoming = 0; G.parcel = G.hold; G.hold = null; AUDIO.pop();
+        G.incoming = 0; G.parcel = G.hold; G.hold = null; AUDIO.pop(); // a crate from the queue: free to swap
         // the player's pace between crates, for the queue's plan and its last crate
         if (G.route && G.route.phase === 'ride') G.route.handed = (G.route.handed || 0) + 1;
       }
@@ -2875,7 +2932,8 @@ function update(dt) {
       if (G.reload <= 0) {
         G.incoming = 1;
         G.hold = G.preview;
-        G.preview = nextParcel();
+        G.preview = G.preview2; G.preview2 = null; // so the draw does not count it twice
+        G.preview2 = nextParcel();
       }
     }
   }
@@ -3611,20 +3669,30 @@ function drawHUD() {
   cx2.strokeStyle = 'rgba(255,255,255,0.10)'; cx2.lineWidth = 1.5; cx2.stroke();
   cx2.font = labelFont(11.5, 11);
   cx2.fillStyle = '#ffd447'; cx2.fillText(tr('hud.next'), nxr + 31, nyr + 12, 54);
-  const pv = G.preview || G.hold || G.parcel;
+  const pv = G.preview || G.hold || G.parcel, pv2 = G.preview ? G.preview2 : null;
   if (pv) {
+    // the next crate, and the one after it small in the corner (loop M4)
+    const P = pv.type === 'balloon' ? NEXT_PV.balloon : NEXT_PV.crate, two = !!pv2;
     cx2.save();
-    const P = pv.type === 'balloon' ? NEXT_PV.balloon : NEXT_PV.crate;
-    cx2.translate(nxr + P.x, nyr + P.y);
-    cx2.scale(P.s, P.s);
+    cx2.translate(nxr + (two ? P.x - 5 : P.x), nyr + (two ? P.y - 3 : P.y));
+    cx2.scale(two ? P.s * 0.78 : P.s, two ? P.s * 0.78 : P.s);
     drawParcelBody(cx2, pv.type, false);
     cx2.restore();
+    if (two) {
+      const Q = NEXT_PV.then;
+      cx2.save(); cx2.globalAlpha = 0.9;
+      cx2.translate(nxr + Q.x, nyr + Q.y);
+      cx2.scale(Q.s, Q.s);
+      drawParcelBody(cx2, pv2.type, false);
+      cx2.restore();
+    }
   } else {
     cx2.font = 'italic 900 17px "Barlow Condensed", system-ui, sans-serif';
     cx2.fillStyle = '#9fb6d8';
     cx2.fillText('…', nxr + 31, nyr + 40);
   }
   drawMultRing(VW - SAFE_R - 31, nyr + 92, 25);
+  drawReserve();
   drawRoute();
   // DEFUSE telegraph — only while critical
   if (defuseReady() && R3D.ok && R3D.carryScreen) {
@@ -4029,8 +4097,9 @@ function pointerEnd(e) {
   }
   if (dy > GESTURE.swipeDy && dy > Math.abs(dx) * GESTURE.swipeRatio && dt < GESTURE.swipeMs) { G.leanIn = 0; dragLean = 0; refuse(); return; }
   if (Math.abs(dy) > GESTURE.tapSlop) return; // a short flick is not a tap: never drop by accident
-  const toss = tossRect();
-  if (toss && inRect(toss, pointer.x0, pointer.y0)) refuse(); // a button: a slow press counts too
+  const toss = tossRect(), keep = reserveRect();
+  if (keep && inRect(keep, pointer.x0, pointer.y0)) swapReserve(); // the HOLD tile: a slow press counts too
+  else if (toss && inRect(toss, pointer.x0, pointer.y0)) refuse(); // a button: a slow press counts too
   else if (dt < GESTURE.tapMs) drop();
 }
 cv.addEventListener('pointerup', e => { e.preventDefault(); pointerEnd(e); }, { passive: false });
@@ -4061,6 +4130,7 @@ window.addEventListener('keydown', e => {
   else if (e.code === 'ArrowLeft') keyLean = -1;
   else if (e.code === 'ArrowRight') keyLean = 1;
   else if (e.code === 'ArrowDown') { e.preventDefault(); if (G.running) refuse(); }
+  else if (e.code === 'KeyC' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') { if (G.running) swapReserve(); }
   else if (e.code === 'KeyM') AUDIO.setMuted(!AUDIO.muted);
   else if (e.code === 'KeyR' && G.over && !restartLocked()) startRun();
 });
@@ -4301,6 +4371,7 @@ const api = {
   reset() { firstGesture(); startRun(); },
   drop() { drop(); },
   refuse() { return refuse(); },
+  reserve() { return swapReserve(); },
   choose(kind) { return chooseDelivery(kind === 'continue' ? 'continue' : 'deliver'); },
   // lean(v): the given lean holds steadily until lean(0) clears it.
   // Real pointer/keyboard lean is untouched (keyboard > drag > hold > decay).
@@ -4350,6 +4421,8 @@ const api = {
       best: G.best,
       distance: Math.floor(G.dist),
       next: G.preview ? G.preview.type : null,
+      next2: G.preview2 ? G.preview2.type : null,
+      reserve: G.reserve ? G.reserve.type : null,
       mult: comboMult(G.combo),
       badges: { earned: Object.assign({}, EARNED), run: G.badgeRun ? Object.assign({}, G.badgeRun.got) : {}, toast: G.badgeToast ? G.badgeToast.txt : null },
       rival: G.rival ? { name: G.rival.name, floors: rivalEff(), passed: !!G.rival.passed } : null,
